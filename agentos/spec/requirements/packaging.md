@@ -7,7 +7,7 @@ serves:
 - spec/goals/opens-from-double-click
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T19:54:17Z'
+  at: '2026-12-04T22:27:56Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -21,6 +21,12 @@ verified:
   at: '2026-12-04T07:19:14Z'
 - by: human:owner
   at: '2026-12-04T19:55:57Z'
+- by: human:owner
+  at: '2026-12-04T22:12:32Z'
+- by: human:owner
+  at: '2026-12-04T22:15:42Z'
+- by: human:owner
+  at: '2026-12-04T22:29:10Z'
 ---
 
 # Packaging
@@ -30,29 +36,43 @@ verified:
 Each release ships, side by side:
 
 - `Prysmix-<version>-windows-x64.zip`
-- `Prysmix-<version>-linux-x64.zip`, once a Linux machine is available to build and test it. Until then releases are Windows-only (1.0.0 through 1.4.0 are).
+- `Prysmix-<version>-linux-x64.zip` (from 1.5.0)
+- `Prysmix-<version>-macos-arm64.zip` (from 1.5.0), for Apple-silicon Macs
 - `Prysmix-<version>-source.zip`: the complete source of that version, the GPLv3 Corresponding Source.
 
-Each platform zip unzips to a `Prysmix` folder holding what `tinyjs build` produces on that platform. On Windows that's `prysmix.exe` (the app, with the interface bundled inside) and `launcher.exe` (the window). On Linux it's the equivalent pair from tinyjs's Linux build. The folder also holds:
+1.0.0 through 1.4.0 were Windows-only. From 1.5.0 the Linux and macOS zips are built by GitHub and offered untested until someone checks them on those systems; the release notes say so.
+
+Each platform zip unzips to a `Prysmix` folder holding what `tinyjs build` produces on that platform. On Windows that's `prysmix.exe` (the app, with the interface bundled inside) and `launcher.exe` (the window). On Linux it's the equivalent pair from tinyjs's Linux build, and on macOS the `.app` bundle tinyjs builds. The folder also holds:
 
 - `README.txt`: how to start it, use Open with, and remove it, in plain words.
 - `LICENSE.txt`: the GNU GPL v3.
 - `THIRD_PARTY_LICENSES.txt`: each shipped library's licence.
 
-`README.txt` says the source code is in `Prysmix-<version>-source.zip`, shipped alongside the download, and asks anyone passing Prysmix on to pass that file on with it. There is no public source URL; if one is made later, README.txt adds it.
+`README.txt` says the source code is available at https://github.com/sckid1108/Prysmix and in `Prysmix-<version>-source.zip`, shipped alongside the download. It asks anyone passing Prysmix on to pass the source zip or that link on with it.
 
 In the repo, these three files live in `release/`, and the packaging script copies them in.
 
 ## Running
 
-- Unzipping and double-clicking the app starts it, with nothing else to install. On Windows 11 it uses the built-in WebView2. On Linux it needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu), which desktop distributions normally include. README.txt says so.
+- Unzipping and double-clicking the app starts it, with nothing else to install. On Windows 11 it uses the built-in WebView2. On Linux it needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu), which desktop distributions normally include. On macOS it uses the system's WebKit. README.txt says so.
+- The macOS app is ad-hoc signed and not notarized (that needs an Apple Developer ID), so the first time it's opened with right-click, Open. README.txt says so.
 - It runs from any folder the user can read, including a USB stick. It writes nothing outside what the Data section allows.
 - The built app runs once per user (tinyjs's single instance), and Open with works as that section describes.
 
 ## Version
 
-The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. The About box and the zip names show it. Each release bumps it: 1.0.0 for v1, 1.1.0 for v1.1, 1.2.0 for v1.2, 1.3.0 for v1.3, 1.4.0 for Live folder.
+The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. The About box and the zip names show it. Each release bumps it: 1.0.0 for v1, 1.1.0 for v1.1, 1.2.0 for v1.2, 1.3.0 for v1.3, 1.4.0 for Live folder, 1.5.0 for the first GitHub release built for Windows, Linux and macOS.
 
 ## Building
 
-`npm run package` runs `tinyjs build` on the platform it's run on and zips the result with the files above into `release-out/`, from a clean checkout after the checks pass. It also writes `Prysmix-<version>-source.zip` with `git archive` of the committed `HEAD`, so the source matches the build exactly. The Windows zip is built on Windows and the Linux zip on Linux, unless tinyjs can build Linux from Windows. Only a release task runs it.
+`npm run package` runs `tinyjs build` on the platform it's run on (tinyjs builds only for the OS it runs on), and zips the result with the files above into `release-out/`. It runs from a clean checkout, after the checks pass.
+
+It also writes `Prysmix-<version>-source.zip`. That comes from a cleaned export of the committed `HEAD`, made with the same personal-detail scrubbing and fail-closed check as the publish script (`plan/publishing`). So the source matches the built commit, with no personal details from local `agentos/` records. If the check finds a personal detail left in the export, it writes no source zip and fails.
+
+From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release runs `npm ci` and `npm run package` on three systems, each with tinyjs v0.78.0, and attaches the three platform zips and one source zip to that release:
+
+- Windows (x64);
+- Ubuntu 22.04 (x64): the oldest glibc tinyjs supports, so the Linux zip runs on older distributions too;
+- macOS (arm64).
+
+GitHub holds only the cleaned copy, so there the scrubbing finds nothing to change, and the check still runs.

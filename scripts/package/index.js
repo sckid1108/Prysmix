@@ -1,12 +1,15 @@
 // npm run package: builds the release zip for the platform this runs on.
 //   Windows: release-out/Prysmix-<version>-windows-x64.zip
 //   Linux:   release-out/Prysmix-<version>-linux-x64.zip
+//   macOS:   release-out/Prysmix-<version>-macos-arm64.zip
 // It runs `tinyjs build` (tinyjs builds only for the OS it runs on, so each zip is built on its own
-// OS) and zips dist/ with release/README.txt, LICENSE.txt and THIRD_PARTY_LICENSES.txt into a
-// Prysmix folder, as spec/requirements/packaging describes. It also writes
-// release-out/Prysmix-<version>-source.zip, the GPLv3 source, with `git archive` of HEAD.
+// OS) and zips dist/ (on macOS only dist/<title>.app, not the bare binary beside it) with
+// release/README.txt, LICENSE.txt and THIRD_PARTY_LICENSES.txt into a Prysmix folder, as
+// spec/requirements/packaging describes. Executable bits and symlinks are kept, so the .app opens and
+// its signature holds after unzipping. It also writes release-out/Prysmix-<version>-source.zip, the
+// GPLv3 source, with `git archive` of HEAD.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MISSING_TINYJS, tinyjsCommand } from '../tinyjs.js';
@@ -18,14 +21,13 @@ export const FOLDER = 'Prysmix';
 export const RELEASE_FILES = ['README.txt', 'LICENSE.txt', 'THIRD_PARTY_LICENSES.txt'];
 export const OUT_DIR = 'release-out';
 
-/** The zip's platform word, or null for an OS or CPU there is no release for. */
+/** The zip's platform word, or null for an OS and CPU pair there is no release for. */
 export function platformOf(platform, arch) {
-  if (arch !== 'x64') return null;
-  return { win32: 'windows', linux: 'linux' }[platform] ?? null;
+  return { 'win32/x64': 'windows', 'linux/x64': 'linux', 'darwin/arm64': 'macos' }[`${platform}/${arch}`] ?? null;
 }
 
-export function zipName(version, os) {
-  return `${FOLDER}-${version}-${os}-x64.zip`;
+export function zipName(version, os, arch) {
+  return `${FOLDER}-${version}-${os}-${arch}.zip`;
 }
 
 /** The GPLv3 Corresponding Source zip shipped next to the platform zips. */
@@ -43,41 +45,56 @@ export function archiveSource(dir, file, version, exec = execFileSync) {
   exec('git', ['archive', '--format=zip', `--prefix=${prefix}`, '-o', file, 'HEAD'], { cwd: dir, stdio: 'inherit' });
 }
 
-/** What `tinyjs build` must have left at the top of dist/ for this platform, case-insensitively. */
-export function requiredBuildFiles(os, appName) {
+/**
+ * What `tinyjs build` must have left at the top of dist/ for this platform, case-insensitively.
+ * On macOS that is the <title>.app folder (named with a trailing "/").
+ */
+export function requiredBuildFiles(os, appName, title = appName) {
+  if (os === 'macos') return [`${title}.app/`];
   return os === 'windows' ? [`${appName}.exe`, 'launcher.exe'] : [appName, 'launcher', 'icon.png'];
 }
 
-/** The files and folders under `dir`, as relative paths with "/" (folders end in "/"), sorted. */
-function walk(dir, prefix = '') {
+/**
+ * The files, folders and symlinks under `dir`, as relative paths with "/" (folders end in "/"),
+ * sorted. Symlinks are listed, never followed.
+ */
+function walk(dir, lstat, prefix = '') {
   const found = [];
   for (const name of readdirSync(dir).sort()) {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) found.push(`${prefix}${name}/`, ...walk(path, `${prefix}${name}/`));
+    if (lstat(path).isDirectory()) found.push(`${prefix}${name}/`, ...walk(path, lstat, `${prefix}${name}/`));
     else found.push(`${prefix}${name}`);
   }
   return found;
 }
 
 /**
- * The zip's entries: the Prysmix folder, everything the build made, and the release files.
+ * The zip's entries: the Prysmix folder, everything the build made (on macOS only the .app), and the
+ * release files. Each keeps its permission bits; a symlink is stored as a link to its target.
  * Throws if the build lacks a required file or already holds a file of a release file's name.
+ * `title` names the macOS .app (tinyjs.json "title"); lstat and readlink can be replaced for tests.
  */
-export function plan(buildDir, releaseDir, os, appName) {
-  const built = walk(buildDir);
-  const present = new Set(built.map((p) => p.toLowerCase()));
-  const missing = requiredBuildFiles(os, appName).filter((f) => !present.has(f.toLowerCase()));
+export function plan(buildDir, releaseDir, os, appName, { title = appName, lstat = lstatSync, readlink = readlinkSync } = {}) {
+  const all = walk(buildDir, lstat);
+  const present = new Set(all.map((p) => p.toLowerCase()));
+  const required = requiredBuildFiles(os, appName, title);
+  const missing = required.filter((f) => !present.has(f.toLowerCase()));
   if (missing.length) throw new Error(`tinyjs build left no ${missing.join(', ')} in ${buildDir}`);
-  const clash = RELEASE_FILES.filter((f) => present.has(f.toLowerCase()));
+  // On macOS only the .app ships, so the bare dist/<name> binary and anything else is left out.
+  const app = os === 'macos' ? all.find((p) => p.toLowerCase() === required[0].toLowerCase()) : '';
+  const built = all.filter((p) => p.startsWith(app));
+  const clash = RELEASE_FILES.filter((f) => built.some((p) => p.toLowerCase() === f.toLowerCase()));
   if (clash.length) throw new Error(`the build output already has ${clash.join(', ')}`);
 
   const entries = [{ name: `${FOLDER}/`, mode: 0o755 }];
   for (const path of built) {
     const full = join(buildDir, path);
-    const mode = statSync(full).mode & 0o777;
-    entries.push(path.endsWith('/')
-      ? { name: `${FOLDER}/${path}`, mode }
-      : { name: `${FOLDER}/${path}`, data: readFileSync(full), mode });
+    const stats = lstat(full);
+    const mode = stats.mode & 0o777;
+    const name = `${FOLDER}/${path}`;
+    if (path.endsWith('/')) entries.push({ name, mode });
+    else if (stats.isSymbolicLink()) entries.push({ name, data: Buffer.from(readlink(full)), mode, link: true });
+    else entries.push({ name, data: readFileSync(full), mode });
   }
   for (const file of RELEASE_FILES) {
     entries.push({ name: `${FOLDER}/${file}`, data: readFileSync(join(releaseDir, file)), mode: 0o644 });
@@ -113,7 +130,7 @@ export function main({
 } = {}) {
   const os = platformOf(platform, arch);
   if (!os) {
-    fail(`There is no Prysmix release for ${platform} ${arch}: zips are for Windows and Linux on x64.`);
+    fail(`There is no Prysmix release for ${platform} ${arch}: zips are for Windows on x64, Linux on x64 and macOS on arm64.`);
     return 1;
   }
   const pkg = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
@@ -143,14 +160,14 @@ export function main({
   }
   let entries;
   try {
-    entries = plan(join(base, 'dist'), join(base, 'release'), os, config.name);
+    entries = plan(join(base, 'dist'), join(base, 'release'), os, config.name, { title: config.title ?? config.name });
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
     return 1;
   }
   const out = join(base, OUT_DIR);
   mkdirSync(out, { recursive: true });
-  const file = join(out, zipName(pkg.version, os));
+  const file = join(out, zipName(pkg.version, os, arch));
   writeFileSync(file, zip(entries));
   const names = list(readFileSync(file)).map((e) => e.name);
   log(`${file}: ${String(names.length)} entries, ${String(statSync(file).size)} bytes`);

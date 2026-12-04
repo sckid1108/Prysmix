@@ -9,3 +9,4 @@
 - [Live folder](live-folder.md)
 - [Maintenance](maintenance.md)
 - [Publishing](publishing.md)
+- [1.5.0: GitHub release builds](cross-platform.md)

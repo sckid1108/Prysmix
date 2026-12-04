@@ -6,13 +6,15 @@ serves:
 - spec/goals/simple-for-anyone
 - spec/goals/private-and-read-only
 generated:
-  by: the Evaluator
-  at: '2026-12-04T07:18:24Z'
+  by: agent:claude-opus-5-5
+  at: '2026-12-04T22:15:03Z'
 verified:
 - by: human:owner
   at: '2026-12-02T18:07:56Z'
 - by: human:owner
   at: '2026-12-04T07:19:21Z'
+- by: human:owner
+  at: '2026-12-04T22:15:42Z'
 ---
 
 # Standards
@@ -30,7 +32,7 @@ Prysmix is free and open source under the **GNU GPL v3**, so it can ship LibreDW
 
 ## Platforms
 
-Windows and Linux only. No macOS-only code paths, menus or shortcuts (`Ctrl`, never `Cmd`).
+Windows is the platform Prysmix is designed and checked on, and Linux the second. From 1.5.0, macOS zips are built from the same code too. There are no macOS-only code paths, menus or shortcuts (`Ctrl`, never `Cmd`), so on a Mac the shortcuts use `Ctrl` as well.
 
 ## Security and privacy
 

@@ -8,7 +8,7 @@ serves:
 - spec/goals/light-and-steady
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T07:19:56Z'
+  at: '2026-12-04T22:15:03Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -16,6 +16,8 @@ verified:
   at: '2026-12-04T07:19:25Z'
 - by: human:owner
   at: '2026-12-04T07:20:40Z'
+- by: human:owner
+  at: '2026-12-04T22:15:42Z'
 ---
 
 # Audio and video (v1)
@@ -24,7 +26,7 @@ verified:
 
 Video: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts` (from 1.3.0), `.mpg`, `.mpeg`. Audio: `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`.
 
-They play through the WebView's own `<video>` and `<audio>` player, so what actually plays depends on the computer: WebView2 on Windows plays what Edge plays, and WebKitGTK on Linux plays what the installed GStreamer plugins play. A file whose codec the computer can't play gets the codec error card, never a black or silent screen. `.mid` and `.midi` aren't supported: the WebView can't play them.
+They play through the WebView's own `<video>` and `<audio>` player, so what actually plays depends on the computer: WebView2 on Windows plays what Edge plays, WebKitGTK on Linux plays what the installed GStreamer plugins play, and WebKit on macOS plays what Safari plays. A file whose codec the computer can't play gets the codec error card, never a black or silent screen. `.mid` and `.midi` aren't supported: the WebView can't play them.
 
 **Transport streams and FLV (from 1.3.0):** `.ts`, `.mts`, `.m2ts` and `.flv` videos, which the WebView can't open directly, are repackaged in memory into MP4 by mpegts.js and played through the WebView's Media Source Extensions, with the same player and controls. This works for H.264 video with AAC audio, their usual contents. A file whose audio can't be repackaged, such as the AC-3 audio of many camera `.mts` files, plays its video without sound where possible. One whose video can't be handled gets the codec card. These files over 200 MB get the "too large" card, because they're read into memory rather than streamed. `.avi`, `.wmv`, `.mpg` and `.mpeg` still get the codec card where the WebView can't play them; Edit opens them in the default app.
 

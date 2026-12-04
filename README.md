@@ -1,0 +1,195 @@
+# Prysmix
+
+**One simple window for everything you want to look at — fast, private, and strictly read-only.**
+
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.4.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+
+Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
+
+![Prysmix splash screen](docs/images/splash.png)
+*Prysmix opens to a clean drop target — drag a file or folder in, double-click a file, or press `Ctrl+O`.*
+
+---
+
+## What it opens
+
+All supported file types count when stepping through a folder in natural order (`img2` before `img10`), wrapping seamlessly from the last file back to the first while skipping hidden files and sub-folders.
+
+| Family | Formats | Notes |
+| :--- | :--- | :--- |
+| **Images (native)** | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, `.gif`, `.apng`, `.webp`, `.svg`, `.bmp`, `.ico`, `.avif` | Fitted on open, zoom 5%–3200%, pan, EXIF orientation honoured, checkerboard transparency, animated GIF/APNG/WebP playback. |
+| **Images (ImageMagick WASM)** | `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, and camera RAWs (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`) | Multi-page TIFF and layered PSD show the first page or flattened image; camera RAWs and rarer formats are best effort. Up to 16,384 px per side / 256 MP. |
+| **Video** | `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg` | Streamed straight from disk through the system WebView; `.ts`, `.mts`, `.m2ts`, and `.flv` (up to 200 MB) are repackaged in memory with `mpegts.js`. |
+| **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff` | Streamed from disk in a centred player card with native playback controls. |
+| **2D CAD** | `.dxf`, `.dwg` | Parsed via LibreDWG WASM; flat top-down view, X/Y coordinate and zoom readout, dark/light sheet toggle, and per-layer visibility drawer (`All` / `None`). |
+| **3D Models** | `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.3mf`, `.dae`, `.3ds`, `.usdz` *(best effort)* | Studio lighting, bundled Draco / meshoptimizer / Basis KTX2 decoders, looping animations, local in-folder textures and `.mtl`/`.bin` sidecars only. Up to 200 MB. |
+| **Gaussian Splats** | `.splat`, `.ksplat`, `.spz`, splat `.ply` | Rendered inside the same 3D viewport with full orbit, pan, zoom, background, and grid controls. |
+| **3D CAD** | `.step`, `.stp`, `.iges`, `.igs`, `.brep`, `.brp` | Meshed in a background Web Worker via OpenCascade WASM, preserving face colours with crisp drawn edges. Up to 200 MB. |
+| **PDF** | `.pdf` | Rendered with pdf.js (up to 200 MB); continuous page scroll fitted to width, page counter, zoom/fit toolbar, selectable text, read-only forms and annotations. Password-protected PDFs are not opened. |
+| **Markdown** | `.md`, `.markdown` | Clean rendered view (headings, lists, tables, code blocks, quotes, and local in-folder images only); sanitised with DOMPurify. |
+| **HTML (safe preview)** | `.html`, `.htm` | Locked-down sandboxed frame with no scripts and no network access; loads only images and style sheets from the page's own folder or below. |
+| **Text, Data & Code** | `.txt`, `.log`, `.json` *(pretty-printed)*, `.xml`, `.yaml`, `.yml`, `.ini`, `.toml`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.swift`, `.go`, `.rs`, `.rb`, `.php`, `.lua`, `.sh`, `.ps1`, `.bat`, `.css`, `.sql`, `.v`, `.sv`, `.vhd`, `.vhdl` | Fixed-width font with wrapped lines and `highlight.js` syntax colouring (up to 50 MB). A `.ts` file is checked by bytes: MPEG transport streams open as video, while text `.ts` files open as TypeScript. |
+| **Tables** | `.csv`, `.tsv` | First row as header; handles quoted fields, commas, tabs, and line breaks inside quotes, with smooth virtualised scrolling up to 100,000 rows (up to 50 MB). |
+
+Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls`) are not rendered inside Prysmix; click **Edit** on the bottom bar to open any file in your computer's default app.
+
+---
+
+## Highlights
+
+- **Live folder watching:** While a file is open, Prysmix watches its folder and keeps the stepping list in sync automatically without restarting or reopening. New files appear in their natural sort position, deleted files are skipped (advancing to the next file if the current one is removed), and renames are followed automatically. Rapid bursts of changes are batched cleanly so the view never flickers.
+- **Snip to clipboard:** Press `S` or click **Snip** to drag a box over an image, video frame, 2D CAD drawing, 3D model, or PDF page. Releasing copies that exact region to the clipboard as a PNG — excluding the HUD, chevrons, and toolbars — without writing anything to disk. On text, Markdown, HTML, and table views, select text and press `Ctrl+C`.
+- **3D view controls:** Turn any 3D mesh, Gaussian splat, or 3D CAD part freely 360° in every direction (over the top and underneath, with no fixed "up"), pan with right-drag or `Shift` + drag, and zoom toward the pointer. The floating 3D toolbar gives one-click access to **Textures / Wireframe** (`W`), **Brightness**, **Background** colour cycling (`B`: default canvas, white, grey, black), ground **Grid** (`G`), **Reset view** (`Home`), and **Fit** (`F`). Choices persist across 3D files during the session and reset when Prysmix closes.
+- **Private and read-only by design:**
+  - Never modifies the files you view, and writes no caches, logs, or file copies.
+  - Makes zero network requests: textures for 3D models and images/style sheets for Markdown and HTML are loaded only from the file's own folder or sub-folders — remote URLs and parent-folder paths are skipped.
+  - Links to web pages (in PDF, Markdown, HTML, or the Support button) open in your default browser only when you click them.
+  - Stores only your last 10 opened files (`File → Open Recent`, with `Clear Recent`) and your last window size and position, plus a per-user **Open with** registration (never taking over file defaults). Only one Prysmix window runs at a time.
+
+---
+
+## Screenshots
+
+| | |
+| :---: | :---: |
+| ![Image viewer fitted to window](docs/images/image-viewer.png)<br>*Image viewer fitted to the window with zoom readout in the HUD and folder navigation chevrons.* | ![Video player](docs/images/video-player.png)<br>*Native video playback streamed from disk with built-in transport controls.* |
+| ![2D CAD drawing on a dark sheet](docs/images/cad-2d.png)<br>*2D CAD viewer (DXF/DWG) on a dark sheet with X/Y coordinate readout, zoom percentage, and toolbar.* | ![3D mesh viewer with toolbar](docs/images/model-3d.png)<br>*3D model viewer with soft studio lighting and floating 3D view controls.* |
+| ![3D CAD part viewer](docs/images/cad-3d.png)<br>*3D CAD part (STEP/IGES/BREP) meshed via OpenCascade WASM with face colours and drawn edges.* | ![PDF viewer](docs/images/pdf-viewer.png)<br>*PDF viewer powered by pdf.js with page counter, zoom controls, and Fit to width.* |
+| ![Markdown viewer with remote images skipped](docs/images/markdown-viewer.png)<br>*Rendered Markdown showing local in-folder images while blocking remote and out-of-folder pictures.* | ![CSV table viewer](docs/images/table-viewer.png)<br>*CSV/TSV table view with header row and smooth scrolling for large files.* |
+| ![Syntax-highlighted source code](docs/images/code-viewer.png)<br>*Syntax-highlighted source code viewer (shown here with a Verilog module).* | ![Snip region selection in progress](docs/images/snip.png)<br>*Snip overlay (`S`) selecting a region to copy straight to the clipboard as a PNG.* |
+
+![About Prysmix dialog](docs/images/about.png)
+*About Prysmix dialog displaying version 1.4.0, Tenuvah Designs attribution, and bundled library credits.*
+
+---
+
+## How it was built
+
+- **Shell & runtime:** Built on **tinyjs** (v0.78.0), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux). No bundled browser engine.
+- **Frontend & build:** Written in **TypeScript** and bundled with **Vite**. The single-window frontend (`src/frontend`) communicates with the backend (`src/backend`) exclusively through tinyjs's typed bridge (`src/shared/bridge.ts`).
+- **Main bundled libraries** (full versions, licences, and copyleft source links are in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt)):
+  - **Images:** `@imagemagick/magick-wasm` (ImageMagick)
+  - **Video demuxing:** `mpegts.js` (with bundled `es6-promise` and `events`)
+  - **2D CAD:** `@mlightcad/libredwg-web` (LibreDWG) and `three` (Three.js)
+  - **3D Models & Splats:** `three` (with bundled Draco, Basis Universal, meshoptimizer, fflate, ktx-parse, and zstddec) and `@mkkellogg/gaussian-splats-3d`
+  - **3D CAD:** `occt-import-js` (OpenCascade)
+  - **Documents:** `pdfjs-dist` (pdf.js, with bundled Foxit and Liberation fonts, Adobe CMaps, OpenJPEG, JBIG2, qcms, and core-js), `marked`, `dompurify`, `highlight.js`, and `papaparse`
+- **Built by AI agents in AgentOS:** Prysmix was planned, designed, implemented, tested, and reviewed by a room of AI agents operating in **AgentOS**, starting from an initial JavaScript prototype. The complete specification, architectural decisions, implementation plan, and review records are kept in [`agentos/`](agentos/index.md).
+
+---
+
+## Releases
+
+- **1.0.0** — Single-window UI shell, audio and video playback streamed from disk, 2D images (native WebView + ImageMagick WASM), Snip, Edit, and Open with registration.
+- **1.1.0** — 2D CAD viewer (`.dxf` and `.dwg` via LibreDWG WASM) with top-down pan/zoom, coordinate readout, dark/light sheet toggle, and layer visibility drawer.
+- **1.2.0** — 3D mesh models (Three.js), Gaussian splats, and 3D CAD parts (`.step`, `.iges`, `.brep` via OpenCascade WASM), plus the Help menu with Keys (`F1`) and Make Default dialogs.
+- **1.3.0** — Read-only document viewers (PDF via pdf.js, Markdown, safe HTML preview, highlighted text/code, virtualised CSV/TSV tables), `.ts`/`.mts`/`.m2ts`/`.flv` playback via `mpegts.js`, JPEG extension aliases, and the 3D view controls update (free 360° orbit, wireframe, brightness, background, grid, reset view).
+- **1.4.0** — Live folder watching, automatically updating the stepping list as files in the shown folder are added, deleted, or renamed.
+
+---
+
+## How to get it
+
+### Prebuilt download (Windows)
+
+Prebuilt releases (1.0.0 through 1.4.0) ship as a self-contained Windows x64 zip (`Prysmix-1.4.0-windows-x64.zip`) alongside the complete GPLv3 source archive (`Prysmix-1.4.0-source.zip`):
+
+1. Unzip `Prysmix-1.4.0-windows-x64.zip` anywhere you like — even onto a USB stick.
+2. Open the `Prysmix` folder and double-click `prysmix.exe`.
+3. Drop a file on the window or press `Ctrl+O`.
+
+There is nothing to install; Windows 11 already includes WebView2. Full usage, **Open with**, and removal steps are in [`release/README.txt`](release/README.txt).
+
+> **Linux:** Prysmix supports Linux with WebKitGTK 4.1 (on Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`) and can be built from source as described below.
+
+### Build from source
+
+Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.78.0** unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
+
+```bash
+npm ci
+npm start      # run in tinyjs dev mode (Vite dev server inside a tinyjs window)
+npm run app    # build and run the packaged app
+```
+
+To produce a release zip (and matching `Prysmix-<version>-source.zip`) in `release-out/`, run `npm run package`. See [`docs/dev/README.md`](docs/dev/README.md) for the full developer guide, tests, and build rules.
+
+---
+
+## Keyboard and mouse controls
+
+Press `F1` (or open **Help → Keys**) inside Prysmix to view this reference at any time.
+
+### Browsing
+
+| Control | Action |
+| :--- | :--- |
+| `Ctrl+O` | Open a file (`File → Open`) |
+| `←` / `→` | Previous / next file in the same folder |
+| `F1` | Show the Keys list |
+| `Esc` | Cancel a Snip, or close the About, Keys, or Make Default dialog |
+
+### Images
+
+| Control | Action |
+| :--- | :--- |
+| Mouse wheel | Zoom in or out (toward pointer) |
+| Drag | Pan around the image |
+| `F` | Fit whole image in the window |
+| `1` | View at actual size (100%) |
+
+### Audio and video
+
+| Control | Action |
+| :--- | :--- |
+| `Space` | Play or pause |
+
+### 2D CAD drawings (`.dxf`, `.dwg`)
+
+| Control | Action |
+| :--- | :--- |
+| Drag | Pan |
+| Mouse wheel | Zoom toward pointer |
+| `F` / `R` | Fit whole drawing in the window |
+| `B` | Switch between dark and light sheet |
+| `L` | Show or hide the Layers drawer |
+
+### 3D models, Gaussian splats, and 3D CAD
+
+| Control | Action |
+| :--- | :--- |
+| Left-drag | Free 360° orbit |
+| Right-drag / `Shift` + drag | Pan |
+| Mouse wheel | Zoom toward pointer |
+| `F` | Fit whole model in the window |
+| `Home` | Reset view to how the model first opened |
+| `W` | Toggle Textures / Wireframe *(does not apply to splats)* |
+| `B` | Cycle background colour (default, white, grey, black) |
+| `G` | Show or hide the ground grid |
+
+### Documents
+
+| Control | Action |
+| :--- | :--- |
+| `Ctrl` + wheel | Zoom (PDF) |
+| `F` | Fit page width (PDF) |
+| `PageUp` / `PageDown` | Previous / next page (PDF) or scroll |
+| `Home` / `End` | First / last page (PDF) |
+| `Ctrl+C` | Copy selected text |
+
+### Snip
+
+| Control | Action |
+| :--- | :--- |
+| `S` | Start a Snip (images, video frames, 2D CAD, 3D views, PDF pages) |
+| `Esc` / Right-click | Cancel a Snip |
+
+---
+
+## Licence
+
+Prysmix is free software built by **Tenuvah Designs** and licensed under the **GNU General Public License v3.0 (GPLv3)** — see [`LICENSE`](LICENSE).
+
+**Why GPLv3:** Prysmix bundles `@mlightcad/libredwg-web` (LibreDWG, licensed under GPL-3.0) to parse `.dwg` and `.dxf` CAD drawings, so the application as a whole is distributed under GPLv3.
+
+Full licence texts, copyright notices, and source links for every shipped library (including all GPL and LGPL components) are listed in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt).

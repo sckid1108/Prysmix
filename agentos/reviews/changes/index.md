@@ -1,5 +1,6 @@
 # Advice on changes, reviews of agents, and evaluations
 
+- [Evaluation of plan/publishing](2026-12-04-evaluation-of-plan-publishing-feb4e3.md): 6 findings and 5 proposals.
 - [Evaluation of plan/maintenance](2026-12-04-evaluation-of-plan-maintenance-126d97.md): 5 findings and 7 proposals.
 - [Review of Front End Programmer](2026-12-04-review-of-front-end-programmer-a40c40.md): 7 findings and 6 proposals.
 - [Evaluation of plan/v1-3](2026-12-04-evaluation-of-plan-v1-3-c39525.md): 10 findings and 12 proposals.

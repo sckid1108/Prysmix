@@ -1,26 +1,28 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: plain Node scripts with no type declarations
-import { archiveSource, main, plan, platformOf, sourceZipName, zipName } from '../../scripts/package/index.js';
+import { archiveSource, main, plan, platformOf, requiredBuildFiles, sourceZipName, zipName } from '../../scripts/package/index.js';
 // @ts-expect-error: plain Node scripts with no type declarations
 import { list, zip } from '../../scripts/package/zip.js';
 
-interface Entry { name: string; data?: Buffer; mode: number }
-interface Listed { name: string; mode: number; size: number }
-type Plan = (buildDir: string, releaseDir: string, os: string, appName: string) => Entry[];
+interface Entry { name: string; data?: Buffer; mode: number; link?: boolean }
+interface Listed { name: string; type: string; mode: number; size: number }
+interface PlanOptions { title?: string; lstat?: (path: string) => Stats; readlink?: (path: string) => string }
+type Plan = (buildDir: string, releaseDir: string, os: string, appName: string, options?: PlanOptions) => Entry[];
 type Main = (options: Record<string, unknown>) => number;
 const planZip = plan as Plan;
 const run = main as Main;
 const names = (entries: Entry[]) => entries.map((e) => e.name);
 const zipOf = zip as (entries: Entry[]) => Buffer;
 const listZip = list as (buffer: Buffer) => Listed[];
-const zipFile = zipName as (version: string, os: string) => string;
+const zipFile = zipName as (version: string, os: string, arch: string) => string;
 const sourceZip = sourceZipName as (version: string) => string;
 const archive = archiveSource as (dir: string, file: string, version: string, exec: (...args: unknown[]) => void) => void;
 const platform = platformOf as (platform: string, arch: string) => string | null;
+const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: string) => string[];
 
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
@@ -42,26 +44,53 @@ describe('release versions', () => {
 });
 
 describe('zip names', () => {
-  it('names the zip by version and platform, and has no release for other systems', () => {
-    expect(zipFile('1.0.0', 'windows')).toBe('Prysmix-1.0.0-windows-x64.zip');
-    expect(zipFile('1.0.0', 'linux')).toBe('Prysmix-1.0.0-linux-x64.zip');
+  it('names the zip by version, platform and CPU', () => {
+    expect(zipFile('1.0.0', 'windows', 'x64')).toBe('Prysmix-1.0.0-windows-x64.zip');
+    expect(zipFile('1.0.0', 'linux', 'x64')).toBe('Prysmix-1.0.0-linux-x64.zip');
+    expect(zipFile('1.0.0', 'macos', 'arm64')).toBe('Prysmix-1.0.0-macos-arm64.zip');
     expect(sourceZip('1.0.0')).toBe('Prysmix-1.0.0-source.zip');
+  });
+
+  it('releases Windows and Linux on x64 and macOS on arm64, and nothing else', () => {
     expect(platform('win32', 'x64')).toBe('windows');
     expect(platform('linux', 'x64')).toBe('linux');
-    expect(platform('darwin', 'arm64')).toBeNull();
-    expect(platform('win32', 'arm64')).toBeNull();
+    expect(platform('darwin', 'arm64')).toBe('macos');
+    const refused: [string, string][] = [['darwin', 'x64'], ['linux', 'arm64'], ['win32', 'arm64'], ['freebsd', 'x64']];
+    for (const [os, cpu] of refused) {
+      expect(platform(os, cpu), `${os} ${cpu}`).toBeNull();
+    }
+  });
+
+  it('expects the exe and launcher on Windows, the binary, launcher and icon on Linux, the <title>.app on macOS', () => {
+    expect(buildFiles('windows', 'prysmix', 'Prysmix')).toEqual(['prysmix.exe', 'launcher.exe']);
+    expect(buildFiles('linux', 'prysmix', 'Prysmix')).toEqual(['prysmix', 'launcher', 'icon.png']);
+    expect(buildFiles('macos', 'prysmix', 'Prysmix Viewer')).toEqual(['Prysmix Viewer.app/']);
   });
 });
 
 describe('zip files', () => {
-  it('round-trips names, sizes and permissions', () => {
+  it('round-trips names, types, sizes and permissions', () => {
     const data = Buffer.from('hello hello hello hello');
-    const out = listZip(zipOf([{ name: 'a/', mode: 0o755 }, { name: 'a/run', data, mode: 0o755 }, { name: 'ü.txt', data: Buffer.alloc(0), mode: 0o644 }]));
+    const out = listZip(zipOf([
+      { name: 'a/', mode: 0o755 },
+      { name: 'a/run', data, mode: 0o755 },
+      { name: 'a/Current', data: Buffer.from('A'), mode: 0o755, link: true },
+      { name: 'ü.txt', data: Buffer.alloc(0), mode: 0o644 },
+    ]));
     expect(out).toEqual([
-      { name: 'a/', mode: 0o755, size: 0 },
-      { name: 'a/run', mode: 0o755, size: data.length },
-      { name: 'ü.txt', mode: 0o644, size: 0 },
+      { name: 'a/', type: 'dir', mode: 0o755, size: 0 },
+      { name: 'a/run', type: 'file', mode: 0o755, size: data.length },
+      { name: 'a/Current', type: 'link', mode: 0o755, size: 1 },
+      { name: 'ü.txt', type: 'file', mode: 0o644, size: 0 },
     ]);
+  });
+
+  it('stores a symlink target uncompressed, so unzip recreates the link', () => {
+    const target = Buffer.from('Versions/A/Resources/a-long-enough-target-target-target');
+    const buffer = zipOf([{ name: 'Current', data: target, mode: 0o755, link: true }]);
+    // The local header's method field (offset 8) is 0 (stored), and the target follows the header and name.
+    expect(buffer.readUInt16LE(8)).toBe(0);
+    expect(buffer.subarray(30 + 'Current'.length, 30 + 'Current'.length + target.length)).toEqual(target);
   });
 });
 
@@ -115,6 +144,88 @@ describe('the release zip contents', () => {
     expect(() => planZip(missing.build, missing.release, 'windows', 'prysmix')).toThrow(/launcher\.exe/);
     const clash = fake('windows', ['readme.TXT']);
     expect(() => planZip(clash.build, clash.release, 'windows', 'prysmix')).toThrow(/README\.txt/);
+  });
+
+  /**
+   * A fake macOS base: dist/<title>.app with an executable, an Info.plist and a framework whose
+   * Versions/Current is a symlink to A, the bare dist/prysmix binary beside it, and the release files.
+   * There is no Mac here and Windows has no Unix modes or easy symlinks, so `Current` is a real folder
+   * holding a file (what following the link would find), and the returned lstat and readlink report it
+   * as a link to "A" and the executable as 0755.
+   */
+  function fakeMac(title: string): { base: string; build: string; release: string; options: PlanOptions } {
+    const base = join(fake('linux').build, '..');
+    const build = join(base, 'dist');
+    rmSync(build, { recursive: true });
+    const contents = join(build, `${title}.app`, 'Contents');
+    const versions = join(contents, 'Frameworks', 'Kit.framework', 'Versions');
+    mkdirSync(join(contents, 'MacOS'), { recursive: true });
+    mkdirSync(join(versions, 'A'), { recursive: true });
+    mkdirSync(join(versions, 'Current'));
+    writeFileSync(join(contents, 'MacOS', 'prysmix'), 'macho');
+    writeFileSync(join(contents, 'Info.plist'), 'plist');
+    writeFileSync(join(versions, 'A', 'Kit'), 'kit');
+    writeFileSync(join(versions, 'Current', 'Kit'), 'followed');
+    writeFileSync(join(build, 'prysmix'), 'bare binary');
+    const isLink = (path: string) => path.endsWith(join('Versions', 'Current'));
+    const lstat = (path: string): Stats => {
+      const real = lstatSync(path);
+      if (isLink(path)) return Object.assign(real, { mode: 0o120755, isDirectory: () => false, isSymbolicLink: () => true });
+      if (path.endsWith(join('MacOS', 'prysmix'))) return Object.assign(real, { mode: 0o100755 });
+      return real;
+    };
+    const readlink = (path: string) => { if (!isLink(path)) throw new Error(`not a link: ${path}`); return 'A'; };
+    return { base, build, release: join(base, 'release'), options: { title, lstat, readlink } };
+  }
+
+  it('on macOS zips only the .app, keeping the executable 0755 and the symlink as a link', () => {
+    const { build, release, options } = fakeMac('Prysmix');
+    const entries = planZip(build, release, 'macos', 'prysmix', options);
+    const app = 'Prysmix/Prysmix.app/Contents';
+    expect(names(entries)).toEqual([
+      'Prysmix/',
+      'Prysmix/Prysmix.app/',
+      `${app}/`,
+      `${app}/Frameworks/`,
+      `${app}/Frameworks/Kit.framework/`,
+      `${app}/Frameworks/Kit.framework/Versions/`,
+      `${app}/Frameworks/Kit.framework/Versions/A/`,
+      `${app}/Frameworks/Kit.framework/Versions/A/Kit`,
+      `${app}/Frameworks/Kit.framework/Versions/Current`,
+      `${app}/Info.plist`,
+      `${app}/MacOS/`,
+      `${app}/MacOS/prysmix`,
+      'Prysmix/README.txt',
+      'Prysmix/LICENSE.txt',
+      'Prysmix/THIRD_PARTY_LICENSES.txt',
+    ]);
+    const current = entries.find((e) => e.name.endsWith('Versions/Current'));
+    expect(current).toEqual({ name: `${app}/Frameworks/Kit.framework/Versions/Current`, data: Buffer.from('A'), mode: 0o755, link: true });
+
+    const listed = listZip(zipOf(entries));
+    expect(listed.find((e) => e.name === `${app}/MacOS/prysmix`)).toMatchObject({ type: 'file', mode: 0o755 });
+    expect(listed.find((e) => e.name === current?.name)).toMatchObject({ type: 'link', mode: 0o755, size: 1 });
+  });
+
+  it('on macOS fails when the build left no <title>.app', () => {
+    const { build, release, options } = fakeMac('Prysmix');
+    expect(() => planZip(build, release, 'macos', 'prysmix', { ...options, title: 'Other' })).toThrow(/Other\.app/);
+  });
+
+  it('on macOS arm64 writes Prysmix-<version>-macos-arm64.zip, finding the .app by tinyjs.json "title"', () => {
+    const { base } = fakeMac('Prysmix Viewer');
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '2.3.4' }));
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', title: 'Prysmix Viewer', version: '2.3.4' }));
+    const errors: string[] = [];
+    const code = run({
+      base, platform: 'darwin', arch: 'arm64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      archive: (_dir: string, file: string) => { writeFileSync(file, ''); }, fail: (m: string) => errors.push(m),
+    });
+    expect(errors).toEqual([]);
+    expect(code).toBe(0);
+    const listed = listZip(readFileSync(join(base, 'release-out', 'Prysmix-2.3.4-macos-arm64.zip'))).map((e) => e.name);
+    expect(listed).toContain('Prysmix/Prysmix Viewer.app/Contents/MacOS/prysmix');
+    expect(listed).not.toContain('Prysmix/prysmix');
   });
 
   /** A fake base that is a git repo with package.json, tinyjs.json and src/app.ts committed; dist/ is not. */
@@ -228,12 +339,12 @@ describe('the release zip contents', () => {
     expect(run({ ...options, tinyjs: null, fail })).toBe(1);
     writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.1' }));
     expect(run({ ...options, fail })).toBe(1);
-    expect(run({ ...options, platform: 'darwin', arch: 'arm64', fail })).toBe(1);
+    expect(run({ ...options, platform: 'darwin', arch: 'x64', fail })).toBe(1);
 
     expect(built).toBe(0);
     expect(errors[0]).toMatch(/uncommitted/);
     expect(errors[1]).toMatch(/tinyjs not found/);
     expect(errors[2]).toMatch(/1\.0\.1/);
-    expect(errors[3]).toMatch(/no Prysmix release/);
+    expect(errors[3]).toMatch(/no Prysmix release for darwin x64: zips are for Windows on x64, Linux on x64 and macOS on arm64/);
   });
 });

@@ -7,7 +7,7 @@ serves:
 - spec/goals/light-and-steady
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T08:00:42Z'
+  at: '2026-12-04T22:15:03Z'
 verified:
 - by: human:owner
   at: '2026-12-02T18:19:37Z'
@@ -41,6 +41,8 @@ verified:
   at: '2026-12-04T07:20:40Z'
 - by: human:owner
   at: '2026-12-04T08:01:32Z'
+- by: human:owner
+  at: '2026-12-04T22:15:42Z'
 ---
 
 # Supported libraries
@@ -55,6 +57,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 | **txiki.js** | The JavaScript runtime behind tinyjs: file reading, folder listing | First pass | bundled with tinyjs | MIT |
 | **WebView2** (Windows) | Renders the frontend and plays audio and video natively | First pass | built into Windows 11 | Microsoft runtime licence, redistributable |
 | **WebKitGTK 4.1** (Linux) | Renders the frontend and plays audio and video through GStreamer | First pass | system package (`libwebkit2gtk-4.1-0` on Debian/Ubuntu) | LGPL-2.1 |
+| **WebKit** (macOS, WKWebView) | Renders the frontend and plays audio and video natively | 1.5.0 | built into macOS | part of macOS, not shipped |
 | **@imagemagick/magick-wasm** | Decodes the long tail of 2D images (PSD, EXR, HEIC, TIFF, TGA, DDS, camera RAWs and others) to show in a canvas | v1 | 0.0.34 | Apache-2.0 |
 | **@mlightcad/libredwg-web** (LibreDWG) | Parses DWG and DXF drawings into entities | v1.1 | 0.9.7 | GPL-3.0 |
 | **three** (Three.js) and its example loaders | Draws 2D CAD in a top-down view (v1.1); draws 3D meshes with studio lighting, and loads glTF, OBJ, FBX, STL, PLY, 3MF, DAE, 3DS and USDZ (v1.2); free 360° rotation controls (v1.3) | v1.1 | 0.172.0 | MIT |
@@ -84,15 +87,16 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 | ESLint with typescript-eslint | Lint | MIT |
 | Vitest | Unit tests | MIT |
 | Playwright | User-interface tests | Apache-2.0 |
+| GitHub Actions (from 1.5.0) | Builds the release zips on Windows, Ubuntu and macOS | GitHub's service, not shipped |
 
 ## Rules
 
 - A library joins this list, through a spec change, before any code uses it.
 - Each shipped library's licence text goes into `THIRD_PARTY_LICENSES.txt` and its name into the About box's credits, in the same task that adds it. For each GPL or LGPL item (including font data such as the Liberation fonts), `THIRD_PARTY_LICENSES.txt` also says where the source for that exact version can be downloaded.
-- Shipped versions are pinned exactly in `package-lock.json`, and tinyjs's version in the getting-started guide for developers. An upgrade is its own task, with the checks re-run.
+- Shipped versions are pinned exactly in `package-lock.json`, and tinyjs's version in the getting-started guide for developers and in the release workflow. An upgrade is its own task, with the checks re-run.
 - A library only needed by a later release isn't shipped in an earlier one.
 - WASM engines free each file's memory when the user moves to another file (see the Light and steady goal).
-- What the operating system's WebView provides (codecs, image formats) differs between Windows and Linux. A format the WebView can't play gets the error card, never a blank screen.
+- What the operating system's WebView provides (codecs, image formats) differs between Windows, Linux and macOS. A format the WebView can't play gets the error card, never a blank screen.
 
 ## Decided
 

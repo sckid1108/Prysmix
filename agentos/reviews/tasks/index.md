@@ -1,5 +1,7 @@
 # Task reviews
 
+- [Review of Package on macOS, round 1](2026-12-04-package-on-macos-round-1-9d6673.md): Passed, with no findings.
+- [Review of GitHub README and licence, round 1](2026-12-04-github-readme-and-licence-round-1-b3c196.md): Passed, with no findings.
 - [Review of Release 1.4.0: version and guide, round 1](2026-12-04-release-1-4-0-version-and-guide-round-1-f52984.md): Passed, with no findings.
 - [Review of Complete the memory tests, round 1](2026-12-04-complete-the-memory-tests-round-1-c3c399.md): Passed, with no findings.
 - [Review of Complete the memory tests, round 1](2026-12-04-complete-the-memory-tests-round-1-20e745.md): Passed, with no findings.
