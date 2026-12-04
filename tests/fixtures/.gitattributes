@@ -1,0 +1,5 @@
+# Fixtures are byte-exact test data: git must never convert their line endings.
+* -text
+README.md text eol=lf
+make_fixtures.py text eol=lf
+.gitattributes text eol=lf

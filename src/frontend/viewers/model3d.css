@@ -1,0 +1,25 @@
+/* 3D models, as design/model-light.html shows them: the model filling the viewport, with its toolbar at the top right. */
+.model-viewport {
+  position: absolute;
+  inset: 0;
+  cursor: grab;
+  touch-action: none;
+}
+.model-viewport:active { cursor: grabbing; }
+.model-viewport canvas { display: block; }
+.model-toolbar {
+  top: var(--edge);
+  right: var(--edge);
+  bottom: auto;
+  z-index: 1;
+  white-space: nowrap;
+}
+.model-toolbar [aria-pressed="true"]:not(:disabled) { background: var(--hover); }
+/* The slider under its name, as design/viewer.css's .brightness has it. */
+.model-toolbar .brightness { display: grid; padding-inline: var(--measure-8px); font-size: var(--type-small); }
+.model-toolbar .brightness input { margin: 0; width: var(--measure-74px); accent-color: var(--accent); }
+.model-toolbar .brightness:has(input:disabled) { color: var(--muted); }
+/* Out of Snip's way, as the HUD and chevrons are. */
+#viewport.snipping .model-toolbar { visibility: hidden; }
+/* A lone file's dimmed chevrons keep their panel, so they show on the grey and black backgrounds too. */
+#viewport:has(.model-viewport) .chev:disabled { background: var(--panel); }

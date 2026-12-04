@@ -1,0 +1,22 @@
+/* The HTML safe preview, as design/html-preview.html shows it: the page's frame on a white sheet in the app's light style. */
+.viewer.html-view {
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+}
+/* The sheet fills the space clear of the chevrons at the sides and the HUD below. The frame scrolls the page itself. */
+.html-view .document {
+  position: absolute;
+  inset: var(--edge) var(--media-footer) var(--media-footer);
+}
+.html-view .frame-paper {
+  box-sizing: border-box;
+  height: var(--measure-100pct);
+  padding: var(--measure-16px);
+  background: var(--on-accent);
+  border: var(--measure-1px) solid var(--line);
+}
+.html-view .frame-paper iframe {
+  display: block;
+  width: var(--measure-100pct);
+  height: var(--measure-100pct);
+  border: 0;
+}

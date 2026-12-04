@@ -1,0 +1,15 @@
+/* Audio and video, as design/audio.html and design/video.html show them. */
+.viewer.media-video {
+  /* The HUD's band at the bottom, where the video never goes. */
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+}
+/* A block, so its height comes from the viewer (inset: 0), never from the video's own size. */
+.media-video video {
+  display: block;
+  width: var(--measure-100pct);
+  height: calc(var(--measure-100pct) - var(--media-footer));
+  object-fit: contain;
+}
+.viewer.media-audio { display: grid; place-items: center; }
+.media-audio h1 { overflow-wrap: anywhere; }
+.media-audio audio { display: block; width: var(--measure-100pct); margin-top: var(--edge); }

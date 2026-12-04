@@ -1,0 +1,78 @@
+import type { FileKind } from '../../shared/formats';
+
+/** Why a file can't be shown: each cause in spec/requirements/opening-files. */
+export type ErrorCause =
+  | 'unsupported'
+  | 'coming-soon'
+  | 'not-found'
+  | 'no-permission'
+  | 'damaged'
+  | 'codec'
+  | 'too-large'
+  | 'no-webgl'
+  | 'password';
+
+/** The error card's sentence for each cause, word for word from spec/requirements/opening-files. */
+export const CARD_SENTENCES: Readonly<Record<ErrorCause, string>> = {
+  unsupported: "This file type isn't supported.",
+  'coming-soon': 'Viewing this file type is coming soon.',
+  'not-found': "This file can't be found. It may have been moved or deleted.",
+  'no-permission': "Prysmix doesn't have permission to open this file.",
+  damaged: "This file looks damaged, or it's in a version of the format Prysmix can't read.",
+  codec: "This video (or audio) uses a format your computer can't play.",
+  'too-large': 'This file is too large for Prysmix to show.',
+  'no-webgl': "This computer's graphics can't show 3D files.",
+  password: "This PDF is password-protected, and Prysmix doesn't open protected files.",
+};
+
+/** What a viewer's `load` rejects with, for the shell to turn into the error card. */
+export class ViewerError extends Error {
+  override readonly name = 'ViewerError';
+  constructor(readonly reason: ErrorCause) {
+    super(CARD_SENTENCES[reason]);
+  }
+}
+
+/** What Snip's tooltip says on the text and table views (spec/requirements/documents, "Snip and copy"). */
+export const COPY_HINT = 'Select text and press Ctrl+C to copy it';
+
+/** The file a viewer is asked to show. `kind` is null when Prysmix doesn't know the type. */
+export interface ViewerFile {
+  path: string;
+  kind: FileKind | null;
+}
+
+/** An area of the viewport, in CSS pixels. */
+export interface SnapRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** One kind of file's viewer. A new one is made for each file the shell shows. */
+export interface Viewer {
+  /**
+   * Shows the file in the viewer's host element. Rejects with a ViewerError. If
+   * `signal` aborts, because a newer file was opened, it stops and frees what it made.
+   */
+  load(file: ViewerFile, signal: AbortSignal): Promise<void>;
+  /** Frees everything the file used and stops playback. */
+  dispose(): void;
+  /** Fits the file to the window (F). */
+  fit?(): void;
+  /** Shows the file at actual size (1). */
+  actualSize?(): void;
+  /** The pixels on screen inside `rect`, for Snip, or null where Snip is disabled. */
+  snapshot(rect: SnapRect): Promise<ImageData | null>;
+  /**
+   * Set where Snip is disabled for good, for the text views: Snip's tooltip says this,
+   * which tells the user what to do instead.
+   */
+  readonly noSnip?: string;
+  /** The viewer's own HUD controls, if it has any. */
+  readonly hudControls?: readonly HTMLElement[];
+}
+
+/** Makes a viewer that draws into `host`. */
+export type ViewerFactory = (host: HTMLElement) => Viewer;

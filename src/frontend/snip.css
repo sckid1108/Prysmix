@@ -1,0 +1,38 @@
+/* Snip, as design/snip.html and design/snip-copied.html show it. */
+:root {
+  --snip-shade: rgb(32 44 48 / 55%);
+  --snip-edge: #fff;
+  --shade-spread: 100vmax;
+}
+/* The viewport dims under a crosshair until the drag starts; then all but the selection does. */
+.snip {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  background: var(--snip-shade);
+}
+.snip.snip-dragging { background: var(--clear); }
+.snip-selection {
+  position: absolute;
+  border: var(--measure-2px) solid var(--snip-edge);
+  outline: var(--measure-1px) solid var(--ink);
+  box-shadow: 0 0 0 var(--shade-spread) var(--snip-shade);
+  pointer-events: none;
+}
+.snip-hint {
+  position: absolute;
+  top: var(--edge);
+  left: var(--measure-50pct);
+  transform: translateX(-50%);
+  z-index: 2;
+  padding: var(--measure-8px) var(--measure-16px);
+  margin: 0;
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* The HUD and chevrons step aside while a region is chosen. */
+.snipping > :is(.hud, .chev) { visibility: hidden; }

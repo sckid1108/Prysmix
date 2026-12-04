@@ -1,0 +1,66 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [8 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 3 0 R >> >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R /Annots [6 0 R 7 0 R 8 0 R 11 0 R] >>
+endobj
+5 0 obj
+<<  /Length 247 >>
+stream
+BT /F1 24 Tf 0 0 0 rg 72 700 Td (Links and annotations) Tj ET
+BT /F1 14 Tf 0 0 0.8 rg 72 640 Td (Visit https://example.com/) Tj ET
+BT /F1 14 Tf 0 0 0.8 rg 72 600 Td (Back to the top of this page) Tj ET
+BT /F1 12 Tf 0 0 0 rg 72 470 Td (Name:) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 634 260 656] /Border [0 0 0] /A << /S /URI /URI (https://example.com/) >> >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Square /Rect [380 560 540 660] /C [0.85 0.2 0.2] /Contents (A note on this page) /T (Prysmix) /AP << /N 9 0 R >> >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Read-only value) /Rect [120 460 340 484] /F 4 /DA (/Helv 12 Tf 0 g) /AP << /N 10 0 R >> >>
+endobj
+9 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 160 100] /Length 35 >>
+stream
+0.85 0.2 0.2 RG 4 w 2 2 156 96 re S
+endstream
+endobj
+10 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 220 24] /Resources << /Font << /Helv 3 0 R >> >> /Length 81 >>
+stream
+0.9 0.9 0.95 rg 0 0 220 24 re f BT /Helv 12 Tf 0 g 4 7 Td (Read-only value) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 594 290 616] /Border [0 0 0] /Dest [4 0 R /XYZ 0 792 null] >>
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000015 00000 n 
+0000000152 00000 n 
+0000000209 00000 n 
+0000000306 00000 n 
+0000000467 00000 n 
+0000000766 00000 n 
+0000000899 00000 n 
+0000001056 00000 n 
+0000001217 00000 n 
+0000001352 00000 n 
+0000001574 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+1693
+%%EOF

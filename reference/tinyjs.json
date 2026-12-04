@@ -1,0 +1,31 @@
+{
+  "name": "prysmix",
+  "title": "Prysmix",
+  "version": "1.0.0",
+  "id": "com.tenuvahdesigns.prysmix",
+  "size": "1280x820",
+  "icon": "icon.png",
+  "readAccess": true,
+  "about": "menu",
+  "rememberWindows": true,
+  "frontend": {
+    "build": "npm run build",
+    "dist": "dist",
+    "dev": "npm run dev",
+    "devUrl": "http://localhost:5173"
+  },
+  "windows": {
+    "icon": "icon.ico"
+  },
+  "linux": {
+    "icon": "icon-512.png"
+  },
+  "fileExtensions": [
+    "png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "tiff", "tif",
+    "psd", "exr", "hdr", "heic", "heif", "avif", "tga", "dds", "raw", "cr2", "nef", "arw", "dng",
+    "glb", "gltf", "obj", "fbx", "stl", "ply", "3ds", "dae", "usdz",
+    "step", "stp", "iges", "igs", "brep",
+    "mp4", "webm", "mov", "mkv", "avi", "ogv", "m4v",
+    "mp3", "wav", "flac", "ogg", "aac", "m4a", "opus"
+  ]
+}

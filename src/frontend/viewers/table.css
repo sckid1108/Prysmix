@@ -1,0 +1,43 @@
+/* Tables, as design/csv.html shows them. */
+.viewer.table-view {
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+  /* The header's colour, from design/viewer.css: the app's own styles don't have it. */
+  --title-bar: #e5ebed;
+}
+/* The scrolling region: clear of the chevrons at the sides and the HUD below. */
+.table-view .document {
+  position: absolute;
+  inset: var(--edge) var(--media-footer) var(--media-footer);
+  overflow: auto;
+}
+/* Focused when the file opens so the page keys scroll it; the ring shows from the first Tab away and back. */
+.table-view .document[data-quiet]:focus { outline: none; }
+/* Fixed column widths and fixed row heights, so the rows not drawn can be counted instead of measured. */
+.table-view table {
+  table-layout: fixed;
+  width: var(--measure-100pct);
+  border-spacing: 0;
+  background: var(--on-accent);
+  border: var(--measure-1px) solid var(--line);
+  color: var(--ink);
+  /* The app turns selection off (styles.css); the cell text is what the user copies. */
+  user-select: text;
+}
+.table-view :is(th, td) {
+  box-sizing: border-box;
+  height: var(--table-row);
+  padding: 0 var(--measure-12px);
+  border-bottom: var(--measure-1px) solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The header stays in view while the rows scroll under it. */
+.table-view th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--title-bar);
+}
+.table-view .spacer td { height: auto; padding: 0; border: 0; }

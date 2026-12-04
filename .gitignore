@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-backend/
+test-results/
+playwright-report/
+*.log
+# Test fixtures that are logs on purpose (the text viewer's samples)
+!tests/fixtures/**/*.log
+.agents/
+.claude/
+.tenuvah/
+tools/
+# tinyjs build output (generated app, resources and sidecars)
+.build/
+release-out/
+# Stray copies of the source zip that get left in the repo; npm run package refuses to build while they are untracked
+Prysmix-*-source.zip

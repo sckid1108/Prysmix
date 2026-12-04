@@ -1,0 +1,507 @@
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TjsDirEntry, TjsRuntime } from '../../src/shared/bridge';
+
+type Backend = typeof import('../../src/backend/main');
+
+interface FakeDisk {
+  files?: Record<string, Uint8Array>;
+  dirs?: Record<string, TjsDirEntry[]>;
+  /** Files that exist but can't be opened for reading. */
+  unreadable?: string[];
+}
+
+function fakeTjs({ files = {}, dirs = {}, unreadable = [] }: FakeDisk): TjsRuntime {
+  const missing = (path: string): Error => new Error(`ENOENT ${path}`);
+  return {
+    readFile: (path) => {
+      const bytes = files[path];
+      return bytes ? Promise.resolve(bytes) : Promise.reject(missing(path));
+    },
+    readDir: (path) => {
+      const entries = dirs[path] ?? [];
+      return Promise.resolve(
+        (async function* () {
+          await Promise.resolve();
+          yield* entries;
+        })()
+      );
+    },
+    stat: (path) => {
+      const bytes = files[path];
+      if (bytes) return Promise.resolve({ isFile: true, isDirectory: false, size: bytes.length });
+      if (path in dirs) return Promise.resolve({ isFile: false, isDirectory: true, size: 0 });
+      return Promise.reject(missing(path));
+    },
+    open: (path) => {
+      if (unreadable.includes(path)) return Promise.reject(new Error(`EACCES ${path}`));
+      if (!(path in files)) return Promise.reject(missing(path));
+      return Promise.resolve({ close: () => Promise.resolve() });
+    },
+    watch: () => {
+      throw new Error('This fake disk does not watch: the folder-watch tests give their own tjs.watch.');
+    },
+  };
+}
+
+const file = (name: string): TjsDirEntry => ({ name, isFile: true, isDirectory: false });
+const folder = (name: string): TjsDirEntry => ({ name, isFile: false, isDirectory: true });
+
+// The backend keeps its launch queue in module state, so each test loads a fresh copy.
+let backend: Backend;
+beforeEach(async () => {
+  vi.resetModules();
+  backend = await import('../../src/backend/main');
+});
+
+/**
+ * Stands in for tinyjs's bridge: the frontend's `tiny.api.call` reaches the
+ * backend's `api` with its params and result passed through JSON, as tinyjs does.
+ * A failure reaches the page as the error's message, a plain string
+ * (docs/tinyjs/runtime/bridge.js: `String((e && e.message) || e)`).
+ */
+function jsonBridge(): void {
+  vi.stubGlobal('tiny', {
+    api: {
+      call: async (name: keyof typeof backend.api, params: unknown) => {
+        const wireParams = JSON.parse(JSON.stringify(params)) as never;
+        let result: unknown;
+        try {
+          result = await (backend.api[name] as (args: never) => unknown)(wireParams);
+        } catch (e) {
+          throw String((e instanceof Error && e.message) || e); // eslint-disable-line @typescript-eslint/only-throw-error
+        }
+        return JSON.parse(JSON.stringify(result)) as unknown;
+      },
+    },
+  });
+}
+
+describe('api.readFileBytes', () => {
+  it('returns the bytes as one base64 string, not a JSON array of numbers', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ files: { '/a/b.png': new Uint8Array([1, 2, 255]) } }));
+    await expect(backend.api.readFileBytes({ path: '/a/b.png' })).resolves.toBe('AQL/');
+  });
+
+  it('gets every byte of a file to the frontend unchanged, across the JSON bridge', async () => {
+    const bytes = new Uint8Array(1_000_003);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 2654435761) >>> 24;
+    bytes.set(Uint8Array.from({ length: 256 }, (_, i) => i));
+    vi.stubGlobal('tjs', fakeTjs({ files: { 'C:\\Pics\\big.exr': bytes } }));
+    jsonBridge();
+    const { readFileBytes } = await import('../../src/shared/bridge');
+
+    const received = await readFileBytes('C:\\Pics\\big.exr');
+    expect(received).toBeInstanceOf(Uint8Array);
+    expect(received).toEqual(bytes);
+  });
+
+  it('gets an empty file across as no bytes', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ files: { '/a/empty.png': new Uint8Array(0) } }));
+    jsonBridge();
+    const { readFileBytes } = await import('../../src/shared/bridge');
+    await expect(readFileBytes('/a/empty.png')).resolves.toEqual(new Uint8Array(0));
+  });
+
+  it.each([
+    ['ENOENT', 'not-found'],
+    ['ENOTDIR', 'not-found'],
+    ['EISDIR', 'not-found'],
+    ['EACCES', 'no-permission'],
+    ['EPERM', 'no-permission'],
+  ])('rejects with %s as %s', async (code, reason) => {
+    const failure = Object.assign(new Error('the system said no'), { code });
+    vi.stubGlobal('tjs', { ...fakeTjs({}), readFile: () => Promise.reject(failure) });
+    await expect(backend.api.readFileBytes({ path: '/a/b.png' })).rejects.toThrow(new Error(reason));
+  });
+
+  it('reads the code from the message when the error has none', async () => {
+    vi.stubGlobal('tjs', fakeTjs({}));
+    await expect(backend.api.readFileBytes({ path: '/gone.png' })).rejects.toThrow(new Error('not-found'));
+  });
+
+  it('rejects the frontend call with the reason too, as the plain string tinyjs sends', async () => {
+    vi.stubGlobal('tjs', fakeTjs({}));
+    jsonBridge();
+    const { readFileBytes, readFileErrorOf } = await import('../../src/shared/bridge');
+    const err: unknown = await readFileBytes('/gone.png').catch((e: unknown) => e);
+    expect(err).toBe('not-found');
+    expect(readFileErrorOf(err)).toBe('not-found');
+  });
+
+  it('passes any other failure on as it is', async () => {
+    const failure = Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+    vi.stubGlobal('tjs', { ...fakeTjs({}), readFile: () => Promise.reject(failure) });
+    await expect(backend.api.readFileBytes({ path: '/a/b.png' })).rejects.toBe(failure);
+  });
+});
+
+describe('api.listSiblingFiles', () => {
+  it('lists the files the release can show in the same folder, as full paths', async () => {
+    vi.stubGlobal(
+      'tjs',
+      fakeTjs({
+        dirs: {
+          'C:\\Pics': [file('b.PNG'), file('notes.docx'), file('part.step'), file('a.jpg'), file('C.mp4'), file('plan.dwg'), file('vase.glb'), file('scan.splat')],
+        },
+      })
+    );
+    await expect(backend.api.listSiblingFiles({ path: 'C:\\Pics\\a.jpg' })).resolves.toEqual([
+      'C:\\Pics\\a.jpg',
+      'C:\\Pics\\b.PNG',
+      'C:\\Pics\\C.mp4',
+      'C:\\Pics\\part.step',
+      'C:\\Pics\\plan.dwg',
+      'C:\\Pics\\scan.splat',
+      'C:\\Pics\\vase.glb',
+    ]);
+  });
+
+  it('sorts in natural, case-insensitive order', async () => {
+    vi.stubGlobal(
+      'tjs',
+      fakeTjs({ dirs: { '/m': [file('img10.png'), file('IMG2.jpg'), file('img1.webm'), file('Img3.mp3')] } })
+    );
+    await expect(backend.api.listSiblingFiles({ path: '/m/img1.webm' })).resolves.toEqual([
+      '/m/img1.webm',
+      '/m/IMG2.jpg',
+      '/m/Img3.mp3',
+      '/m/img10.png',
+    ]);
+  });
+
+  it('skips hidden files and sub-folders, even ones named like images', async () => {
+    vi.stubGlobal(
+      'tjs',
+      fakeTjs({ dirs: { '/m': [file('.hidden.png'), file('.png'), folder('sub.png'), folder('.git'), file('a.png')] } })
+    );
+    await expect(backend.api.listSiblingFiles({ path: '/m/a.png' })).resolves.toEqual(['/m/a.png']);
+  });
+
+  it('lists a file at a drive root with the root as its folder', async () => {
+    const disk = fakeTjs({ dirs: { 'C:\\': [file('pic.png'), file('b.png')] } });
+    const readDir = vi.fn((path: string) => disk.readDir(path));
+    vi.stubGlobal('tjs', { ...disk, readDir });
+    await expect(backend.api.listSiblingFiles({ path: 'C:\\pic.png' })).resolves.toEqual(['C:\\b.png', 'C:\\pic.png']);
+    expect(readDir).toHaveBeenCalledWith('C:\\');
+  });
+});
+
+describe('api.listFolder', () => {
+  it('lists a dropped folder in natural order, skipping hidden files, sub-folders and other types', async () => {
+    vi.stubGlobal(
+      'tjs',
+      fakeTjs({
+        dirs: {
+          '/home/ana/Drop': [
+            file('shot10.jpg'),
+            folder('nested'),
+            file('.DS_Store'),
+            file('.thumb.png'),
+            file('readme.docx'),
+            file('Shot2.png'),
+            file('clip.MKV'),
+          ],
+        },
+      })
+    );
+    await expect(backend.api.listFolder({ path: '/home/ana/Drop' })).resolves.toEqual([
+      '/home/ana/Drop/clip.MKV',
+      '/home/ana/Drop/Shot2.png',
+      '/home/ana/Drop/shot10.jpg',
+    ]);
+  });
+
+  it('returns an empty list for a folder with nothing to show', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ dirs: { '/empty': [file('a.docx')] } }));
+    await expect(backend.api.listFolder({ path: '/empty' })).resolves.toEqual([]);
+  });
+});
+
+describe('api.fileStatus', () => {
+  const disk: FakeDisk = {
+    files: { '/a/here.png': new Uint8Array(), '/a/locked.png': new Uint8Array() },
+    dirs: { '/a/folder.png': [] },
+    unreadable: ['/a/locked.png'],
+  };
+
+  it('is ok for a readable file', async () => {
+    vi.stubGlobal('tjs', fakeTjs(disk));
+    await expect(backend.api.fileStatus({ path: '/a/here.png' })).resolves.toBe('ok');
+  });
+
+  it('is not-found for a missing path or a folder', async () => {
+    vi.stubGlobal('tjs', fakeTjs(disk));
+    await expect(backend.api.fileStatus({ path: '/a/gone.png' })).resolves.toBe('not-found');
+    await expect(backend.api.fileStatus({ path: '/a/folder.png' })).resolves.toBe('not-found');
+  });
+
+  it('is no-permission, not missing, for a file it can not open (EACCES)', async () => {
+    vi.stubGlobal('tjs', fakeTjs(disk));
+    await expect(backend.api.fileStatus({ path: '/a/locked.png' })).resolves.toBe('no-permission');
+  });
+
+  it.each(['EACCES', 'EPERM'])('is no-permission when even looking at it fails with %s', async (code) => {
+    const failure = Object.assign(new Error('the system said no'), { code });
+    vi.stubGlobal('tjs', { ...fakeTjs(disk), stat: () => Promise.reject(failure) });
+    await expect(backend.api.fileStatus({ path: '/private/a.png' })).resolves.toBe('no-permission');
+  });
+
+  it('is no-permission for a file that is there but fails to open for another reason', async () => {
+    const failure = Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+    vi.stubGlobal('tjs', { ...fakeTjs(disk), open: () => Promise.reject(failure) });
+    await expect(backend.api.fileStatus({ path: '/a/here.png' })).resolves.toBe('no-permission');
+  });
+
+  it('closes the file it opened', async () => {
+    const close = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('tjs', { ...fakeTjs(disk), open: () => Promise.resolve({ close }) });
+    await backend.api.fileStatus({ path: '/a/here.png' });
+    expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe('api.fileSize', () => {
+  it('gives the size from stat, without reading the file', async () => {
+    const disk = fakeTjs({ files: { '/m/big.glb': new Uint8Array(1234) } });
+    const readFile = vi.fn((path: string) => disk.readFile(path));
+    vi.stubGlobal('tjs', { ...disk, readFile });
+    await expect(backend.api.fileSize({ path: '/m/big.glb' })).resolves.toBe(1234);
+    expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it('rejects with not-found or no-permission, as readFileBytes does', async () => {
+    vi.stubGlobal('tjs', fakeTjs({}));
+    await expect(backend.api.fileSize({ path: '/m/gone.glb' })).rejects.toThrow('not-found');
+    const failure = Object.assign(new Error('the system said no'), { code: 'EACCES' });
+    vi.stubGlobal('tjs', { ...fakeTjs({}), stat: () => Promise.reject(failure) });
+    await expect(backend.api.fileSize({ path: '/private/a.glb' })).rejects.toThrow('no-permission');
+  });
+});
+
+describe('api.watchFolder', () => {
+  interface StartedWatch {
+    path: string;
+    /** Reports a change to `name`, as txiki.js's watch does. */
+    fire: (name: string) => void;
+    close: ReturnType<typeof vi.fn>;
+  }
+
+  /** A disk whose tjs.watch records each watch it starts, so a test can fire its events. */
+  function watchedDisk(disk: FakeDisk) {
+    const watches: StartedWatch[] = [];
+    const base = fakeTjs(disk);
+    const readDir = vi.fn((path: string) => base.readDir(path));
+    const runtime: TjsRuntime = {
+      ...base,
+      readDir,
+      watch: (path, handler) => {
+        const close = vi.fn();
+        watches.push({ path, fire: (name) => { handler(name, 'rename'); }, close });
+        return { close };
+      },
+    };
+    vi.stubGlobal('tjs', runtime);
+    return { watches, readDir };
+  }
+
+  /** The app handle tinyjs passes: records each push with the fake clock's time. */
+  function fakeApp() {
+    const pushes: { at: number; event: string; data: unknown }[] = [];
+    return { pushes, app: { push: (event: string, data: unknown) => { pushes.push({ at: Date.now(), event, data }); } } };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 0 });
+    return () => { vi.useRealTimers(); };
+  });
+
+  it('watches the file\'s folder, and sends one listing for a burst once it has been quiet for 500 ms', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { 'C:\\Pics': [file('a.png'), file('b.jpg')] } });
+    const { pushes, app } = fakeApp();
+    await expect(backend.api.watchFolder({ path: 'C:\\Pics\\a.png' }, app)).resolves.toBe(true);
+    expect(watches.map((w) => w.path)).toEqual(['C:\\Pics']);
+
+    for (const name of ['b.jpg', 'b.jpg', 'c.tmp', 'b.jpg', 'notes.docx']) {
+      watches[0]?.fire(name);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    // The last event came at 400 ms: nothing is listed until 900 ms.
+    await vi.advanceTimersByTimeAsync(399);
+    expect(readDir).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readDir).toHaveBeenCalledOnce();
+    expect(pushes).toEqual([
+      { at: 900, event: 'folder-changed', data: { folder: 'C:\\Pics', files: ['C:\\Pics\\a.png', 'C:\\Pics\\b.jpg'] } },
+    ]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(pushes).toHaveLength(1);
+  });
+
+  it('still sends a list every 2 s while changes keep coming, then once more when they stop', async () => {
+    const { watches } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    // A change every 100 ms from 0 to 4400 ms: never 500 ms of quiet.
+    for (let t = 0; t < 4500; t += 100) {
+      watches[0]?.fire('copying.png');
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(pushes.map((p) => p.at)).toEqual([2000, 4000]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(pushes.map((p) => p.at)).toEqual([2000, 4000, 4900]);
+  });
+
+  it('skips changes inside sub-folders', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { 'C:\\Pics': [file('a.png')] } });
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: 'C:\\Pics\\a.png' }, app);
+    watches[0]?.fire('Holiday\\new.png');
+    watches[0]?.fire('Holiday/new.png');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(readDir).not.toHaveBeenCalled();
+    expect(pushes).toEqual([]);
+    watches[0]?.fire('new.png');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(pushes).toHaveLength(1);
+  });
+
+  it('closes the old watch when another folder is watched, and drops its unsent changes', async () => {
+    const { watches } = watchedDisk({ dirs: { '/a': [file('x.png')], '/b': [file('y.png')] } });
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/a/x.png' }, app);
+    watches[0]?.fire('new.png');
+    await backend.api.watchFolder({ path: '/b/y.png' }, app);
+    expect(watches.map((w) => w.path)).toEqual(['/a', '/b']);
+    expect(watches[0]?.close).toHaveBeenCalledOnce();
+    expect(watches[1]?.close).not.toHaveBeenCalled();
+
+    watches[0]?.fire('late.png');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(pushes).toEqual([]);
+    watches[1]?.fire('z.png');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(pushes).toEqual([{ at: 3500, event: 'folder-changed', data: { folder: '/b', files: ['/b/y.png'] } }]);
+  });
+
+  it('never sends the old folder\'s list when it finishes after another folder is watched', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { '/a': [file('x.png')], '/b': [file('y.png')] } });
+    let finishSlow: () => void = () => undefined;
+    readDir.mockImplementationOnce(() => Promise.resolve((async function* () {
+      await new Promise<void>((resolve) => { finishSlow = resolve; });
+      yield file('x.png');
+    })()));
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/a/x.png' }, app);
+    watches[0]?.fire('new.png');
+    await vi.advanceTimersByTimeAsync(500); // /a's listing starts, and waits
+    await backend.api.watchFolder({ path: '/b/y.png' }, app);
+    finishSlow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readDir).toHaveBeenCalledWith('/a');
+    expect(pushes).toEqual([]);
+  });
+
+  it('resolves false, and logs it once, for a folder that can not be watched', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    vi.stubGlobal('tjs', {
+      ...fakeTjs({}),
+      watch: () => { throw Object.assign(new Error('ENOSYS: function not implemented'), { code: 'ENOSYS' }); },
+    });
+    await expect(backend.api.watchFolder({ path: '\\\\nas\\share\\a.png' }, fakeApp().app)).resolves.toBe(false);
+    expect(log).toHaveBeenCalledOnce();
+    expect(log.mock.calls[0]?.[0]).toContain('\\\\nas\\share');
+  });
+
+  it('sends an empty list when the folder is gone', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
+    readDir.mockImplementation((path: string) => Promise.reject(new Error(`ENOENT ${path}`)));
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    watches[0]?.fire('m');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(pushes).toEqual([{ at: 500, event: 'folder-changed', data: { folder: '/m', files: [] } }]);
+  });
+
+  it('never sends a slow listing that a newer one has overtaken', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { '/m': [file('a.png'), file('b.png')] } });
+    let finishSlow: () => void = () => undefined;
+    const slowList = (async function* () {
+      await new Promise<void>((resolve) => { finishSlow = resolve; });
+      yield file('a.png');
+    })();
+    readDir.mockImplementationOnce(() => Promise.resolve(slowList));
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    watches[0]?.fire('b.png');
+    await vi.advanceTimersByTimeAsync(500); // the slow listing starts
+    watches[0]?.fire('b.png');
+    await vi.advanceTimersByTimeAsync(500); // a second listing starts, and finishes
+    finishSlow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readDir).toHaveBeenCalledTimes(2);
+    expect(pushes).toEqual([{ at: 1000, event: 'folder-changed', data: { folder: '/m', files: ['/m/a.png', '/m/b.png'] } }]);
+  });
+});
+
+describe('rejectionReason', () => {
+  it('matches tinyjs, which sends a failed call back as its message string', () => {
+    expect(TINYJS_BRIDGE).toContain('result = String((e && e.message) || e);');
+  });
+
+  it('reads tinyjs\'s plain-string rejection, and an Error\'s message', async () => {
+    const { rejectionReason, readFileErrorOf } = await import('../../src/shared/bridge');
+    expect(rejectionReason('no-permission')).toBe('no-permission');
+    expect(rejectionReason(new Error('not-found'))).toBe('not-found');
+    expect(readFileErrorOf('no-permission')).toBe('no-permission');
+    expect(readFileErrorOf('not-found')).toBe('not-found');
+    expect(readFileErrorOf('EIO: i/o error')).toBeNull();
+  });
+});
+
+/** tinyjs v0.78.0's backend runtime, as copied into docs/tinyjs. */
+const TINYJS_BRIDGE = readFileSync(new URL('../../docs/tinyjs/runtime/bridge.js', import.meta.url), 'utf8');
+
+describe('onOpenFiles', () => {
+  // tinyjs calls the hook as onOpenFiles(paths, app), for cold-start files too,
+  // before the page has loaded (docs/tinyjs/runtime/bridge.js, fire('onOpenFiles', ...)).
+  it('queues files the release can show, signals the page, and hands them out once', () => {
+    const push = vi.fn();
+    backend.onOpenFiles(['/x/readme.docx', '/x/a.png', '/x/b.step', '/x/c.mp4', '/x/d.stl', '/x/e.spz'], { push });
+    expect(push.mock.calls).toEqual([['files-opened', null]]);
+    expect(backend.api.consumeLaunchFiles()).toEqual(['/x/a.png', '/x/b.step', '/x/c.mp4', '/x/d.stl', '/x/e.spz']);
+    expect(backend.api.consumeLaunchFiles()).toEqual([]);
+  });
+
+  it('keeps cold-start files queued for a page that was not listening yet', () => {
+    // The push is lost if the page hasn't subscribed: the queue still has them.
+    backend.onOpenFiles(['/x/first.png'], { push: vi.fn() });
+    backend.onOpenFiles(['/x/second.png'], { push: vi.fn() });
+    expect(backend.api.consumeLaunchFiles()).toEqual(['/x/first.png', '/x/second.png']);
+  });
+
+  it('never pushes an event tinyjs pushes itself, such as its own open-files with { paths }', () => {
+    const reserved = new Set([...TINYJS_BRIDGE.matchAll(/\bpush\('([\w.-]+)'/g)].map((m) => m[1]));
+    // Pins the reading of tinyjs's source: it does push 'open-files', as { paths }.
+    expect(reserved).toContain('open-files');
+    expect(TINYJS_BRIDGE).toContain("push('open-files', { paths");
+    const push = vi.fn();
+    backend.onOpenFiles(['/x/a.png'], { push });
+    const pushed = push.mock.calls.map(([name]) => name as string);
+    expect(pushed.length).toBeGreaterThan(0);
+    for (const name of pushed) expect(reserved).not.toContain(name);
+  });
+
+  it('queues the first path when none is supported, so the frontend shows the unsupported card', () => {
+    backend.onOpenFiles(['/x/readme.docx', '/x/notes.xlsx'], { push: vi.fn() });
+    expect(backend.api.consumeLaunchFiles()).toEqual(['/x/readme.docx']);
+  });
+
+  it('does nothing for an empty launch', () => {
+    const push = vi.fn();
+    backend.onOpenFiles([], { push });
+    expect(push).not.toHaveBeenCalled();
+    expect(backend.api.consumeLaunchFiles()).toEqual([]);
+  });
+});

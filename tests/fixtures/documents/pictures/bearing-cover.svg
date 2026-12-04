@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="160" viewBox="0 0 320 160">
+  <title>Bearing cover</title>
+  <rect width="320" height="160" fill="#e5ebed"/>
+  <circle cx="160" cy="80" r="56" fill="#00685f"/>
+  <circle cx="160" cy="80" r="20" fill="#ffffff"/>
+</svg>

@@ -1,0 +1,21 @@
+/* Images, as design/image-zoom.html shows them: the picture on the canvas, the zoom readout in the HUD. */
+.viewer.image {
+  --checker-size: 16px;
+  --checker-ink: #e1e6e7;
+  overflow: hidden;
+  touch-action: none;
+}
+.viewer.image-pannable { cursor: grab; }
+.viewer.image-dragging { cursor: grabbing; }
+/* Placed by the viewer: top-left at the origin, moved by its transform, sized in CSS pixels. */
+.viewer.image img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  /* A subtle checkerboard behind transparent areas, its squares the same size at any zoom. */
+  background: repeating-conic-gradient(var(--checker-ink) 0 25%, var(--panel) 0 50%) 0 0 / var(--checker-size) var(--checker-size);
+  /* The photo's EXIF orientation, which the WebView honours by default. */
+  image-orientation: from-image;
+}
+.hud output { font: var(--mono); margin-inline: var(--measure-12px); }

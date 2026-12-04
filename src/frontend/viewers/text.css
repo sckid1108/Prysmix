@@ -1,0 +1,37 @@
+/* Text, data and code, as design/json.html and design/code.html show them. */
+.viewer.text-view {
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+  --print-ink: #223d44;
+}
+/* The scrolling region: clear of the chevrons at the sides and the HUD below. */
+.text-view .document {
+  position: absolute;
+  inset: var(--edge) var(--media-footer) var(--media-footer);
+  overflow: auto;
+}
+/* Focused when the file opens so the page keys scroll it; the ring shows from the first Tab away and back. */
+.text-view .document[data-quiet]:focus { outline: none; }
+.text-view .source {
+  margin: 0 auto;
+  max-width: var(--measure-660px);
+  padding: var(--measure-24px);
+  background: var(--on-accent);
+  border: var(--measure-1px) solid var(--line);
+  color: var(--ink);
+  /* Long lines wrap, and a word with no break in it (a URL, a minified line) breaks anywhere. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--mono);
+  font-size: var(--type-label);
+  tab-size: 4;
+  /* The app turns selection off (styles.css); the text is what the user copies. */
+  user-select: text;
+}
+.text-view .source code { font: inherit; }
+/* highlight.js's classes, in the design's three colours: keywords bold in the accent, strings in print ink, comments muted. */
+.text-view .source :is(.hljs-keyword, .hljs-built_in, .hljs-type, .hljs-literal, .hljs-attr, .hljs-name, .hljs-section, .hljs-selector-tag, .hljs-meta) {
+  color: var(--accent);
+  font-weight: bold;
+}
+.text-view .source :is(.hljs-string, .hljs-regexp, .hljs-symbol) { color: var(--print-ink); font-weight: normal; }
+.text-view .source :is(.hljs-comment, .hljs-quote, .hljs-doctag) { color: var(--muted); font-style: italic; font-weight: normal; }

@@ -1,0 +1,4 @@
+# A bearing cover
+part: Bearing cover
+revision: 3
+holes: [4, 6]

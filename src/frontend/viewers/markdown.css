@@ -1,0 +1,70 @@
+/* Markdown, as design/markdown.html shows it: the rendered file on a white sheet in the app's light style. */
+.viewer.markdown-view {
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+  /* The header's colour, from design/viewer.css: the app's own styles don't have it. */
+  --title-bar: #e5ebed;
+}
+/* The scrolling region: clear of the chevrons at the sides and the HUD below. */
+.markdown-view .document {
+  position: absolute;
+  inset: var(--edge) var(--media-footer) var(--media-footer);
+  overflow: auto;
+}
+/* Focused when the file opens so the page keys scroll it; the ring shows from the first Tab away and back. */
+.markdown-view .document[data-quiet]:focus { outline: none; }
+.markdown-view .paper {
+  margin: 0 auto;
+  max-width: var(--measure-660px);
+  padding: var(--measure-24px);
+  background: var(--on-accent);
+  border: var(--measure-1px) solid var(--line);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  /* The app turns selection off (styles.css); the text is what the user copies. */
+  user-select: text;
+}
+/* The app's plain element styles are for its own chrome (muted paragraphs, a mono small); the document's are its own. */
+.markdown-view .paper p { color: inherit; margin: var(--measure-8px) 0; }
+.markdown-view .paper small { font: inherit; }
+.markdown-view .paper :is(h1, h2, h3, h4, h5, h6) { margin: var(--edge) 0 var(--measure-8px); line-height: 1.25; }
+.markdown-view .paper > :first-child { margin-top: 0; }
+.markdown-view .paper h1 { font-size: var(--type-heading); }
+.markdown-view .paper h2 { font-size: calc(var(--type-body-size) * 1.3); }
+.markdown-view .paper :is(h3, h4, h5, h6) { font-size: var(--type-body-size); }
+.markdown-view .paper :is(ul, ol) { margin: var(--measure-8px) 0; padding-left: var(--measure-24px); }
+.markdown-view .paper a { color: var(--accent); cursor: pointer; }
+.markdown-view .paper a:not([href]) { color: inherit; cursor: auto; text-decoration: none; }
+.markdown-view .paper blockquote {
+  margin: var(--measure-8px) 0;
+  padding: 0 var(--measure-16px);
+  border-left: var(--measure-3px) solid var(--line);
+  color: var(--muted);
+}
+.markdown-view .paper hr { border: 0; border-top: var(--measure-1px) solid var(--line); margin: var(--edge) 0; }
+.markdown-view .paper :is(code, kbd, pre) { font: var(--mono); font-size: var(--type-label); }
+.markdown-view .paper :not(pre) > code { padding: 0 var(--measure-4px); background: var(--canvas); border-radius: var(--measure-4px); }
+.markdown-view .paper pre {
+  margin: var(--measure-8px) 0;
+  padding: var(--measure-12px);
+  background: var(--canvas);
+  border: var(--measure-1px) solid var(--line);
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.markdown-view .paper img { display: block; max-width: var(--measure-100pct); height: auto; }
+/* A block that scrolls: a table of default `display: table` ignores max-width, and would run past the sheet. */
+.markdown-view .paper table { display: block; overflow-x: auto; border-collapse: collapse; margin: var(--measure-8px) 0; max-width: var(--measure-100pct); }
+.markdown-view .paper :is(th, td) {
+  padding: var(--measure-8px) var(--measure-12px);
+  border-bottom: var(--measure-1px) solid var(--line);
+  text-align: left;
+}
+.markdown-view .paper th { background: var(--title-bar); }
+/* What stands in for a picture that was skipped. */
+.markdown-view .paper .skipped {
+  display: grid;
+  margin: var(--edge) 0 0;
+  padding: var(--measure-12px);
+  border: var(--measure-1px) dashed var(--muted);
+  color: var(--muted);
+}

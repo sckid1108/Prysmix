@@ -1,0 +1,42 @@
+{
+  "name": "prysmix",
+  "title": "Prysmix",
+  "version": "1.4.0",
+  "id": "com.tenuvahdesigns.prysmix",
+  "size": "1024x768",
+  "icon": "assets/icon.png",
+  "readAccess": true,
+  "windowPlacement": true,
+  "rememberWindows": true,
+  "frontend": {
+    "build": "npm run build",
+    "dist": "dist",
+    "dev": "npm run dev -- --host 127.0.0.1",
+    "devUrl": "http://127.0.0.1:5173"
+  },
+  "windows": {
+    "icon": "assets/icon.png"
+  },
+  "linux": {
+    "icon": "assets/icon-512.png"
+  },
+  "fileExtensions": [
+    "png", "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp", "gif", "apng", "webp", "svg", "bmp", "ico", "avif",
+    "tif", "tiff", "psd", "psb", "xcf", "tga", "dds", "exr", "hdr", "heic", "heif", "jxl", "jp2", "qoi",
+    "pcx", "ppm", "pgm", "pbm",
+    "dng", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "pef",
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg",
+    "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff",
+    "dxf", "dwg",
+    "glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "dae", "3ds", "usdz",
+    "splat", "ksplat", "spz",
+    "step", "stp", "iges", "igs", "brep", "brp",
+    "pdf",
+    "txt", "log", "json", "xml", "yaml", "yml", "ini", "toml",
+    "js", "jsx", "tsx", "py", "c", "h", "cc", "cpp", "hpp", "cs", "java", "kt", "swift", "go", "rs", "rb", "php", "lua",
+    "sh", "ps1", "bat", "css", "sql", "v", "sv", "vhd", "vhdl",
+    "csv", "tsv",
+    "md", "markdown",
+    "html", "htm"
+  ]
+}

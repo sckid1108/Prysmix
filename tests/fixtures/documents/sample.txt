@@ -1,0 +1,5 @@
+Prysmix text sample
+
+A plain text file shows in a fixed-width font on a white sheet. This long line has no line break of its own, so the viewer has to wrap it to the width of the window instead of scrolling sideways.
+
+Unbroken: abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij

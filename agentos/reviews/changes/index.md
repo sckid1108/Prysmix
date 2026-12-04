@@ -1,0 +1,33 @@
+# Advice on changes, reviews of agents, and evaluations
+
+- [Evaluation of plan/maintenance](2026-12-04-evaluation-of-plan-maintenance-126d97.md): 5 findings and 7 proposals.
+- [Review of Front End Programmer](2026-12-04-review-of-front-end-programmer-a40c40.md): 7 findings and 6 proposals.
+- [Evaluation of plan/v1-3](2026-12-04-evaluation-of-plan-v1-3-c39525.md): 10 findings and 12 proposals.
+- [Review of Front End Assistant Programmer](2026-12-04-review-of-front-end-assistant-prog-5e03f0.md): 6 findings and 5 proposals.
+- [Review of Front End Programmer](2026-12-04-review-of-front-end-programmer-65a669.md): 6 findings and 8 proposals.
+- [Review of Front End Assistant Programmer](2026-12-04-review-of-front-end-assistant-prog-596bdb.md): 5 findings and 6 proposals.
+- [Evaluation of plan/v1-2](2026-12-03-evaluation-of-plan-v1-2-7a8721.md): 10 findings and 10 proposals.
+- [Review of Front End Programmer](2026-12-03-review-of-front-end-programmer-a91873.md): 6 findings and 4 proposals.
+- [Review of Front End Programmer](2026-12-03-review-of-front-end-programmer-6ada23.md): 5 findings and 2 proposals.
+- [Evaluation of plan/v1-1](2026-12-03-evaluation-of-plan-v1-1-6faa58.md): 8 findings and 9 proposals.
+- [Review of Front End Programmer](2026-12-03-review-of-front-end-programmer-aa94d4.md): 6 findings and 3 proposals.
+- [Review of Front End Assistant Programmer](2026-12-03-review-of-front-end-assistant-prog-29a7a0.md): 5 findings and 4 proposals.
+- [Evaluation of plan/release](2026-12-03-evaluation-of-plan-release-921660.md): 8 findings and 12 proposals.
+- [Review of Front End Programmer](2026-12-03-review-of-front-end-programmer-ea9829.md): 5 findings and 5 proposals.
+- [Evaluation of plan/foundations](2026-12-03-evaluation-of-plan-foundations-22db61.md): 9 findings and 14 proposals.
+- [Review of UI/UX Designer](2026-12-02-review-of-ui-ux-designer-e2bb3c.md): 8 findings and 7 proposals.
+- [Review of Front End Programmer](2026-12-02-review-of-front-end-programmer-e4bb79.md): 5 findings and 3 proposals.
+- [Review of Front End Programmer](2026-12-02-review-of-front-end-programmer-fef19a.md): 8 findings and 8 proposals.
+- [Review of UI/UX Designer](2026-12-02-review-of-ui-ux-designer-bd8898.md): 7 findings and 5 proposals.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-3e615e.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-a4c3a6.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-7d6987.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-c2b75a.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-bfeb5e.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-8eed87.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-7371dc.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-7d9693.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-680300.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-0e51df.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-4a9027.md): Fine.
+- [The Coordinator's view on a command](2026-12-02-coordinators-view-on-command-fd9243.md): Fine.

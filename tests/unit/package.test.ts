@@ -1,0 +1,239 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error: plain Node scripts with no type declarations
+import { archiveSource, main, plan, platformOf, sourceZipName, zipName } from '../../scripts/package/index.js';
+// @ts-expect-error: plain Node scripts with no type declarations
+import { list, zip } from '../../scripts/package/zip.js';
+
+interface Entry { name: string; data?: Buffer; mode: number }
+interface Listed { name: string; mode: number; size: number }
+type Plan = (buildDir: string, releaseDir: string, os: string, appName: string) => Entry[];
+type Main = (options: Record<string, unknown>) => number;
+const planZip = plan as Plan;
+const run = main as Main;
+const names = (entries: Entry[]) => entries.map((e) => e.name);
+const zipOf = zip as (entries: Entry[]) => Buffer;
+const listZip = list as (buffer: Buffer) => Listed[];
+const zipFile = zipName as (version: string, os: string) => string;
+const sourceZip = sourceZipName as (version: string) => string;
+const archive = archiveSource as (dir: string, file: string, version: string, exec: (...args: unknown[]) => void) => void;
+const platform = platformOf as (platform: string, arch: string) => string | null;
+
+const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
+
+describe('release versions', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.4.0 for Live folder', () => {
+    expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
+    expect(readJson('package.json').version).toBe('1.4.0');
+  });
+
+  it('has the same version in package-lock.json, and in the README that ships', () => {
+    const { version } = readJson('package.json');
+    const lock = readJson('package-lock.json') as { version: string; packages: Record<string, { version: string }> };
+    expect(lock.version).toBe(version);
+    expect(lock.packages['']?.version).toBe(version);
+    const readme = readFileSync(new URL('../../release/README.txt', import.meta.url), 'utf8');
+    expect(readme).toContain(`Version ${version}.`);
+    expect(readme).toContain(`Prysmix-${version}-source.zip`);
+  });
+});
+
+describe('zip names', () => {
+  it('names the zip by version and platform, and has no release for other systems', () => {
+    expect(zipFile('1.0.0', 'windows')).toBe('Prysmix-1.0.0-windows-x64.zip');
+    expect(zipFile('1.0.0', 'linux')).toBe('Prysmix-1.0.0-linux-x64.zip');
+    expect(sourceZip('1.0.0')).toBe('Prysmix-1.0.0-source.zip');
+    expect(platform('win32', 'x64')).toBe('windows');
+    expect(platform('linux', 'x64')).toBe('linux');
+    expect(platform('darwin', 'arm64')).toBeNull();
+    expect(platform('win32', 'arm64')).toBeNull();
+  });
+});
+
+describe('zip files', () => {
+  it('round-trips names, sizes and permissions', () => {
+    const data = Buffer.from('hello hello hello hello');
+    const out = listZip(zipOf([{ name: 'a/', mode: 0o755 }, { name: 'a/run', data, mode: 0o755 }, { name: 'ü.txt', data: Buffer.alloc(0), mode: 0o644 }]));
+    expect(out).toEqual([
+      { name: 'a/', mode: 0o755, size: 0 },
+      { name: 'a/run', mode: 0o755, size: data.length },
+      { name: 'ü.txt', mode: 0o644, size: 0 },
+    ]);
+  });
+});
+
+describe('the release zip contents', () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A small fake base: a build folder for the platform and the three release files. */
+  function fake(os: 'windows' | 'linux', extra: string[] = []): { build: string; release: string } {
+    const base = mkdtempSync(join(tmpdir(), 'prysmix-package-'));
+    made.push(base);
+    const build = join(base, 'dist');
+    const release = join(base, 'release');
+    mkdirSync(join(build, 'resources', 'sub'), { recursive: true });
+    mkdirSync(join(build, 'executables'));
+    mkdirSync(release);
+    const files = os === 'windows' ? ['prysmix.exe', 'launcher.exe'] : ['prysmix', 'launcher', 'icon.png'];
+    for (const f of [...files, 'resources/sub/data.bin', ...extra]) writeFileSync(join(build, f), f);
+    for (const f of ['README.txt', 'LICENSE.txt', 'THIRD_PARTY_LICENSES.txt']) writeFileSync(join(release, f), f);
+    return { build, release };
+  }
+
+  it('is the build output plus the three release files, all under Prysmix/ (Windows)', () => {
+    const { build, release } = fake('windows');
+    expect(names(planZip(build, release, 'windows', 'prysmix'))).toEqual([
+      'Prysmix/',
+      'Prysmix/executables/',
+      'Prysmix/launcher.exe',
+      'Prysmix/prysmix.exe',
+      'Prysmix/resources/',
+      'Prysmix/resources/sub/',
+      'Prysmix/resources/sub/data.bin',
+      'Prysmix/README.txt',
+      'Prysmix/LICENSE.txt',
+      'Prysmix/THIRD_PARTY_LICENSES.txt',
+    ]);
+  });
+
+  it('holds the launcher and icon.png on Linux, and the written zip lists the same names', () => {
+    const { build, release } = fake('linux');
+    const entries = planZip(build, release, 'linux', 'prysmix');
+    expect(names(entries)).toEqual(expect.arrayContaining(['Prysmix/prysmix', 'Prysmix/launcher', 'Prysmix/icon.png']));
+    expect(listZip(zipOf(entries)).map((e) => e.name)).toEqual(names(entries));
+  });
+
+  it('fails when the build lacks the launcher, or already holds a release file', () => {
+    const missing = fake('windows');
+    rmSync(join(missing.build, 'launcher.exe'));
+    expect(() => planZip(missing.build, missing.release, 'windows', 'prysmix')).toThrow(/launcher\.exe/);
+    const clash = fake('windows', ['readme.TXT']);
+    expect(() => planZip(clash.build, clash.release, 'windows', 'prysmix')).toThrow(/README\.txt/);
+  });
+
+  /** A fake base that is a git repo with package.json, tinyjs.json and src/app.ts committed; dist/ is not. */
+  function fakeRepo(version: string): string {
+    const base = join(fake('windows').build, '..');
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ version }));
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version }));
+    mkdirSync(join(base, 'src'));
+    writeFileSync(join(base, 'src', 'app.ts'), 'committed');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
+    git('init', '-q');
+    // A throwaway repo: keep it independent of the user's git config.
+    for (const [key, value] of Object.entries({ 'user.name': 'Test', 'user.email': 'test@example.invalid', 'commit.gpgsign': 'false', 'core.autocrlf': 'false' })) {
+      git('config', key, value);
+    }
+    git('add', 'package.json', 'tinyjs.json', 'src/app.ts');
+    git('commit', '-q', '-m', 'fixture');
+    return base;
+  }
+
+  /**
+   * Per-test timeout for the tests that spawn real git processes (init, config, commit, status, archive).
+   * Each git spawn is slow on a loaded Windows check machine, so vitest's 5 s default trips there though
+   * the tests pass locally. 20 s still fails a real hang.
+   */
+  const GIT_TEST_TIMEOUT_MS = 20_000;
+
+  it('writes release-out/Prysmix-<version>-<os>-x64.zip and the source zip from git archive of HEAD', () => {
+    const base = fakeRepo('2.3.4');
+    // Uncommitted edits and untracked files must not reach the source zip.
+    writeFileSync(join(base, 'src', 'app.ts'), 'edited after the commit, so longer');
+    writeFileSync(join(base, 'src', 'untracked.ts'), 'untracked');
+    const lines: string[] = [];
+    const code = run({
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: (l: string) => lines.push(l),
+    });
+    expect(code).toBe(0);
+    const zipPath = join(base, 'release-out', 'Prysmix-2.3.4-windows-x64.zip');
+    expect(listZip(readFileSync(zipPath)).map((e) => e.name)).toContain('Prysmix/launcher.exe');
+    expect(lines.join('\n')).toContain('Prysmix-2.3.4-windows-x64.zip');
+
+    const sourcePath = join(base, 'release-out', 'Prysmix-2.3.4-source.zip');
+    const source = listZip(readFileSync(sourcePath));
+    expect(source.map((e) => e.name).sort()).toEqual([
+      'Prysmix-2.3.4-source/',
+      'Prysmix-2.3.4-source/package.json',
+      'Prysmix-2.3.4-source/src/',
+      'Prysmix-2.3.4-source/src/app.ts',
+      'Prysmix-2.3.4-source/tinyjs.json',
+    ]);
+    expect(source.find((e) => e.name.endsWith('src/app.ts'))?.size).toBe('committed'.length);
+    expect(lines.join('\n')).toContain('Prysmix-2.3.4-source.zip');
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('archives HEAD with git archive into the named file, under Prysmix-<version>-source/', () => {
+    const calls: unknown[][] = [];
+    archive('/repo', '/repo/release-out/Prysmix-1.0.0-source.zip', '1.0.0', (...args: unknown[]) => { calls.push(args); });
+    expect(calls).toEqual([[
+      'git',
+      ['archive', '--format=zip', '--prefix=Prysmix-1.0.0-source/', '-o', '/repo/release-out/Prysmix-1.0.0-source.zip', 'HEAD'],
+      { cwd: '/repo', stdio: 'inherit' },
+    ]]);
+  });
+
+  it('refuses to run outside a git checkout, and with uncommitted changes, using git itself', () => {
+    const errors: string[] = [];
+    const options = {
+      platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', runBuild: () => true, log: () => undefined, fail: (m: string) => errors.push(m),
+    };
+    const notRepo = join(fake('windows').build, '..');
+    writeFileSync(join(notRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(notRepo, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
+    // The temp folder may itself sit inside a git checkout (as on the checks runner): stop git looking above it.
+    vi.stubEnv('GIT_CEILING_DIRECTORIES', dirname(notRepo));
+    try {
+      expect(run({ ...options, base: notRepo })).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const repo = fakeRepo('1.0.0');
+    writeFileSync(join(repo, 'src', 'app.ts'), 'edited');
+    expect(run({ ...options, base: repo })).toBe(1);
+
+    expect(errors[0]).toMatch(/not a git checkout/);
+    expect(errors[1]).toMatch(/uncommitted/);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('fails when git archive fails', () => {
+    const base = fakeRepo('1.0.0');
+    const errors: string[] = [];
+    const code = run({
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      archive: () => { throw new Error('no HEAD'); }, fail: (m: string) => errors.push(m),
+    });
+    expect(code).toBe(1);
+    expect(errors).toEqual(['git archive failed: no HEAD']);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('refuses uncommitted changes, a missing tinyjs and unequal versions, without building', () => {
+    const { build } = fake('windows');
+    const base = join(build, '..');
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
+    let built = 0;
+    const options = { base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => { built++; return true; } };
+    const errors: string[] = [];
+    const fail = (m: string) => errors.push(m);
+
+    expect(run({ ...options, isClean: () => false, fail })).toBe(1);
+    expect(run({ ...options, tinyjs: null, fail })).toBe(1);
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.1' }));
+    expect(run({ ...options, fail })).toBe(1);
+    expect(run({ ...options, platform: 'darwin', arch: 'arm64', fail })).toBe(1);
+
+    expect(built).toBe(0);
+    expect(errors[0]).toMatch(/uncommitted/);
+    expect(errors[1]).toMatch(/tinyjs not found/);
+    expect(errors[2]).toMatch(/1\.0\.1/);
+    expect(errors[3]).toMatch(/no Prysmix release/);
+  });
+});

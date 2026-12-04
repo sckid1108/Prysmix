@@ -1,0 +1,4 @@
+# Prysmix fixture
+newmtl clay
+Kd 0.75 0.42 0.3
+map_Kd -s 1 1 1 clay.png

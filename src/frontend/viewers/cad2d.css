@@ -1,0 +1,59 @@
+/* 2D CAD drawings, as design/cad-light.html, cad-dark.html and cad-layers.html show them. */
+/* Only the CAD styles use these, with design/viewer.css's values (styles.css keeps just the tokens it uses itself). */
+:root {
+  --on-accent: #ffffff;
+  --measure-198px: 198px;
+  --measure-66pct: 66%;
+  --measure-66vh: 66vh;
+}
+.viewer.cad2d {
+  --media-footer: calc(var(--control) + var(--edge) * 2);
+  --cad-drawer: var(--measure-198px);
+  /* Where the Layers drawer starts: under the toolbar (its padding and 40px buttons) and the gap below it. */
+  --cad-drawer-top: calc(var(--edge) + var(--control) + var(--measure-5px) * 2 + var(--measure-8px));
+  /* The light sheet. controls.ts's SHEETS paints the same colours inside the drawing. */
+  background: var(--on-accent);
+}
+.viewer.cad2d.cad-dark { background: var(--ink); }
+/* The drawing keeps clear of the chevrons and the HUD's band, and of the drawer when it's open. */
+.cad-viewport {
+  position: absolute;
+  inset: var(--media-footer) calc(var(--edge) + var(--measure-40px)) var(--media-footer);
+  cursor: grab;
+  touch-action: none;
+}
+.cad-viewport canvas { display: block; }
+.cad-viewport.cad-dragging { cursor: grabbing; }
+.viewer.cad-layers-open .cad-viewport { right: var(--cad-drawer); }
+/* Both chevrons drop below the drawer, as design/viewer.css does. */
+#viewport:has(.cad-layers-open) .chev { top: var(--measure-66pct); }
+/* Out of Snip's way, as the HUD and chevrons are, without moving the drawing. styles.css hides the toolbar. */
+#viewport.snipping .cad-readout { visibility: hidden; }
+/* A lone file's dimmed chevrons keep their panel, so they show on the dark sheet too. */
+#viewport:has(.viewer.cad2d) .chev:disabled { background: var(--panel); }
+.cad-readout {
+  position: absolute;
+  top: var(--edge);
+  left: var(--edge);
+  display: flex;
+  gap: var(--measure-12px);
+  padding: var(--measure-9px) var(--measure-16px);
+  border-radius: var(--pill-radius);
+  font: var(--mono);
+}
+.cad-toolbar [aria-expanded="true"], .cad-toolbar [aria-pressed="true"] { background: var(--hover); }
+.cad-layers {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--measure-4px);
+  padding: var(--measure-12px);
+  /* Stops above the chevrons (centred at 66% of the height, 48px tall), however small the window. */
+  max-height: calc(var(--measure-66vh) - var(--measure-24px) - var(--cad-drawer-top) - var(--edge));
+  max-width: calc(var(--cad-drawer) - var(--edge));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.cad-layers[hidden] { display: none; }
+.cad-layers label { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--measure-8px); }
+.cad-layers input { accent-color: var(--accent); }

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prysmix</title>
+</head>
+<body>
+  <main id="viewport">
+    <div id="stage" class="stage"></div>
+
+    <section id="splash" class="splash">
+      <img src="./assets/Splash Screen.jpg" alt="Prysmix" />
+      <p>Drop a file here or press <kbd>Ctrl+O</kbd> to open.</p>
+    </section>
+
+    <div id="loading" class="glass pill" role="status" hidden>Loading…</div>
+
+    <section id="error-card" class="card glass" role="alert" hidden>
+      <small id="error-file" class="eyebrow"></small>
+      <h1>Unable to open file</h1>
+      <p id="error-reason"></p>
+    </section>
+
+    <button id="btn-prev" class="glass chev prev" type="button" title="Previous file (Left arrow)" aria-label="Previous file" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <button id="btn-next" class="glass chev next" type="button" title="Next file (Right arrow)" aria-label="Next file" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    </button>
+
+    <div class="glass hud" role="group" aria-label="Viewer tools">
+      <button id="btn-snip" type="button" title="Open a file to snip a region" aria-label="Snip" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="m8 8 12 12M8 16 20 4" /></svg>Snip
+      </button>
+      <button id="btn-edit" type="button" title="Open in your default app" aria-label="Edit" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4L8 20H4zM14 6l4 4" /></svg>Edit
+      </button>
+      <button id="btn-support" type="button" title="Support on Buy Me a Coffee" aria-label="Support">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-2 12H6zM3 5h15M17 9h2a3 3 0 0 1-3 6" /></svg>Support
+      </button>
+    </div>
+  </main>
+
+  <div id="about" class="shade" hidden>
+    <dialog id="about-dialog" class="glass" aria-modal="true" aria-labelledby="about-name" aria-describedby="about-dismiss-hint">
+      <div class="brand">
+        <img src="./assets/Icon.jpg" alt="" />
+        <div>
+          <small class="eyebrow">VERSION 1.4.0</small>
+          <h1 id="about-name">Prysmix</h1>
+          <p>Built by Tenuvah Designs</p>
+        </div>
+      </div>
+      <section class="credits">
+        <h2>Library credits</h2>
+        <dl tabindex="0" role="region" aria-label="Library credits">
+          <dt>tinyjs</dt><dd>MIT</dd>
+          <dt>txiki.js</dt><dd>MIT</dd>
+          <dt>@imagemagick/magick-wasm</dt><dd>Apache-2.0</dd>
+          <dt>ImageMagick</dt><dd>ImageMagick License</dd>
+          <dt>three</dt><dd>MIT</dd>
+          <dt>@mlightcad/libredwg-web</dt><dd>GPL-3.0</dd>
+          <dt>LibreDWG</dt><dd>GPL-3.0-or-later</dd>
+          <dt>@mkkellogg/gaussian-splats-3d</dt><dd>MIT</dd>
+          <dt>occt-import-js</dt><dd>LGPL-2.1</dd>
+          <dt>OpenCascade</dt><dd>LGPL-2.1</dd>
+          <dt>Draco</dt><dd>Apache-2.0</dd>
+          <dt>Basis Universal</dt><dd>Apache-2.0</dd>
+          <dt>meshoptimizer</dt><dd>MIT</dd>
+          <dt>fflate</dt><dd>MIT</dd>
+          <dt>ktx-parse</dt><dd>MIT</dd>
+          <dt>zstddec</dt><dd>MIT AND BSD-3-Clause</dd>
+          <dt>highlight.js</dt><dd>BSD-3-Clause</dd>
+          <dt>papaparse</dt><dd>MIT</dd>
+          <dt>pdfjs-dist</dt><dd>Apache-2.0</dd>
+          <dt>Foxit fonts</dt><dd>BSD-3-Clause</dd>
+          <dt>Liberation fonts</dt><dd>GPL-2.0 with font exceptions</dd>
+          <dt>Adobe CMaps</dt><dd>BSD-3-Clause</dd>
+          <dt>OpenJPEG</dt><dd>BSD-2-Clause</dd>
+          <dt>JBIG2 decoder</dt><dd>BSD-3-Clause AND Apache-2.0</dd>
+          <dt>qcms</dt><dd>MIT</dd>
+          <dt>core-js</dt><dd>MIT</dd>
+          <dt>marked</dt><dd>MIT</dd>
+          <dt>dompurify</dt><dd>MPL-2.0 OR Apache-2.0</dd>
+          <dt>mpegts.js</dt><dd>Apache-2.0</dd>
+          <dt>es6-promise</dt><dd>MIT</dd>
+          <dt>events</dt><dd>MIT</dd>
+        </dl>
+      </section>
+      <div class="actions">
+        <img src="./assets/tenuvah-bmc_qr.png" alt="Scan to support Tenuvah Designs" />
+        <button id="btn-about-coffee" class="coffee" type="button" title="Buy me a coffee (opens in your browser)">
+          <img src="./assets/default-yellow.png" width="217" height="60" alt="Buy me a coffee" />
+        </button>
+      </div>
+      <p id="about-dismiss-hint" class="dismiss-hint">Click outside or press Esc to close</p>
+    </dialog>
+  </div>
+
+  <div id="keys" class="shade" hidden>
+    <dialog id="keys-dialog" class="glass keys-dialog" aria-modal="true" aria-labelledby="keys-name" aria-describedby="keys-dismiss-hint">
+      <h1 id="keys-name">Keys</h1>
+      <div id="key-groups" class="key-groups" tabindex="0" role="region" aria-label="Keyboard and mouse controls"></div>
+      <p id="keys-dismiss-hint" class="dismiss-hint">Click outside or press <kbd>Esc</kbd> to close</p>
+    </dialog>
+  </div>
+
+  <div id="make-default" class="shade" hidden>
+    <dialog id="make-default-dialog" class="glass" aria-modal="true" aria-labelledby="make-default-name" aria-describedby="make-default-dismiss-hint">
+      <h1 id="make-default-name">Make Default</h1>
+      <section class="credits">
+        <div id="make-default-windows" hidden>
+          <h2>Choose by file type</h2>
+          <p>In Windows Settings, open Apps, then Default apps. Choose a file type and select Prysmix.</p>
+          <h2>Start from a file</h2>
+          <p>Right-click the file and select Open with, then Choose another app. Select Prysmix and click Always.</p>
+        </div>
+        <div id="make-default-linux" tabindex="0" role="region" aria-label="Make Prysmix the default" hidden>
+          <h2>Start from a file</h2>
+          <p>In your file manager, right-click the file and select Open with, then Set as default. Select Prysmix.</p>
+        </div>
+      </section>
+      <div id="make-default-actions" class="actions" hidden>
+        <button id="btn-default-apps" class="accent" type="button" title="Open Default apps in Windows Settings">Open Default apps settings</button>
+      </div>
+      <p id="make-default-dismiss-hint" class="dismiss-hint">Click outside or press <kbd>Esc</kbd> to close</p>
+    </dialog>
+  </div>
+
+  <span id="grip" class="grip" aria-hidden="true"></span>
+
+  <script type="module" src="./app.ts"></script>
+</body>
+</html>

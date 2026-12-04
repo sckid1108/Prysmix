@@ -1,0 +1,467 @@
+import './styles.css';
+import { type BackendEvents, type FileStatus, rejectionReason, tiny, type MenuItem } from '../shared/bridge';
+import { classifyFile, isSupportedFile, isViewableFile, VIEWABLE_EXTENSIONS } from '../shared/formats';
+import { baseName, dirname } from '../shared/paths';
+import { sortNatural } from '../shared/sort';
+import { folderChange } from './folder-change';
+import { OPEN_MENU_KEY, shellAction } from './help/keys';
+import { renderKeyGroups } from './help/keys-list';
+import { Popup } from './help/popup';
+import { Snip } from './snip';
+import { ViewerHost } from './viewers/host';
+import { viewerFor } from './viewers/registry';
+import { CARD_SENTENCES, type ErrorCause, ViewerError } from './viewers/types';
+import { attachSizingGrip, setUpWindow } from './window';
+
+const DONATE_URL = 'https://buymeacoffee.com/tenuvahdesigns';
+/** Windows Settings' Default apps page. Windows doesn't let an app make itself the default, so Prysmix only opens it. */
+const DEFAULT_APPS_URL = 'ms-settings:defaultapps';
+const MAX_RECENT = 10;
+const APP_NAME = 'Prysmix';
+
+interface ShellState {
+  currentPath: string | null;
+  /** The shown file's folder, in the backend's natural order, as listed when it was opened from outside and kept up to date while it's watched. */
+  siblings: string[];
+  recentFiles: string[];
+  /** Counts folder listings, so a listing for a file opened since is dropped. */
+  listing: number;
+  /** Counts open requests, so one overtaken while it waits for a folder list opens nothing. */
+  request: number;
+}
+
+const state: ShellState = {
+  currentPath: null,
+  siblings: [],
+  recentFiles: [],
+  listing: 0,
+  request: 0,
+};
+
+function byId<T extends HTMLElement>(id: string, type: new () => T): T {
+  const el = document.getElementById(id);
+  if (!(el instanceof type)) throw new Error(`Prysmix: #${id} is missing from index.html.`);
+  return el;
+}
+
+const viewport = byId('viewport', HTMLElement);
+const splash = byId('splash', HTMLElement);
+const loadingPill = byId('loading', HTMLDivElement);
+const errorCard = byId('error-card', HTMLElement);
+const errorFile = byId('error-file', HTMLElement);
+const errorReason = byId('error-reason', HTMLParagraphElement);
+const btnPrev = byId('btn-prev', HTMLButtonElement);
+const btnNext = byId('btn-next', HTMLButtonElement);
+const btnSnip = byId('btn-snip', HTMLButtonElement);
+const btnEdit = byId('btn-edit', HTMLButtonElement);
+const btnSupport = byId('btn-support', HTMLButtonElement);
+const btnAboutCoffee = byId('btn-about-coffee', HTMLButtonElement);
+const btnDefaultApps = byId('btn-default-apps', HTMLButtonElement);
+const keyGroups = byId('key-groups', HTMLDivElement);
+const host = new ViewerHost(byId('stage', HTMLDivElement));
+/** The tools under the image. A viewer's own controls go before them, and it removes them itself. */
+const hud = document.querySelector<HTMLElement>('.hud');
+
+/** Logs a failure with its reason, in the one string tinyjs's log carries. */
+function log(what: string, err: unknown): void {
+  void tiny().log(`Prysmix: ${what} failed: ${rejectionReason(err)}`).catch(() => undefined);
+}
+
+function openExternally(target: string): void {
+  tiny().app.shell.open(target);
+}
+
+function setTitle(path: string | null): void {
+  const title = path ? `${APP_NAME} — ${baseName(path)}` : APP_NAME;
+  document.title = title;
+  tiny().win.setTitle(title);
+}
+
+const snip = new Snip(viewport, {
+  snapshot: (rect) => host.viewer?.snapshot(rect) ?? Promise.resolve(null),
+  copy: (png) => tiny().clipboard.write({ image: png }),
+  fail: (err) => { log('Snipping', err); },
+});
+
+type ViewportState = 'splash' | 'loading' | 'error' | 'viewer';
+
+/** Snip's tooltip: what it does where it's enabled, and why it isn't where it's disabled. */
+const SNIP_TITLES = {
+  viewer: 'Snip a region (S)',
+  splash: 'Open a file to snip a region',
+  loading: 'You can snip once the file has loaded',
+  error: "Nothing to snip: the file couldn't be shown",
+  audio: 'Nothing to snip: audio has no picture',
+} as const;
+
+/** Enables Snip on a shown file with a picture, and closes it in any other state. */
+function updateSnip(name: ViewportState): void {
+  const why = name === 'viewer' && state.currentPath && classifyFile(state.currentPath) === 'audio' ? 'audio' : name;
+  // A viewer that can't be snipped says why (the text views: copy with Ctrl+C instead).
+  const noSnip = why === 'viewer' ? host.viewer?.noSnip : undefined;
+  btnSnip.disabled = why !== 'viewer' || noSnip !== undefined;
+  btnSnip.title = noSnip ?? SNIP_TITLES[why];
+  if (btnSnip.disabled) snip.cancel();
+}
+
+/** Shows one of the viewport's states: the splash, the loading pill, the error card, or the viewer alone. */
+function showState(name: ViewportState): void {
+  splash.hidden = name !== 'splash';
+  loadingPill.hidden = name !== 'loading';
+  errorCard.hidden = name !== 'error';
+  viewport.dataset.state = name;
+  updateSnip(name);
+}
+
+function showError(path: string, cause: ErrorCause): void {
+  errorFile.textContent = baseName(path);
+  errorReason.textContent = CARD_SENTENCES[cause];
+  showState('error');
+}
+
+// --- Recent files ---
+/** The stored list as Prysmix uses it: paths only, no repeats, at most 10. null or missing reads as []. */
+function normalizeRecent(saved: unknown): string[] {
+  if (!Array.isArray(saved)) return [];
+  return [...new Set(saved.filter((p): p is string => typeof p === 'string'))].slice(0, MAX_RECENT);
+}
+
+async function saveRecent(list: string[]): Promise<void> {
+  state.recentFiles = list;
+  rebuildMenus();
+  await tiny().store.set('recentFiles', list);
+}
+
+function addRecent(path: string): Promise<void> {
+  return saveRecent([path, ...state.recentFiles.filter((p) => p !== path)].slice(0, MAX_RECENT));
+}
+
+function removeRecent(path: string): Promise<void> {
+  return state.recentFiles.includes(path) ? saveRecent(state.recentFiles.filter((p) => p !== path)) : Promise.resolve();
+}
+
+// --- Stepping ---
+/**
+ * The files the chevrons step through, the shown one included. A shown file the
+ * listing left out (a type this release can't show) takes its natural place.
+ */
+function stepRing(): string[] {
+  const current = state.currentPath;
+  if (!current) return [];
+  return state.siblings.includes(current) ? state.siblings : sortNatural([...state.siblings, current]);
+}
+
+function updateChevrons(): void {
+  const open = state.currentPath !== null;
+  const canStep = stepRing().length > 1;
+  for (const chev of [btnPrev, btnNext]) {
+    chev.hidden = !open;
+    chev.disabled = !canStep;
+  }
+}
+
+function step(delta: number): void {
+  const ring = stepRing();
+  if (ring.length <= 1 || !state.currentPath) return;
+  const index = ring.indexOf(state.currentPath);
+  const next = ring[(index + delta + ring.length) % ring.length];
+  if (next !== undefined) void openFile(next, false);
+}
+
+async function listSiblings(path: string): Promise<void> {
+  const listing = ++state.listing;
+  let siblings: string[] = [];
+  try {
+    siblings = await tiny().api.call('listSiblingFiles', { path });
+  } catch (err) {
+    log('Listing the folder', err);
+  }
+  if (listing !== state.listing) return;
+  state.siblings = siblings;
+  updateChevrons();
+  // Keeps the list up to date from now on. A folder that can't be watched keeps this list.
+  tiny().api.call('watchFolder', { path }).catch((err: unknown) => { log('Watching the folder', err); });
+}
+
+/**
+ * Applies the shown file's folder's new list: stepping uses it from now on, and a
+ * shown file that went gives way to the one that took its place, or the "can't be
+ * found" card. A shown file still there isn't reloaded.
+ */
+function onFolderChanged({ folder, files }: BackendEvents['folder-changed']): void {
+  const shown = state.currentPath;
+  if (shown === null || folder !== dirname(shown)) return;
+  const change = folderChange(state.siblings, files, shown);
+  state.listing += 1; // A listing still in flight is older than this list.
+  state.siblings = files;
+  if (change.action === 'keep') {
+    updateChevrons();
+    return;
+  }
+  void removeRecent(shown);
+  if (change.action === 'open') {
+    void openFile(change.path, false);
+    return;
+  }
+  host.clear();
+  updateChevrons();
+  showError(shown, 'not-found');
+}
+
+// --- Opening ---
+async function fileStatus(path: string): Promise<FileStatus> {
+  try {
+    return await tiny().api.call('fileStatus', { path });
+  } catch (err) {
+    // The viewer reports a missing file itself if the check can't be made.
+    log('Checking the file', err);
+    return 'ok';
+  }
+}
+
+/**
+ * Shows a file. `fromOutside` is true for every way in but stepping: then the
+ * file's folder is listed afresh for the chevrons. `checkExists` (Open Recent)
+ * checks the file is still there and readable first; otherwise the viewer
+ * reports a missing or unreadable file itself.
+ */
+async function openFile(path: string, fromOutside: boolean, checkExists = false): Promise<void> {
+  state.request += 1;
+  state.currentPath = path;
+  setTitle(path);
+  btnEdit.disabled = false;
+  if (fromOutside) {
+    state.siblings = [];
+    void listSiblings(path);
+  }
+  updateChevrons();
+  showState('loading');
+
+  const kind = classifyFile(path);
+  const outcome = await host.load({ path, kind }, viewerFor(kind), checkExists
+    ? async () => {
+      const status = await fileStatus(path);
+      if (status !== 'ok') throw new ViewerError(status);
+    }
+    : undefined);
+  if (outcome.status === 'overtaken') return;
+  if (outcome.status === 'shown') {
+    hud?.prepend(...(outcome.viewer.hudControls ?? []));
+    showState('viewer');
+    await addRecent(path);
+    return;
+  }
+  const { error } = outcome;
+  if (!(error instanceof ViewerError)) log(`Showing ${path}`, error);
+  const cause = error instanceof ViewerError ? error.reason : 'damaged';
+  showError(path, cause);
+  await (cause === 'not-found' ? removeRecent(path) : addRecent(path));
+}
+
+async function listFolder(path: string): Promise<string[]> {
+  try {
+    return await tiny().api.call('listFolder', { path });
+  } catch {
+    return []; // Not a folder, or not readable.
+  }
+}
+
+/**
+ * Opens the first file among `paths` this release can show, else the first file
+ * in the first folder among them, else the first a later release will show (its
+ * "coming soon" card), else the first path (the "not supported" card).
+ */
+async function openFirstOf(paths: readonly string[]): Promise<void> {
+  const request = ++state.request;
+  const viewable = paths.find(isViewableFile);
+  if (viewable !== undefined) return openFile(viewable, true);
+  for (const path of paths) {
+    if (isSupportedFile(path)) continue;
+    const [first] = await listFolder(path);
+    if (request !== state.request) return; // Something newer was opened meanwhile.
+    if (first !== undefined) return openFile(first, true);
+  }
+  const target = paths.find(isSupportedFile) ?? paths[0];
+  if (target !== undefined) await openFile(target, true);
+}
+
+/** Opens what the backend queued: files from the command line, Open with, or a second launch. */
+async function openLaunchFiles(): Promise<void> {
+  let files: string[] = [];
+  try {
+    files = await tiny().api.call('consumeLaunchFiles');
+  } catch (err) {
+    log('Reading launch files', err);
+  }
+  if (files.length) await openFirstOf(files);
+}
+
+async function pickAndOpen(): Promise<void> {
+  const picked = await tiny().dialog.openFile({ types: [...VIEWABLE_EXTENSIONS] });
+  if (picked) await openFile(picked, true);
+}
+
+// --- Popups: About, Keys and Make Default ---
+renderKeyGroups(keyGroups);
+// Make Default: Windows has its Default apps page and a button to it. Until a Linux release ships, Linux
+// has only the file manager's "Open with", so its popup explains that and has no button.
+const onLinux = tiny().system.os() === 'linux';
+const makeDefaultLinux = byId('make-default-linux', HTMLDivElement);
+byId('make-default-windows', HTMLDivElement).hidden = onLinux;
+makeDefaultLinux.hidden = !onLinux;
+byId('make-default-actions', HTMLDivElement).hidden = onLinux;
+const popups = {
+  about: new Popup(byId('about', HTMLDivElement), byId('about-dialog', HTMLDialogElement), viewport, btnAboutCoffee),
+  keys: new Popup(byId('keys', HTMLDivElement), byId('keys-dialog', HTMLDialogElement), viewport, keyGroups),
+  makeDefault: new Popup(byId('make-default', HTMLDivElement), byId('make-default-dialog', HTMLDialogElement), viewport, onLinux ? makeDefaultLinux : btnDefaultApps),
+};
+type PopupName = keyof typeof popups;
+
+function openPopup(): Popup | undefined {
+  return Object.values(popups).find((p) => p.isOpen);
+}
+
+/** Shows one popup, closing a snip and any other popup first. */
+function showPopup(name: PopupName): void {
+  const popup = popups[name];
+  if (popup.isOpen) return;
+  snip.cancel();
+  openPopup()?.close();
+  popup.open();
+}
+
+// --- Native menu bar ---
+function rebuildMenus(): void {
+  const recentSubmenu: MenuItem[] = state.recentFiles.length
+    ? [
+        ...state.recentFiles.map((p, idx) => ({ id: `recent:${idx}`, label: baseName(p) })),
+        { separator: true },
+        { id: 'recent-clear', label: 'Clear Recent' },
+      ]
+    : [{ id: 'recent-empty', label: 'No Recent Files', enabled: false }];
+
+  tiny().menu.set([
+    {
+      title: 'File',
+      items: [
+        { id: 'file-open', label: 'Open…', key: OPEN_MENU_KEY },
+        { id: 'file-recent', label: 'Open Recent', submenu: recentSubmenu },
+        { separator: true },
+        { id: 'file-exit', label: 'Exit' },
+      ],
+    },
+    {
+      role: 'help',
+      items: [
+        { id: 'coffee', label: 'Buy Me A Coffee', icon: 'emoji:☕' },
+        { id: 'keys', label: 'Keys', icon: 'emoji:⌨️' },
+        { id: 'make-default', label: 'Make Default', icon: 'emoji:✅' },
+        { id: 'about', label: 'About Prysmix', icon: 'emoji:ℹ️' },
+      ],
+    },
+  ]);
+}
+
+async function onMenu(id: string): Promise<void> {
+  if (id === 'file-open') {
+    await pickAndOpen();
+  } else if (id.startsWith('recent:')) {
+    const target = state.recentFiles[Number(id.slice('recent:'.length))];
+    if (target) await openFile(target, true, true);
+  } else if (id === 'recent-clear') {
+    await saveRecent([]);
+  } else if (id === 'file-exit') {
+    tiny().quit();
+  } else if (id === 'coffee') {
+    openExternally(DONATE_URL);
+  } else if (id === 'keys') {
+    showPopup('keys');
+  } else if (id === 'make-default') {
+    showPopup('makeDefault');
+  } else if (id === 'about') {
+    showPopup('about');
+  }
+}
+
+tiny().menu.on((id) => { void onMenu(id); });
+
+// --- Controls ---
+btnPrev.addEventListener('click', () => { step(-1); });
+btnNext.addEventListener('click', () => { step(1); });
+btnSnip.addEventListener('click', () => { snip.start(); });
+btnEdit.addEventListener('click', () => {
+  if (state.currentPath) openExternally(state.currentPath);
+});
+btnSupport.addEventListener('click', () => { openExternally(DONATE_URL); });
+btnAboutCoffee.addEventListener('click', () => { openExternally(DONATE_URL); });
+btnDefaultApps.addEventListener('click', () => { openExternally(DEFAULT_APPS_URL); });
+attachSizingGrip(byId('grip', HTMLSpanElement));
+
+// The shell's keys, dispatched through the one key table in help/keys.ts.
+window.addEventListener('keydown', (e) => {
+  const action = shellAction(e);
+  const popup = openPopup();
+  if (popup) {
+    if (action === 'close') {
+      e.preventDefault();
+      popup.close();
+    }
+    return;
+  }
+  const viewer = host.viewer;
+  if (action === 'snip') {
+    if (!btnSnip.disabled) snip.start();
+  } else if (action === 'fit') viewer?.fit?.();
+  else if (action === 'actual-size') viewer?.actualSize?.();
+  else if (action === 'keys') {
+    e.preventDefault();
+    showPopup('keys');
+  }
+});
+
+// The arrows step through the folder, caught on the way down so a focused video
+// or audio player never seeks with them instead. On the document, below Snip's
+// window-level catch, so they do nothing while a snip is being drawn.
+document.addEventListener('keydown', (e) => {
+  if (shellAction(e) !== 'step' || openPopup() || e.shiftKey) return;
+  e.preventDefault();
+  step(e.key === 'ArrowLeft' ? -1 : 1);
+}, true);
+
+// Files dropped on the window, or sent by the OS. Until recentFiles has loaded, the
+// last drop waits, so opening it can't write an empty list over the stored one.
+let booted = false;
+let earlyDrop: readonly string[] | null = null;
+tiny().win.onDrop((paths) => {
+  if (booted) void openFirstOf(paths);
+  else earlyDrop = paths;
+});
+// Boot fetches the queue itself, so a signal before then needs nothing.
+tiny().api.on('files-opened', () => { if (booted) void openLaunchFiles(); });
+tiny().api.on('folder-changed', onFolderChanged);
+
+// --- Boot ---
+// Each step stands alone: a failing bridge call is logged and never stops the menus or a launch file.
+async function boot(): Promise<void> {
+  showState('splash');
+  setTitle(null);
+  try {
+    await setUpWindow();
+  } catch (err) {
+    log('Setting up the window', err);
+  }
+  try {
+    const saved = await tiny().store.get('recentFiles');
+    state.recentFiles = normalizeRecent(saved);
+    // spec/interfaces: a stored null is rewritten as [].
+    if (saved === null) await tiny().store.set('recentFiles', []);
+  } catch (err) {
+    log('Reading recent files', err);
+  }
+  rebuildMenus();
+  booted = true;
+  await openLaunchFiles();
+  if (earlyDrop) await openFirstOf(earlyDrop);
+}
+
+void boot();

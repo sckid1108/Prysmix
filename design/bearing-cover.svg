@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" viewBox="0 0 560 320">
+  <title>Bearing cover, front elevation</title>
+  <style>
+    :root { color: black; }
+    :root:target { color: white; }
+  </style>
+  <g fill="none" stroke="currentColor" stroke-width="2">
+    <path d="M106 76 Q106 60 122 60 H338 Q354 60 354 76 V244 Q354 260 338 260 H122 Q106 260 106 244 Z"/>
+    <circle cx="230" cy="160" r="86"/><circle cx="230" cy="160" r="65"/>
+    <circle cx="230" cy="160" r="44"/>
+    <circle cx="130" cy="84" r="10"/><circle cx="330" cy="84" r="10"/>
+    <circle cx="130" cy="236" r="10"/><circle cx="330" cy="236" r="10"/>
+  </g>
+  <g fill="none" stroke="#398f96" stroke-width="1.3" stroke-dasharray="14 4 3 4">
+    <path d="M88 160 H372 M230 44 V276 M110 84 H150 M130 64 V104 M310 84 H350 M330 64 V104
+             M110 236 H150 M130 216 V256 M310 236 H350 M330 216 V256"/>
+    <circle cx="230" cy="160" r="76"/>
+  </g>
+  <g fill="none" stroke="currentColor">
+    <path d="M106 53 V20 M354 53 V20 M106 26 H207 M253 26 H354 M101 31 l10 -10 M349 31 l10 -10
+             M361 60 H398 M361 260 H398 M392 60 V145 M392 176 V260 M387 65 l10 -10 M387 265 l10 -10
+             M338 90 L405 115 H482"/>
+  </g>
+  <g fill="currentColor" font-family="Consolas, monospace" font-size="16">
+    <text x="230" y="31" text-anchor="middle">124</text>
+    <text x="392" y="166" text-anchor="middle">100</text>
+    <text x="408" y="109">4× Ø10</text>
+    <text x="106" y="301">BEARING COVER</text>
+  </g>
+</svg>

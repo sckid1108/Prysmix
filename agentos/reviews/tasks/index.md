@@ -1,0 +1,134 @@
+# Task reviews
+
+- [Review of Release 1.4.0: version and guide, round 1](2026-12-04-release-1-4-0-version-and-guide-round-1-f52984.md): Passed, with no findings.
+- [Review of Complete the memory tests, round 1](2026-12-04-complete-the-memory-tests-round-1-c3c399.md): Passed, with no findings.
+- [Review of Complete the memory tests, round 1](2026-12-04-complete-the-memory-tests-round-1-20e745.md): Passed, with no findings.
+- [Review of Frontend applies folder changes, round 1](2026-12-04-frontend-applies-folder-changes-round-1-f602d3.md): Passed, with no findings.
+- [Review of Steady the UI suite in the check, round 1](2026-12-04-steady-the-ui-suite-in-the-check-round-1-b26373.md): Passed, with no findings.
+- [Review of Backend folder watch, round 1](2026-12-04-backend-folder-watch-round-1-c3bdb9.md): Passed, with no findings.
+- [Review of Ignore stray Prysmix source zips, round 1](2026-12-04-ignore-stray-prysmix-source-zips-round-1-60fc6a.md): Passed, with no findings.
+- [Review of Play .ts and .mts videos (quick patch), round 2](2026-12-04-play-ts-and-mts-videos-quick-patch-round-2-51f054.md): Passed, with no findings.
+- [Review of Play .ts and .mts videos (quick patch), round 1](2026-12-04-play-ts-and-mts-videos-quick-patch-round-1-bb5143.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Keys test: only the keys of the current release, round 1](2026-12-04-keys-test-only-the-keys-of-the-current-r-round-1-32fca1.md): Passed, with no findings.
+- [Review of Release 1.3.0: version and guide, round 1](2026-12-04-release-1-3-0-version-and-guide-round-1-963d84.md): Passed, with no findings.
+- [Review of Release 1.3.0: licences check, round 1](2026-12-04-release-1-3-0-licences-check-round-1-6ff911.md): Passed, with no findings.
+- [Review of v1.3 review fixes: 3D chevrons and grey background, round 1](2026-12-04-v1-3-review-fixes-3d-chevrons-and-grey-b-round-1-f99ab4.md): Passed, with no findings.
+- [Review of v1.3 review fixes: PDF bundled data and links, round 1](2026-12-04-v1-3-review-fixes-pdf-bundled-data-and-l-round-1-40013b.md): Passed, with no findings.
+- [Review of v1.3 review fixes: .ts packet count and table header tooltips, round 1](2026-12-04-v1-3-review-fixes-ts-packet-count-and-ta-round-1-31584d.md): Passed, with no findings.
+- [Review of v1.3 review fixes: HTML style sheet safety, round 2](2026-12-04-v1-3-review-fixes-html-style-sheet-safet-round-2-0425ed.md): Passed, with no findings.
+- [Review of v1.3 review fixes: HTML style sheet safety, round 1](2026-12-04-v1-3-review-fixes-html-style-sheet-safet-round-1-1ee58f.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Safe HTML preview, round 3](2026-12-04-safe-html-preview-round-3-6486e9.md): Passed, with no findings.
+- [Review of Safe HTML preview, round 3](2026-12-04-safe-html-preview-round-3-4419e6.md): Passed, with no findings.
+- [Review of Safe HTML preview, round 2](2026-12-04-safe-html-preview-round-2-280213.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Safe HTML preview, round 1](2026-12-04-safe-html-preview-round-1-4224e4.md): Changes requested, with 4 findings. Sent back to the agent.
+- [Review of PDF viewer: toolbar, keys and wiring, round 1](2026-12-04-pdf-viewer-toolbar-keys-and-wiring-round-1-ae967e.md): Passed, with no findings.
+- [Review of Markdown viewer and in-folder picture loader, round 2](2026-12-04-markdown-viewer-and-in-folder-picture-lo-round-2-a65822.md): Passed, with no findings.
+- [Review of Steady the 2D CAD browser tests under load, round 1](2026-12-04-steady-the-2d-cad-browser-tests-under-lo-round-1-ce66dd.md): Passed, with no findings.
+- [Review of Commit the text viewer's .log fixture, round 1](2026-12-04-commit-the-text-viewer-s-log-fixture-round-1-54fc2b.md): Passed, with no findings.
+- [Review of Markdown viewer and in-folder picture loader, round 1](2026-12-04-markdown-viewer-and-in-folder-picture-lo-round-1-c8c3aa.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Steady the ImageMagick browser tests under load, round 1](2026-12-04-steady-the-imagemagick-browser-tests-und-round-1-7f0fa2.md): Passed, with no findings.
+- [Review of PDF viewer: pdf.js setup and pages, round 2](2026-12-04-pdf-viewer-pdf-js-setup-and-pages-round-2-e9e5ff.md): Passed, with no findings.
+- [Review of Steady the 3D browser tests under load, round 1](2026-12-04-steady-the-3d-browser-tests-under-load-round-1-aaa4ce.md): Passed, with no findings.
+- [Review of Table viewer, round 1](2026-12-04-table-viewer-round-1-ce9c13.md): Passed, with no findings.
+- [Review of PDF viewer: pdf.js setup and pages, round 1](2026-12-04-pdf-viewer-pdf-js-setup-and-pages-round-1-3f9c4c.md): Changes requested, with 5 findings. Sent back to the agent.
+- [Review of Text and code viewer, round 1](2026-12-04-text-and-code-viewer-round-1-3bf4b5.md): Passed, with no findings.
+- [Review of More JPEG extensions, round 2](2026-12-04-more-jpeg-extensions-round-2-805f42.md): Passed, with no findings.
+- [Review of More JPEG extensions, round 1](2026-12-04-more-jpeg-extensions-round-1-3620a9.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Document formats and routing, round 3](2026-12-04-document-formats-and-routing-round-3-475d8b.md): Passed, with no findings.
+- [Review of Document formats and routing, round 3](2026-12-04-document-formats-and-routing-round-3-66dce2.md): Passed, with no findings.
+- [Review of Steady the packaging tests' git timeouts, round 1](2026-12-04-steady-the-packaging-tests-git-timeouts-round-1-a5ec8c.md): Passed, with no findings.
+- [Review of 3D view: toolbar and keys, round 1](2026-12-04-3d-view-toolbar-and-keys-round-1-4163fb.md): Passed, with no findings.
+- [Review of Document formats and routing, round 3](2026-12-04-document-formats-and-routing-round-3-058c5f.md): Changes requested, with 2 findings.
+- [Review of Document formats and routing, round 2](2026-12-04-document-formats-and-routing-round-2-756e71.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Steady the process-cleanup timing test, round 1](2026-12-04-steady-the-process-cleanup-timing-test-round-1-785180.md): Passed, with no findings.
+- [Review of 3D view: free rotation and view settings, round 1](2026-12-04-3d-view-free-rotation-and-view-settings-round-1-eefd52.md): Passed, with no findings.
+- [Review of Document formats and routing, round 1](2026-12-04-document-formats-and-routing-round-1-6ea3e9.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of v1.3 design additions, round 1](2026-12-04-v1-3-design-additions-round-1-334bd0.md): Passed, with 1 finding.
+- [Review of Keys list: the v1.3 keys, round 2](2026-12-04-keys-list-the-v1-3-keys-round-2-fb4c3c.md): Passed, with no findings.
+- [Review of Keys list: the v1.3 keys, round 1](2026-12-04-keys-list-the-v1-3-keys-round-1-2d98eb.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Release 1.2.0: version and guide, round 2](2026-12-03-release-1-2-0-version-and-guide-round-2-7f1961.md): Passed, with no findings.
+- [Review of Release 1.2.0: version and guide, round 1](2026-12-03-release-1-2-0-version-and-guide-round-1-9f98ea.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Release 1.2.0: licences and About, round 1](2026-12-03-release-1-2-0-licences-and-about-round-1-664880.md): Passed, with no findings.
+- [Review of v1.2 review fixes: Make Default on Linux, round 1](2026-12-03-v1-2-review-fixes-make-default-on-linux-round-1-5ef154.md): Passed, with no findings.
+- [Review of v1.2 review fixes: 3D privacy and texture tests, round 1](2026-12-03-v1-2-review-fixes-3d-privacy-and-texture-round-1-b801ca.md): Passed, with no findings.
+- [Review of v1.2 review fixes: 3D loading, round 1](2026-12-03-v1-2-review-fixes-3d-loading-round-1-3fdb64.md): Passed, with no findings.
+- [Review of 3D CAD parts, round 1](2026-12-03-3d-cad-parts-round-1-28eade.md): Passed, with no findings.
+- [Review of Gaussian splats, round 1](2026-12-03-gaussian-splats-round-1-175f38.md): Passed, with no findings.
+- [Review of Help menu, Keys and Make Default, round 1](2026-12-03-help-menu-keys-and-make-default-round-1-8ba364.md): Passed, with no findings.
+- [Review of 3D mesh viewer, round 2](2026-12-03-3d-mesh-viewer-round-2-7675a8.md): Passed, with no findings.
+- [Review of 3D mesh viewer, round 1](2026-12-03-3d-mesh-viewer-round-1-630359.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Steady the CAD damaged-card browser test, round 1](2026-12-03-steady-the-cad-damaged-card-browser-test-round-1-22d9a4.md): Passed, with no findings.
+- [Review of Release 1.1.1: source links for GPL libraries, round 1](2026-12-03-release-1-1-1-source-links-for-gpl-libra-round-1-b3d8e0.md): Passed, with no findings.
+- [Review of Safe paths for files beside a 3D model, round 3](2026-12-03-safe-paths-for-files-beside-a-3d-model-round-3-9b61be.md): Passed, with no findings.
+- [Review of Safe paths for files beside a 3D model, round 2](2026-12-03-safe-paths-for-files-beside-a-3d-model-round-2-23d834.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of v1.2 design additions, round 1](2026-12-03-v1-2-design-additions-round-1-390a1b.md): Passed, with 2 findings.
+- [Review of Safe paths for files beside a 3D model, round 1](2026-12-03-safe-paths-for-files-beside-a-3d-model-round-1-55c8c2.md): Changes requested, with 7 findings. Sent back to the agent.
+- [Review of Release 1.1.0: version and guide, round 1](2026-12-03-release-1-1-0-version-and-guide-round-1-eaaa72.md): Passed, with no findings.
+- [Review of Release 1.1.0: licences and About, round 1](2026-12-03-release-1-1-0-licences-and-about-round-1-882a24.md): Passed, with no findings.
+- [Review of v1.1 review fixes: CAD test gaps, round 1](2026-12-03-v1-1-review-fixes-cad-test-gaps-round-1-070ba6.md): Passed, with no findings.
+- [Review of v1.1 review fixes: CAD Layers drawer layout, round 1](2026-12-03-v1-1-review-fixes-cad-layers-drawer-layo-round-1-2f8bbc.md): Passed, with no findings.
+- [Review of v1.1 review fixes: CAD loader robustness, round 1](2026-12-03-v1-1-review-fixes-cad-loader-robustness-round-1-5273cb.md): Passed, with no findings.
+- [Review of 2D CAD viewer, round 2](2026-12-03-2d-cad-viewer-round-2-7490ff.md): Passed, with no findings.
+- [Review of 2D CAD viewer, round 1](2026-12-03-2d-cad-viewer-round-1-ae2c06.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of DXF and DWG loading, round 1](2026-12-03-dxf-and-dwg-loading-round-1-888c98.md): Passed, with no findings.
+- [Review of 2D CAD design additions, round 1](2026-12-03-2d-cad-design-additions-round-1-39583c.md): Passed, with 3 findings.
+- [Review of Package the source zip, round 2](2026-12-03-package-the-source-zip-round-2-8db651.md): Passed, with no findings.
+- [Review of Package the source zip, round 1](2026-12-03-package-the-source-zip-round-1-50f3b7.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Release guide fixes for 1.0.0, round 1](2026-12-03-release-guide-fixes-for-1-0-0-round-1-8b4320.md): Passed, with no findings.
+- [Review of Windows and Linux zips, round 2](2026-12-03-windows-and-linux-zips-round-2-fd3e1c.md): Passed, with no findings.
+- [Review of v1 review fixes: test gaps, round 1](2026-12-03-v1-review-fixes-test-gaps-round-1-aef62c.md): Passed, with no findings.
+- [Review of Windows and Linux zips, round 1](2026-12-03-windows-and-linux-zips-round-1-5accf3.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Getting started guide, round 2](2026-12-03-getting-started-guide-round-2-71995a.md): Passed, with no findings.
+- [Review of Getting started guide, round 1](2026-12-03-getting-started-guide-round-1-079b00.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Licences and About credits, round 1](2026-12-03-licences-and-about-credits-round-1-bc4080.md): Passed, with no findings.
+- [Review of v1 review fixes: right error cards and log detail, round 1](2026-12-03-v1-review-fixes-right-error-cards-and-lo-round-1-b0b557.md): Passed, with no findings.
+- [Review of v1 review fixes: About box credits, round 1](2026-12-03-v1-review-fixes-about-box-credits-round-1-599ddd.md): Passed, with no findings.
+- [Review of v1 review fixes: opening files and recent files, round 1](2026-12-03-v1-review-fixes-opening-files-and-recent-round-1-05a7fa.md): Passed, with no findings.
+- [Review of v1 review fixes: Snip and media player, round 2](2026-12-03-v1-review-fixes-snip-and-media-player-round-2-f231ac.md): Passed, with no findings.
+- [Review of v1 review fixes: file URLs for network and Linux paths, round 1](2026-12-03-v1-review-fixes-file-urls-for-network-an-round-1-9b81e2.md): Passed, with no findings.
+- [Review of v1 review fixes: Snip and media player, round 1](2026-12-03-v1-review-fixes-snip-and-media-player-round-1-61d649.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Copy tinyjs v0.78.0 docs and launcher source into the repo, round 1](2026-12-03-copy-tinyjs-v0-78-0-docs-and-launcher-so-round-1-7f9625.md): Passed, with no findings.
+- [Review of Closing Prysmix ends all its processes, round 3](2026-12-03-closing-prysmix-ends-all-its-processes-round-3-312dce.md): Changes requested, with 1 finding.
+- [Review of Window title bar shows the Prysmix icon, round 2](2026-12-03-window-title-bar-shows-the-prysmix-icon-round-2-9aaf69.md): Passed, with no findings.
+- [Review of Snip, round 2](2026-12-03-snip-round-2-c3365c.md): Passed, with no findings.
+- [Review of Closing Prysmix ends all its processes, round 2](2026-12-03-closing-prysmix-ends-all-its-processes-round-2-523a89.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of Window title bar shows the Prysmix icon, round 1](2026-12-03-window-title-bar-shows-the-prysmix-icon-round-1-a274e0.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Snip, round 1](2026-12-03-snip-round-1-cb3adf.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Closing Prysmix ends all its processes, round 1](2026-12-03-closing-prysmix-ends-all-its-processes-round-1-d68fa2.md): Changes requested, with 6 findings. Sent back to the agent.
+- [Review of ImageMagick images, round 2](2026-12-03-imagemagick-images-round-2-96c036.md): Passed, with no findings.
+- [Review of Lint: also leave out .claude, round 2](2026-12-03-lint-also-leave-out-claude-round-2-232db2.md): Passed, with no findings.
+- [Review of ImageMagick images, round 1](2026-12-03-imagemagick-images-round-1-06db17.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Lint: also leave out .claude, round 1](2026-12-03-lint-also-leave-out-claude-round-1-cbf2e1.md): Changes requested, with 3 findings. Sent back to the agent.
+- [Review of Image viewer, round 2](2026-12-03-image-viewer-round-2-399c81.md): Passed, with no findings.
+- [Review of Right-click Open with: backend, round 1](2026-12-03-right-click-open-with-backend-round-1-a38e77.md): Passed, with no findings.
+- [Review of Image viewer, round 1](2026-12-03-image-viewer-round-1-71eef5.md): Changes requested, with 7 findings. Sent back to the agent.
+- [Review of Buy Me a Coffee button: build, round 1](2026-12-02-buy-me-a-coffee-button-build-round-1-9b43b0.md): Passed, with 1 finding.
+- [Review of Audio and video viewer, round 2](2026-12-02-audio-and-video-viewer-round-2-143b8b.md): Passed, with 1 finding.
+- [Review of Audio and video viewer, round 1](2026-12-02-audio-and-video-viewer-round-1-22ecee.md): Changes requested, with 5 findings. Sent back to the agent.
+- [Review of About box: no Close, click outside to dismiss (design), round 1](2026-12-02-about-box-no-close-click-outside-to-dism-round-1-2fc234.md): Passed, with 1 finding.
+- [Review of Run Prysmix with tinyjs, round 3](2026-12-02-run-prysmix-with-tinyjs-round-3-9751ca.md): Changes requested, with 2 findings.
+- [Review of Buy Me a Coffee button: design, round 1](2026-12-02-buy-me-a-coffee-button-design-round-1-e1d0a8.md): Passed, with 3 findings.
+- [Review of Run Prysmix with tinyjs, round 2](2026-12-02-run-prysmix-with-tinyjs-round-2-3b0d2e.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Run Prysmix with tinyjs, round 1](2026-12-02-run-prysmix-with-tinyjs-round-1-abab0e.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of File opening and navigation: frontend, round 2](2026-12-02-file-opening-and-navigation-frontend-round-2-c61446.md): Passed, with no findings.
+- [Review of File opening and navigation: frontend, round 1](2026-12-02-file-opening-and-navigation-frontend-round-1-6e282c.md): Changes requested, with 5 findings. Sent back to the agent.
+- [Review of Binary file transfer, round 1](2026-12-02-binary-file-transfer-round-1-4e6e09.md): Passed, with 1 finding.
+- [Review of Lint: leave out design and agent folders, round 3](2026-12-02-lint-leave-out-design-and-agent-folders-round-3-2df74a.md): Changes requested, with 1 finding.
+- [Review of Lint: leave out design and agent folders, round 2](2026-12-02-lint-leave-out-design-and-agent-folders-round-2-c452fb.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Lint: leave out design and agent folders, round 1](2026-12-02-lint-leave-out-design-and-agent-folders-round-1-1daf5b.md): Changes requested, with 4 findings. Sent back to the agent.
+- [Review of File opening and navigation: backend, round 1](2026-12-02-file-opening-and-navigation-backend-round-1-513c21.md): Passed, with no findings.
+- [Review of Test fixtures, round 1](2026-12-02-test-fixtures-round-1-894e3a.md): Passed, with 3 findings.
+- [Review of Shell fixes from the Foundations review, round 1](2026-12-02-shell-fixes-from-the-foundations-review-round-1-e746a5.md): Passed, with 1 finding.
+- [Review of v1 design additions, round 3](2026-12-02-v1-design-additions-round-3-2e8431.md): Passed, with no findings.
+- [Review of v1 design additions, round 2](2026-12-02-v1-design-additions-round-2-d5f44a.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of App icon and manifest fixes, round 2](2026-12-02-app-icon-and-manifest-fixes-round-2-ba13a2.md): Passed, with no findings.
+- [Review of v1 design additions, round 1](2026-12-02-v1-design-additions-round-1-3785ed.md): Changes requested, with 7 findings. Sent back to the agent.
+- [Review of App icon and manifest fixes, round 1](2026-12-02-app-icon-and-manifest-fixes-round-1-326ccd.md): Changes requested, with 4 findings. Sent back to the agent.
+- [Review of Build the UI shell, round 1](2026-12-02-build-the-ui-shell-round-1-d3ec88.md): Passed, with 1 finding.
+- [Review of Light theme for the design reference, round 2](2026-12-02-light-theme-for-the-design-reference-round-2-b2136c.md): Passed, with no findings.
+- [Review of Light theme for the design reference, round 1](2026-12-02-light-theme-for-the-design-reference-round-1-48dedd.md): Changes requested, with 2 findings. Sent back to the agent.
+- [Review of TypeScript and checks, round 3](2026-12-02-typescript-and-checks-round-3-441abe.md): Changes requested, with 1 finding.
+- [Review of TypeScript and checks, round 2](2026-12-02-typescript-and-checks-round-2-0eb104.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of TypeScript and checks, round 1](2026-12-02-typescript-and-checks-round-1-bbab47.md): Changes requested, with 6 findings. Sent back to the agent.
+- [Review of Design the look, round 2](2026-12-02-design-the-look-round-2-32a8ea.md): Passed, with no findings.
+- [Review of Design the look, round 1](2026-12-02-design-the-look-round-1-68d593.md): Changes requested, with 9 findings. Sent back to the agent.

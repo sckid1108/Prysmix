@@ -1,0 +1,109 @@
+/* PDFs, as design/pdf.html shows them: white pages in a column that scrolls, clear of the HUD. */
+.viewer.pdf { --media-footer: calc(var(--control) + var(--edge) * 2); }
+.pdf-pages {
+  position: absolute;
+  inset: var(--media-footer) var(--media-footer) var(--media-footer);
+  overflow: auto;
+  /* PAGE_MARGIN in pdf.ts: the page column's margin each side, which fit-to-width leaves. */
+  padding: 0 var(--edge);
+  outline: none;
+}
+.pdf-page {
+  position: relative;
+  margin: 0 auto;
+  background: var(--on-accent);
+  /* An outline, not a border, so the frame doesn't widen a page fitted to the width. Drawn
+     inside the page, so the column's edge doesn't clip it above the first page. */
+  outline: var(--measure-1px) solid var(--line);
+  outline-offset: calc(-1 * var(--measure-1px));
+}
+.pdf-page + .pdf-page { margin-top: var(--edge); }
+.pdf-page canvas { display: block; width: var(--measure-100pct); height: var(--measure-100pct); }
+
+/* pdf.js's text layer: transparent text over each glyph, for selection and Ctrl+C (pdfjs-dist/web/pdf_viewer.css). */
+.pdf-page .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  /* body sets none: a drag that starts between words must still select. */
+  user-select: text;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.pdf-page .textLayer > :not(.markedContent),
+.pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-page .textLayer .markedContent { display: contents; }
+.pdf-page .textLayer ::selection { background: rgb(0 0 255 / 0.25); }
+.pdf-page .textLayer br::selection { background: transparent; }
+.pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.pdf-page .textLayer.selecting .endOfContent { top: 0; }
+
+/* pdf.js's annotation layer: links and notes over the page. Forms are drawn on the canvas, so nothing here can be edited. */
+.pdf-page .annotationLayer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.pdf-page .annotationLayer section {
+  position: absolute;
+  text-align: initial;
+  pointer-events: auto;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+  user-select: none;
+}
+.pdf-page .textLayer.selecting ~ .annotationLayer section { pointer-events: none; }
+.pdf-page .annotationLayer .linkAnnotation > a {
+  position: absolute;
+  inset: 0;
+  font-size: 1em;
+}
+.pdf-page .annotationLayer .linkAnnotation > a:hover { background: rgb(255 255 0 / 0.2); }
+.pdf-page .annotationLayer .annotationContent { position: absolute; inset: 0; pointer-events: none; }
+.pdf-page .annotationLayer .popupAnnotation { position: absolute; font-size: calc(9px * var(--total-scale-factor)); pointer-events: none; }
+.pdf-page .annotationLayer .popup {
+  max-width: calc(180px * var(--total-scale-factor));
+  padding: calc(6px * var(--total-scale-factor));
+  border-radius: calc(4px * var(--total-scale-factor));
+  background: rgb(255 255 153);
+  color: var(--ink);
+  box-shadow: 0 calc(2px * var(--total-scale-factor)) calc(5px * var(--total-scale-factor)) rgb(136 136 136);
+  pointer-events: auto;
+  user-select: text;
+  overflow-wrap: break-word;
+}
+.pdf-page .annotationLayer .popup .header { display: grid; gap: calc(2px * var(--total-scale-factor)); }
+.pdf-page .annotationLayer .popup .header :is(.title, .popupDate) { margin: 0; font-size: 1em; }
+.pdf-page .annotationLayer .popupContent { margin-top: calc(2px * var(--total-scale-factor)); }
+.pdf-page .annotationLayer [hidden] { display: none; }

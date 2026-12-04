@@ -1,0 +1,225 @@
+PRYSMIX
+=======
+Look at pictures, drawings, 3D models and documents, and play videos and songs, all in one
+simple window.
+Built by Tenuvah Designs. Version 1.4.0.
+
+Prysmix only looks. It never changes your files. It never connects to the internet.
+
+
+1. START IT
+-----------
+1. Unzip the download. Put the Prysmix folder anywhere you like, even on a USB stick.
+2. Open the folder and double-click:
+   - Windows: prysmix.exe
+   - Linux:   prysmix
+3. The Prysmix window opens. Drop a file on it, or press Ctrl+O.
+
+There is nothing to install. Windows 11 already has what Prysmix needs.
+
+Linux only: Prysmix needs WebKitGTK 4.1. Most Linux desktops already have it.
+If Prysmix will not start, install it. On Debian or Ubuntu, type this in a terminal:
+
+    sudo apt install libwebkit2gtk-4.1-0
+
+Only one Prysmix runs at a time. If you open another file, the same window comes to the front.
+
+
+2. OPEN A FILE
+--------------
+Pick the way that is easiest for you:
+- Double-click a file, if your computer opens that type of file with Prysmix.
+- Drag a file onto the Prysmix window. If you drag a folder, Prysmix shows the first file in it.
+- Click File, then Open. You can also press Ctrl+O.
+- Click File, then Open Recent. It lists the last 10 files you opened.
+- Right-click a file and choose Open with, then Prysmix. (See section 6.)
+
+If Prysmix cannot show a file, it says why in a short sentence. The Edit button can
+try your usual app instead.
+
+
+3. STEP THROUGH A FOLDER
+------------------------
+Press the Left or Right arrow key to see the previous or next file in the same folder.
+You can also click the arrows at the sides of the window.
+- Files go in natural order, so img2 comes before img10.
+- Pictures, drawings, 3D models, documents, videos and songs all count.
+- After the last file you go back to the first.
+- Hidden files and sub-folders are skipped.
+
+While a file is shown, the list follows its folder. Files copied in can be stepped to, a deleted
+file is skipped, and if the shown file is deleted the next one shows. You don't need to reopen
+anything.
+
+
+4. LOOK CLOSER AT A PICTURE, DRAWING, 3D MODEL OR DOCUMENT
+-----------------------------------------------------------
+Pictures open as .png, .jpg, .jpeg, .jfif, .jpe, .pjpeg, .pjp, .gif, .apng, .webp, .svg, .bmp,
+.ico and .avif. Camera and other special picture types open too, such as .tif, .tiff, .psd,
+.heic, .jxl, .exr, .dng and .cr2. The .jfif, .jpe, .pjpeg and .pjp files are JPEG pictures and
+open the same way as .jpg.
+
+- Turn the mouse wheel to zoom in or out.
+- Drag the picture to move it around.
+- Press F to fit the whole picture in the window.
+- Press 1 to see it at its real size.
+
+Drawings (.dxf and .dwg files) open fitted in the window, on a light sheet.
+- Drag the drawing to move it around.
+- Turn the mouse wheel to zoom. It zooms toward the pointer.
+- Press F or R, or click Fit, to fit the whole drawing in the window again.
+- Press B, or click Dark / light sheet, to switch between a light and a dark sheet.
+- Press L, or click Layers, to open the list of layers. Tick a layer to show it, or untick
+  it to hide it. All shows every layer, and None hides every layer.
+At the top left you can see where the pointer is in the drawing, and the zoom.
+
+3D models open centred in the window, with soft light from several sides. These open as
+3D models: .glb, .gltf, .obj, .fbx, .stl, .ply, .3mf, .dae, .3ds and .usdz. Gaussian
+splat scans (.splat, .ksplat, .spz, and .ply files that hold a splat) open the same way,
+and so do 3D CAD parts: .step, .stp, .iges, .igs, .brep and .brp.
+- Drag with the left mouse button to turn the model around. It turns freely, all the way
+  round in every direction, over the top and underneath, with no fixed "up".
+- Drag with the right mouse button, or hold Shift and drag, to move it (pan).
+- Turn the mouse wheel to zoom. It zooms toward the pointer.
+- Press F to fit the whole model in the window again.
+- Press Home, or click Reset view, to go back to how the model first opened.
+- Press W, or click Textures, to show the model as a wireframe, and press it again to go back.
+- Drag the Brightness slider to make the lighting stronger or softer.
+- Press B, or click Background, to change the background to white, grey, black, and back to
+  the usual colour.
+- Press G, or click Grid, to show or hide the grid on the ground.
+- Wireframe and Brightness do not apply to Gaussian splat scans, which carry their own colour.
+- These choices stay the same from one 3D file to the next while Prysmix is open. They are not
+  saved, so they start over the next time Prysmix starts.
+- A model that has an animation plays it over and over.
+- A model that needs its pictures (textures) or other files shows them only if they are in the
+  same folder as the model, or in a folder below it. Prysmix never looks anywhere else, and
+  never goes to the internet for them. If they are missing, the model still shows, plain.
+- The first CAD part you open can take a few seconds longer, while Prysmix gets ready for it.
+- A very large model, or one too big for your graphics card, shows a short message
+  instead of freezing the window. If your computer's graphics cannot show 3D at all,
+  Prysmix says so.
+
+Documents open as read-only views. Prysmix never runs a document's code, never fetches
+anything from the web, and never changes the file. A file over 50 MB (a PDF, over 200 MB)
+shows a "too large" message instead.
+
+PDF pages (.pdf)
+- The pages scroll from top to bottom, and the first view fits the width of the page.
+- The bar shows the page you are on, such as "3 / 12", with buttons to zoom out (-), zoom in
+  (+) and Fit.
+- Hold Ctrl and turn the mouse wheel to zoom. Press F, or click Fit, to fit the page width.
+- Press Page Up or Page Down for the previous or next page. Press Home for the first page and
+  End for the last.
+- Forms and notes in the PDF are shown, but you cannot change them.
+- A link to a web page opens in your usual browser, but only when you click it.
+- A PDF with a password is not opened.
+- Select text with the mouse and press Ctrl+C to copy it. Snip works on the pages too.
+
+Markdown (.md, .markdown)
+- Shown as the finished page (headings, lists, tables, code, quotes and pictures), never as the
+  raw marks. There is no source view.
+- Pictures show only if they are in the same folder as the file, or in a folder below it.
+  A picture from the web, or from anywhere else, becomes a small empty box.
+- A link to a web page opens in your usual browser when you click it. Any other link does nothing.
+
+Web pages (.html, .htm): the safe preview
+- Shown in a locked frame. No scripts run, and nothing comes from the web.
+- Pictures and style sheets show only if they are in the same folder as the page, or in a folder
+  below it. Everything else is left out, so a page can look plainer than it does in a browser.
+  Web apps will not work, on purpose.
+- A link to a web page opens in your usual browser when you click it. Any other link does nothing.
+
+Text and code
+- Plain text and logs: .txt, .log.
+- Data files, with colours: .json (laid out neatly), .xml, .yaml, .yml, .ini, .toml.
+- Programs, with colours: .js, .jsx, .ts, .tsx, .py, .c, .h, .cc, .cpp, .hpp, .cs, .java,
+  .kt, .swift, .go, .rs, .rb, .php, .lua, .sh, .ps1, .bat, .css, .sql, .v, .sv (Verilog
+  and SystemVerilog), .vhd and .vhdl (VHDL).
+- Shown in a fixed-width font, with long lines wrapped.
+- A .ts file is a video if it is an MPEG transport stream. Otherwise, if it reads as text,
+  Prysmix shows it as TypeScript.
+- A file with a zero byte inside it is not treated as text.
+
+Tables (.csv, .tsv)
+- Shown as a table. The first row is the header. Quotes, commas, tabs and line breaks inside
+  quotes are handled.
+- Even a table of 100,000 rows scrolls smoothly.
+
+In Markdown, web pages, text and tables, Snip is greyed out. Select text with the mouse and
+press Ctrl+C to copy it instead.
+
+These are not shown: .docx, .xlsx, .epub, .pptx, .odt, .ods, .rtf, .doc and .xls. The Edit
+button opens them in your usual app.
+
+Other keys:
+  Space   play or pause a video or song
+  F1      show the Keys list
+  Esc     cancel a Snip, or close the About, Keys or Make Default box
+
+
+5. SNIP, EDIT AND SUPPORT
+-------------------------
+The bar at the bottom of the window has three buttons.
+
+Snip (or press S)
+  Drag a box over part of what you see. When you let go, that part is copied.
+  It works on pictures, videos, drawings, 3D models and PDF pages.
+  Paste it anywhere you like, such as an email or a document.
+  To cancel, press Esc, right-click, or drag a very tiny box.
+  Nothing is saved to your disk.
+
+Edit
+  Opens the file in the app your computer normally uses for that type of file.
+
+Support
+  Opens the Buy Me a Coffee page, in case you like Prysmix:
+  https://www.buymeacoffee.com/tenuvahdesigns
+
+The Help menu has four items:
+- Buy Me A Coffee: opens the same page as Support.
+- Keys: lists every key and mouse move in Prysmix. You can also press F1.
+- Make Default: explains how to make Prysmix open a file type. (See section 6.)
+- About Prysmix: shows the version, and the libraries Prysmix uses.
+
+
+6. OPEN WITH, AND TAKING IT OUT
+-------------------------------
+Each time Prysmix starts, it adds itself to the Open with list for the file types it can
+show. This is for you only. Prysmix is never made the app that opens a file type unless
+you choose that yourself.
+
+To use it, right-click a file and choose Open with, then Prysmix.
+
+To choose what opens a file type: on Windows, go to Settings, then Apps, then Default apps.
+Pick an app there and it opens that type by default. Prysmix never changes this for you.
+
+Help, then Make Default, shows these steps. On Windows it also has a button that opens the
+Default apps page for you. You still make the choice yourself. On Linux, right-click a file
+in your file manager, choose Open with, then Set as default, and pick Prysmix.
+
+To hide it: Windows has no setting that hides Prysmix from the Open with list while you keep
+using it, because Prysmix adds itself back each time it starts. To get it out of the list
+completely, remove it as shown below.
+
+To remove it for good, delete the Prysmix folder.
+- Windows: if Prysmix still shows in Open with afterwards, remove its leftover entries
+  under HKEY_CURRENT_USER\Software\Classes in Registry Editor.
+- Linux: also delete this file:
+    ~/.local/share/applications/com.tenuvahdesigns.prysmix.desktop
+
+
+7. WHAT PRYSMIX KEEPS
+---------------------
+Prysmix remembers only two things: your last 10 files (File, Open Recent, then
+Clear Recent forgets them) and the size and place of its window. It keeps them in your own
+app-data folder. It writes nothing else: no caches, no logs, no copies of your files.
+
+
+8. LICENCE AND SOURCE CODE
+--------------------------
+Prysmix is free software under the GNU General Public License version 3. The full text is
+in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
+
+The source code is in Prysmix-1.4.0-source.zip. It comes with this download. If you pass
+Prysmix on to someone else, pass that file on with it.
