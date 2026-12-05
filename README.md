@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.4.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.5.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -59,13 +59,13 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 | ![Syntax-highlighted source code](docs/images/code-viewer.png)<br>*Syntax-highlighted source code viewer (shown here with a Verilog module).* | ![Snip region selection in progress](docs/images/snip.png)<br>*Snip overlay (`S`) selecting a region to copy straight to the clipboard as a PNG.* |
 
 ![About Prysmix dialog](docs/images/about.png)
-*About Prysmix dialog displaying version 1.4.0, Tenuvah Designs attribution, and bundled library credits.*
+*About Prysmix dialog displaying the version, Tenuvah Designs attribution, and bundled library credits.*
 
 ---
 
 ## How it was built
 
-- **Shell & runtime:** Built on **tinyjs** (v0.78.0), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux). No bundled browser engine.
+- **Shell & runtime:** Built on **tinyjs** (v0.78.0), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
 - **Frontend & build:** Written in **TypeScript** and bundled with **Vite**. The single-window frontend (`src/frontend`) communicates with the backend (`src/backend`) exclusively through tinyjs's typed bridge (`src/shared/bridge.ts`).
 - **Main bundled libraries** (full versions, licences, and copyleft source links are in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt)):
   - **Images:** `@imagemagick/magick-wasm` (ImageMagick)
@@ -85,22 +85,33 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 - **1.2.0** — 3D mesh models (Three.js), Gaussian splats, and 3D CAD parts (`.step`, `.iges`, `.brep` via OpenCascade WASM), plus the Help menu with Keys (`F1`) and Make Default dialogs.
 - **1.3.0** — Read-only document viewers (PDF via pdf.js, Markdown, safe HTML preview, highlighted text/code, virtualised CSV/TSV tables), `.ts`/`.mts`/`.m2ts`/`.flv` playback via `mpegts.js`, JPEG extension aliases, and the 3D view controls update (free 360° orbit, wireframe, brightness, background, grid, reset view).
 - **1.4.0** — Live folder watching, automatically updating the stepping list as files in the shown folder are added, deleted, or renamed.
+- **1.5.0** — The first release on GitHub, built there for Windows, Linux, and macOS. The Linux and macOS zips are new and not yet checked on those systems.
 
 ---
 
 ## How to get it
 
-### Prebuilt download (Windows)
+### Prebuilt download
 
-Prebuilt releases (1.0.0 through 1.4.0) ship as a self-contained Windows x64 zip (`Prysmix-1.4.0-windows-x64.zip`) alongside the complete GPLv3 source archive (`Prysmix-1.4.0-source.zip`):
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.5.0 has one self-contained zip for each system, plus the complete GPLv3 source:
 
-1. Unzip `Prysmix-1.4.0-windows-x64.zip` anywhere you like — even onto a USB stick.
-2. Open the `Prysmix` folder and double-click `prysmix.exe`.
+| Download | For |
+| :--- | :--- |
+| `Prysmix-1.5.0-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.5.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.5.0-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.5.0-source.zip` | The source code |
+
+> The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
+
+1. Unzip the download anywhere you like, even onto a USB stick. There is nothing to install.
+2. Open the `Prysmix` folder and start Prysmix:
+   - **Windows:** double-click `prysmix.exe`. Windows 11 already includes WebView2.
+   - **Linux:** run `prysmix`. It needs WebKitGTK 4.1 (on Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`).
+   - **macOS:** the first time, right-click `Prysmix.app` and choose **Open**, since the app isn't notarized. After that, double-click it. Shortcuts use `Ctrl`, not `Cmd`.
 3. Drop a file on the window or press `Ctrl+O`.
 
-There is nothing to install; Windows 11 already includes WebView2. Full usage, **Open with**, and removal steps are in [`release/README.txt`](release/README.txt).
-
-> **Linux:** Prysmix supports Linux with WebKitGTK 4.1 (on Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-0`) and can be built from source as described below.
+Full usage, **Open with**, and removal steps are in [`release/README.txt`](release/README.txt).
 
 ### Build from source
 

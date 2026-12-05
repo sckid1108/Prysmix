@@ -152,7 +152,7 @@ test.describe('each state, as in the design reference', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Prysmix' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('VERSION 1.4.0');
+    await expect(dialog).toContainText('VERSION 1.5.0');
     await expect(dialog).toContainText('Built by Tenuvah Designs');
     await expect(dialog.locator('dt:text-is("tinyjs") + dd')).toHaveText('MIT');
     await expect(dialog.locator('dt:text-is("txiki.js") + dd')).toHaveText('MIT');

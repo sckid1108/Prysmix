@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: plain Node scripts with no type declarations
 import { archiveSource, main, plan, platformOf, requiredBuildFiles, sourceZipName, zipName } from '../../scripts/package/index.js';
@@ -20,16 +21,16 @@ const zipOf = zip as (entries: Entry[]) => Buffer;
 const listZip = list as (buffer: Buffer) => Listed[];
 const zipFile = zipName as (version: string, os: string, arch: string) => string;
 const sourceZip = sourceZipName as (version: string) => string;
-const archive = archiveSource as (dir: string, file: string, version: string, exec: (...args: unknown[]) => void) => void;
+const archive = archiveSource as (dir: string, file: string, version: string, machine?: { homedir: string; username: string }) => void;
 const platform = platformOf as (platform: string, arch: string) => string | null;
 const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: string) => string[];
 
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
 describe('release versions', () => {
-  it('keeps package.json and tinyjs.json at the same version, 1.4.0 for Live folder', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.5.0 for the first GitHub release', () => {
     expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
-    expect(readJson('package.json').version).toBe('1.4.0');
+    expect(readJson('package.json').version).toBe('1.5.0');
   });
 
   it('has the same version in package-lock.json, and in the README that ships', () => {
@@ -253,7 +254,7 @@ describe('the release zip contents', () => {
    */
   const GIT_TEST_TIMEOUT_MS = 20_000;
 
-  it('writes release-out/Prysmix-<version>-<os>-x64.zip and the source zip from git archive of HEAD', () => {
+  it('writes release-out/Prysmix-<version>-<os>-x64.zip and the source zip from the export of HEAD', () => {
     const base = fakeRepo('2.3.4');
     // Uncommitted edits and untracked files must not reach the source zip.
     writeFileSync(join(base, 'src', 'app.ts'), 'edited after the commit, so longer');
@@ -280,15 +281,59 @@ describe('the release zip contents', () => {
     expect(lines.join('\n')).toContain('Prysmix-2.3.4-source.zip');
   }, GIT_TEST_TIMEOUT_MS);
 
-  it('archives HEAD with git archive into the named file, under Prysmix-<version>-source/', () => {
-    const calls: unknown[][] = [];
-    archive('/repo', '/repo/release-out/Prysmix-1.0.0-source.zip', '1.0.0', (...args: unknown[]) => { calls.push(args); });
-    expect(calls).toEqual([[
-      'git',
-      ['archive', '--format=zip', '--prefix=Prysmix-1.0.0-source/', '-o', '/repo/release-out/Prysmix-1.0.0-source.zip', 'HEAD'],
-      { cwd: '/repo', stdio: 'inherit' },
-    ]]);
-  });
+  /** A file's contents in a zip made by zip(), read from its local header. */
+  function unzipFile(buffer: Buffer, name: string): string | undefined {
+    for (let at = 0; buffer.readUInt32LE(at) === 0x04034b50; ) {
+      const size = buffer.readUInt32LE(at + 18);
+      const nameLength = buffer.readUInt16LE(at + 26);
+      const start = at + 30 + nameLength + buffer.readUInt16LE(at + 28);
+      const body = buffer.subarray(start, start + size);
+      if (buffer.toString('utf8', at + 30, at + 30 + nameLength) === name) {
+        return (buffer.readUInt16LE(at + 8) === 8 ? inflateRawSync(body) : body).toString('utf8');
+      }
+      at = start + size;
+    }
+    return undefined;
+  }
+
+  /** Made up, as the machine the source zip is built on would be: none of it is anyone's. */
+  const machine = { homedir: '/home/planteduser', username: 'planteduser' };
+
+  it('scrubs the source zip: an email from the history, and a profile path, under Prysmix-<version>-source/', () => {
+    const base = fakeRepo('1.0.0');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
+    git('config', 'user.email', 'planted.owner@example.invalid');
+    writeFileSync(join(base, 'src', 'notes.md'), 'Ask planted.owner@example.invalid; logs in /home/planteduser/logs.\n');
+    git('add', 'src/notes.md');
+    git('commit', '-q', '-m', 'notes');
+    const file = join(base, 'source.zip');
+    archive(base, file, '1.0.0', machine);
+    const zipped = readFileSync(file);
+    expect(unzipFile(zipped, 'Prysmix-1.0.0-source/src/notes.md')).toBe('Ask owner; logs in ~/logs.\n');
+    expect(unzipFile(zipped, 'Prysmix-1.0.0-source/src/app.ts')).toBe('committed');
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('writes no source zip, and fails, when a detail is left in the export', () => {
+    const base = fakeRepo('1.0.0');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
+    // A binary file (it holds a NUL) is never rewritten, so the path in it stays.
+    writeFileSync(join(base, 'src', 'data.bin'), Buffer.concat([Buffer.from([0]), Buffer.from('/home/planteduser/x')]));
+    git('add', 'src/data.bin');
+    git('commit', '-q', '-m', 'data');
+    const out = join(base, 'release-out');
+    mkdirSync(out);
+    // A source zip left from an earlier run must not survive as this run's.
+    writeFileSync(join(out, 'Prysmix-1.0.0-source.zip'), 'stale');
+    const errors: string[] = [];
+    const code = run({
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      fail: (m: string) => errors.push(m),
+      archive: (dir: string, file: string, version: string) => { archive(dir, file, version, machine); },
+    });
+    expect(code).toBe(1);
+    expect(errors).toEqual(['No source zip was written: personal details are still in src/data.bin']);
+    expect(existsSync(join(out, 'Prysmix-1.0.0-source.zip'))).toBe(false);
+  }, GIT_TEST_TIMEOUT_MS);
 
   it('refuses to run outside a git checkout, and with uncommitted changes, using git itself', () => {
     const errors: string[] = [];
@@ -314,7 +359,7 @@ describe('the release zip contents', () => {
     expect(errors[1]).toMatch(/uncommitted/);
   }, GIT_TEST_TIMEOUT_MS);
 
-  it('fails when git archive fails', () => {
+  it('fails when the source export fails', () => {
     const base = fakeRepo('1.0.0');
     const errors: string[] = [];
     const code = run({
@@ -322,7 +367,7 @@ describe('the release zip contents', () => {
       archive: () => { throw new Error('no HEAD'); }, fail: (m: string) => errors.push(m),
     });
     expect(code).toBe(1);
-    expect(errors).toEqual(['git archive failed: no HEAD']);
+    expect(errors).toEqual(['No source zip was written: no HEAD']);
   }, GIT_TEST_TIMEOUT_MS);
 
   it('refuses uncommitted changes, a missing tinyjs and unequal versions, without building', () => {

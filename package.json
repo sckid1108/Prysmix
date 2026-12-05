@@ -1,6 +1,6 @@
 {
   "name": "prysmix",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Single-window media and model viewer for Windows and Linux, built on tinyjs",
   "author": "Tenuvah Designs",
   "license": "GPL-3.0-only",

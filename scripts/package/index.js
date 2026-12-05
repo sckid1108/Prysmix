@@ -7,11 +7,13 @@
 // release/README.txt, LICENSE.txt and THIRD_PARTY_LICENSES.txt into a Prysmix folder, as
 // spec/requirements/packaging describes. Executable bits and symlinks are kept, so the .app opens and
 // its signature holds after unzipping. It also writes release-out/Prysmix-<version>-source.zip, the
-// GPLv3 source, with `git archive` of HEAD.
+// GPLv3 source, from the cleaned export of HEAD that the GitHub publish also uses.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cleanExport, gitRunner } from '../publish/clean.js';
 import { MISSING_TINYJS, tinyjsCommand } from '../tinyjs.js';
 import { list, zip } from './zip.js';
 
@@ -36,13 +38,34 @@ export function sourceZipName(version) {
 }
 
 /**
- * Writes the source zip to `file` with `git archive` of the committed HEAD in dir, so it holds exactly
- * what the build was made from (never uncommitted or git-ignored files), under a
- * Prysmix-<version>-source/ folder.
+ * Writes the source zip to `file` from the cleaned export of the committed HEAD in dir
+ * (scripts/publish/clean.js), so it holds exactly what the build was made from (never uncommitted or
+ * git-ignored files) with this machine's personal details scrubbed, under a Prysmix-<version>-source/
+ * folder. Finding no details is fine, as in a clone of the cleaned GitHub copy. Throws, writing no zip,
+ * if the check finds a detail left in the export. git, homedir and username can be replaced for tests.
  */
-export function archiveSource(dir, file, version, exec = execFileSync) {
+export function archiveSource(dir, file, version, { git = gitRunner(dir), homedir, username } = {}) {
   const prefix = `${sourceZipName(version).replace(/\.zip$/, '')}/`;
-  exec('git', ['archive', '--format=zip', `--prefix=${prefix}`, '-o', file, 'HEAD'], { cwd: dir, stdio: 'inherit' });
+  const temp = mkdtempSync(join(tmpdir(), 'prysmix-source-'));
+  try {
+    const exported = join(temp, 'export');
+    const { files, leftIn } = cleanExport({ git, ref: 'HEAD', dir: exported, homedir, username });
+    if (leftIn.length) throw new Error(`personal details are still in ${leftIn.join(', ')}`);
+    const folders = new Set(files.flatMap(({ path }) => path.split('/').slice(0, -1).map((_, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)));
+    const entries = [
+      { name: prefix, mode: 0o755 },
+      ...[...folders].sort().map((folder) => ({ name: `${prefix}${folder}`, mode: 0o755 })),
+      ...files.map(({ path, mode }) => ({
+        name: `${prefix}${path}`,
+        data: readFileSync(join(exported, path)),
+        mode: mode === 0o120000 ? 0o777 : mode & 0o777,
+        link: mode === 0o120000,
+      })),
+    ];
+    writeFileSync(file, zip(entries));
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -172,10 +195,12 @@ export function main({
   const names = list(readFileSync(file)).map((e) => e.name);
   log(`${file}: ${String(names.length)} entries, ${String(statSync(file).size)} bytes`);
   const source = join(out, sourceZipName(pkg.version));
+  // One left from an earlier run must not pass for this one if the check fails.
+  rmSync(source, { force: true });
   try {
     archive(base, source, pkg.version);
   } catch (err) {
-    fail(`git archive failed: ${err instanceof Error ? err.message : String(err)}`);
+    fail(`No source zip was written: ${err instanceof Error ? err.message : String(err)}`);
     return 1;
   }
   log(`${source}: ${String(statSync(source).size)} bytes`);

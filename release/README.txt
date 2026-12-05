@@ -2,17 +2,26 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models and documents, and play videos and songs, all in one
 simple window.
-Built by Tenuvah Designs. Version 1.4.0.
+Built by Tenuvah Designs. Version 1.5.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
+
+There is one download for each kind of computer:
+- Windows: Prysmix-1.5.0-windows-x64.zip
+- Linux:   Prysmix-1.5.0-linux-x64.zip
+- Mac:     Prysmix-1.5.0-macos-arm64.zip (for Macs with Apple silicon)
+
+The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
+yet, so something may not work there. Windows is the version that has been checked.
 
 
 1. START IT
 -----------
 1. Unzip the download. Put the Prysmix folder anywhere you like, even on a USB stick.
-2. Open the folder and double-click:
-   - Windows: prysmix.exe
-   - Linux:   prysmix
+2. Open the folder and start Prysmix:
+   - Windows: double-click prysmix.exe
+   - Linux:   double-click prysmix, or run Prysmix/prysmix in a terminal
+   - Mac:     double-click Prysmix.app (the first time, see "Mac only" below)
 3. The Prysmix window opens. Drop a file on it, or press Ctrl+O.
 
 There is nothing to install. Windows 11 already has what Prysmix needs.
@@ -21,6 +30,14 @@ Linux only: Prysmix needs WebKitGTK 4.1. Most Linux desktops already have it.
 If Prysmix will not start, install it. On Debian or Ubuntu, type this in a terminal:
 
     sudo apt install libwebkit2gtk-4.1-0
+
+Mac only: the first time, right-click Prysmix.app and choose Open, then click Open again.
+The Mac blocks a plain double-click the first time, because Prysmix is not notarized by
+Apple. On macOS 15 or later, right-click and Open no longer gets past this. Double-click
+Prysmix.app once, close the message, then open System Settings, then Privacy & Security,
+and click Open Anyway next to Prysmix. After that, a double-click opens it.
+On a Mac, the keys in this guide use Ctrl too, not Cmd: press Ctrl+O to open a file, and
+Ctrl+C to copy.
 
 Only one Prysmix runs at a time. If you open another file, the same window comes to the front.
 
@@ -221,5 +238,6 @@ app-data folder. It writes nothing else: no caches, no logs, no copies of your f
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.4.0-source.zip. It comes with this download. If you pass
-Prysmix on to someone else, pass that file on with it.
+The source code is in Prysmix-1.5.0-source.zip, which is offered next to this download.
+It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
+someone else, pass the source zip, or that link, on with it.

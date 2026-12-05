@@ -1,5 +1,9 @@
 # Task reviews
 
+- [Review of Release 1.5.0: version and guide, round 1](2026-12-05-release-1-5-0-version-and-guide-round-1-d99f7b.md): Passed, with no findings.
+- [Review of Publish script and hygiene tests, round 1](2026-12-04-publish-script-and-hygiene-tests-round-1-78317f.md): Passed, with no findings.
+- [Review of Release workflow on GitHub, round 2](2026-12-04-release-workflow-on-github-round-2-f61deb.md): Passed, with no findings.
+- [Review of Release workflow on GitHub, round 1](2026-12-04-release-workflow-on-github-round-1-f13191.md): Changes requested, with 2 findings. Sent back to the agent.
 - [Review of Package on macOS, round 1](2026-12-04-package-on-macos-round-1-9d6673.md): Passed, with no findings.
 - [Review of GitHub README and licence, round 1](2026-12-04-github-readme-and-licence-round-1-b3c196.md): Passed, with no findings.
 - [Review of Release 1.4.0: version and guide, round 1](2026-12-04-release-1-4-0-version-and-guide-round-1-f52984.md): Passed, with no findings.

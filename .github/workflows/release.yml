@@ -1,0 +1,156 @@
+# Builds the release zips and attaches them to a GitHub release (spec/requirements/packaging, "Building").
+# Runs when a release is published, or by hand with the release's tag to rebuild one.
+# Each platform builds its own zip, because tinyjs builds only for the OS it runs on.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the existing release to rebuild and re-upload (for example v1.5.0)
+        required: true
+        type: string
+
+# Uploading release assets needs this and nothing more. Only the built-in GITHUB_TOKEN is used.
+permissions:
+  contents: write
+
+env:
+  # The release's tag, from whichever trigger ran the workflow.
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  # Pinned tinyjs, never "latest": its GitHub release tag. Each job downloads that release's archive
+  # and checks it against the SHA-256 in the matrix, so no remote installer script runs.
+  TINYJS_VERSION: v0.78.0
+
+jobs:
+  package:
+    name: package (${{ matrix.zip_os }}-${{ matrix.arch }})
+    strategy:
+      # One platform failing shouldn't stop the others uploading their zips.
+      fail-fast: false
+      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.78.0 release asset for the platform and its
+      # SHA-256, as listed in that release's checksums.txt. Change them together with TINYJS_VERSION.
+      matrix:
+        include:
+          - runner: windows-latest
+            zip_os: windows
+            arch: x64
+            tinyjs_asset: tinyjs-windows-x86_64.zip
+            tinyjs_sha256: 068b067be6394cc7f2fd2c7600123175839b12144fe324aef7df0e5fc14007f6
+          # 22.04 is the glibc floor (2.35) tinyjs supports. A newer runner would build a Linux zip
+          # that refuses to load on older distributions (docs/tinyjs/skill/references/release.md).
+          - runner: ubuntu-22.04
+            zip_os: linux
+            arch: x64
+            tinyjs_asset: tinyjs-linux-x86_64.tar.gz
+            tinyjs_sha256: 261c21e826d6fa45d4881e47129dba951298f0bd1612ce766701dec9613ed4c1
+          - runner: macos-latest
+            zip_os: macos
+            arch: arm64
+            tinyjs_asset: tinyjs-macos-arm64.tar.gz
+            tinyjs_sha256: 1e009ccce77f7324d23962a202dd930cfef4c7690b8f669b342f78803d3a234d
+    runs-on: ${{ matrix.runner }}
+    env:
+      TINYJS_ASSET: ${{ matrix.tinyjs_asset }}
+      TINYJS_SHA256: ${{ matrix.tinyjs_sha256 }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+
+      # package.json's engines asks for node >=22, and docs/dev/README.md names Node.js 22 or newer.
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # tinyjs on Linux needs the WebKitGTK 4.1 runtime (docs/tinyjs/docs/docs/install.md).
+      - name: Install WebKitGTK (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0
+
+      # tinyjs goes in tools/tinyjs, where scripts/tinyjs.js looks first. tools/ is git-ignored, so the
+      # tree stays clean for npm run package. The Windows zip holds tinyjs.cmd at its top level.
+      - name: Install tinyjs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP $env:TINYJS_ASSET
+          Invoke-WebRequest -UseBasicParsing -OutFile $archive "https://github.com/tarwin/tinyjsapp/releases/download/$env:TINYJS_VERSION/$env:TINYJS_ASSET"
+          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if ($hash -ne $env:TINYJS_SHA256) { throw "$env:TINYJS_ASSET has SHA-256 $hash, expected $env:TINYJS_SHA256" }
+          Expand-Archive -Path $archive -DestinationPath tools/tinyjs
+          $version = & tools\tinyjs\tinyjs.cmd version
+          if ($LASTEXITCODE -ne 0) { throw "tinyjs version exited with $LASTEXITCODE" }
+          $version
+          if ("$version" -notmatch [regex]::Escape($env:TINYJS_VERSION.TrimStart('v'))) { throw "expected tinyjs $env:TINYJS_VERSION" }
+
+      # The Linux and macOS archives hold one tinyjs/ folder, with the tinyjs command at its top level.
+      - name: Install tinyjs (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/$TINYJS_ASSET"
+          curl -fsSL -o "$archive" "https://github.com/tarwin/tinyjsapp/releases/download/$TINYJS_VERSION/$TINYJS_ASSET"
+          if [ "$RUNNER_OS" = macOS ]; then
+            printf '%s  %s\n' "$TINYJS_SHA256" "$archive" | shasum -a 256 -c -
+          else
+            printf '%s  %s\n' "$TINYJS_SHA256" "$archive" | sha256sum -c -
+          fi
+          mkdir -p tools/tinyjs
+          tar -xzf "$archive" -C tools/tinyjs --strip-components 1
+          version=$(tools/tinyjs/tinyjs version)
+          echo "$version"
+          case "$version" in
+            *"${TINYJS_VERSION#v}"*) ;;
+            *) echo "expected tinyjs $TINYJS_VERSION" >&2; exit 1 ;;
+          esac
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Refuses to build from a dirty tree, so no step before this may change tracked files.
+      - name: Package
+        run: npm run package
+
+      # The highest GLIBC symbol the built binaries need must be at most 2.35 (release.md, "the glibc
+      # floor rule"). The binary is dist/<name>, name from tinyjs.json.
+      - name: Check the glibc floor (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          name=$(node -p "require('./tinyjs.json').name")
+          # objdump fails the step if a binary is missing; only "no GLIBC symbols at all" is let through.
+          symbols=$(objdump -T "dist/$name" dist/launcher)
+          highest=$(printf '%s\n' "$symbols" | grep -o 'GLIBC_[0-9.]*' | sed 's/^GLIBC_//' | sort -uV | tail -1 || true)
+          echo "Highest GLIBC symbol: ${highest:-none}"
+          if [ -n "$highest" ] && [ "$(printf '%s\n' "$highest" 2.35 | sort -V | tail -1)" != 2.35 ]; then
+            echo "The Linux build needs GLIBC_$highest, above the 2.35 floor." >&2
+            exit 1
+          fi
+
+      - name: Upload the zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP_OS: ${{ matrix.zip_os }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release upload "$TAG" "release-out/Prysmix-$version-$ZIP_OS-$ARCH.zip" --clobber --repo "$GITHUB_REPOSITORY"
+
+      # Every job writes the source zip, but one copy is enough.
+      - name: Upload the source zip (Linux only)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          gh release upload "$TAG" "release-out/Prysmix-$version-source.zip" --clobber --repo "$GITHUB_REPOSITORY"

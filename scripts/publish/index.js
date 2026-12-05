@@ -1,0 +1,114 @@
+// node scripts/publish/index.js [--dry-run]: publishes a cleaned copy of master to GitHub
+// (spec/requirements/packaging, Publishing). It exports master's committed files, scrubs this
+// machine's personal details out of them and checks none is left (scripts/publish/clean.js), then
+// commits the result as one commit on top of GitHub's master and pushes it, never forcing.
+// All of that happens in a temp folder with its own throwaway repository: the local repository gets
+// no commits, branches, remotes or config. With --dry-run it stops before the push and prints the
+// commit it would push.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cleanExport, GITHUB_URL, gitRunner, PUBLISHER } from './clean.js';
+
+const root = fileURLToPath(new URL('../..', import.meta.url));
+
+const BRANCH = 'master';
+
+/** The publish commit's message, naming the master commit it was made from. */
+function message(shortHash) {
+  return `Publish ${shortHash} of master`;
+}
+
+/** Pushes `commit` from the throwaway repository to the remote's master, without forcing. */
+function pushCommit(git, remote, commit) {
+  git(['push', '--quiet', remote, `${commit}:refs/heads/${BRANCH}`]);
+}
+
+/**
+ * Commits the export in `dir` (whose files and git modes are `files`) on top of the remote's master,
+ * in a new repository at `work`. Returns { commit, parent } where commit is null if the tree is
+ * unchanged. Files are hashed as they are, with no line-ending conversion, so a file is its blob.
+ */
+function commitExport({ git, workGit, work, remote, dir, files, shortHash }) {
+  git(['init', '--quiet', work]);
+  workGit(['fetch', '--quiet', '--no-tags', remote, BRANCH]);
+  const parent = workGit(['rev-parse', 'FETCH_HEAD']).toString('utf8').trim();
+  const hashes = workGit(['hash-object', '-w', '--no-filters', '--stdin-paths'], {
+    input: files.map((f) => join(dir, f.path)).join('\n'),
+  }).toString('utf8').trim().split('\n');
+  const index = files.map((f, i) => `${f.mode.toString(8)} ${hashes[i] ?? ''}\t${f.path}`).join('\n');
+  workGit(['update-index', '--add', '--index-info'], { input: `${index}\n` });
+  const tree = workGit(['write-tree']).toString('utf8').trim();
+  if (tree === workGit(['rev-parse', `${parent}^{tree}`]).toString('utf8').trim()) return { commit: null, parent };
+  const env = {
+    GIT_AUTHOR_NAME: PUBLISHER.name,
+    GIT_AUTHOR_EMAIL: PUBLISHER.email,
+    GIT_COMMITTER_NAME: PUBLISHER.name,
+    GIT_COMMITTER_EMAIL: PUBLISHER.email,
+  };
+  const commit = workGit(['commit-tree', tree, '-p', parent, '-m', message(shortHash)], { env }).toString('utf8').trim();
+  return { commit, parent };
+}
+
+/**
+ * Publishes and resolves with the exit code. Everything it touches can be replaced for tests: git (for
+ * the local repository), gitIn (a runner for the throwaway repository's folder), push, the temp folder,
+ * the remote and the details' sources.
+ */
+export function main({
+  base = root,
+  args = process.argv.slice(2),
+  remote = GITHUB_URL,
+  git = gitRunner(base),
+  gitIn = gitRunner,
+  push = pushCommit,
+  makeTemp = () => mkdtempSync(join(tmpdir(), 'prysmix-publish-')),
+  homedir,
+  username,
+  log = console.log,
+  fail = console.error,
+} = {}) {
+  const dryRun = args.includes('--dry-run');
+  const temp = makeTemp();
+  try {
+    const hash = git(['rev-parse', '--verify', `${BRANCH}^{commit}`]).toString('utf8').trim();
+    const shortHash = git(['rev-parse', '--short', hash]).toString('utf8').trim();
+    const dir = join(temp, 'export');
+    const { files, details, scrubbed, leftIn } = cleanExport({ git, ref: hash, dir, homedir, username });
+    if (details.emails.length === 0) {
+      fail('Found no email address to scrub in the history, git config or agentos/: this is the wrong place to publish from. Nothing was pushed.');
+      return 1;
+    }
+    log(`Exported ${String(files.length)} files of ${BRANCH} (${shortHash}); scrubbed ${String(scrubbed.length)}.`);
+    if (leftIn.length) {
+      fail(`Personal details are still in these files, so nothing was pushed:\n${leftIn.map((p) => `  ${p}`).join('\n')}`);
+      return 1;
+    }
+    const work = join(temp, 'work');
+    const workGit = gitIn(work);
+    const { commit, parent } = commitExport({ git, workGit, work, remote, dir, files, shortHash });
+    if (!commit) {
+      log(`Nothing changed: GitHub's ${BRANCH} already holds this export. Nothing was pushed.`);
+      return 0;
+    }
+    const shown = workGit(['show', '--no-patch', '--format=commit %H%nAuthor:    %an <%ae>%nCommitter: %cn <%ce>%n%n    %s', commit]).toString('utf8');
+    const stat = workGit(['diff', '--shortstat', parent, commit]).toString('utf8').trim();
+    if (dryRun) {
+      log(`Dry run: this commit would be pushed to ${remote} ${BRANCH}:\n${shown}\n${stat}`);
+      return 0;
+    }
+    push(workGit, remote, commit);
+    log(`Pushed to ${remote} ${BRANCH}:\n${shown}\n${stat}`);
+    return 0;
+  } catch (err) {
+    fail(`Publish failed, and nothing was pushed: ${err instanceof Error ? err.message : String(err)}`);
+    return 1;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  process.exitCode = main();
+}
