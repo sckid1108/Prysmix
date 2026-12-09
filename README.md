@@ -8,7 +8,7 @@ Double-click a file — or drop it onto the window — and step straight through
 
 ![Prysmix splash screen](docs/images/splash.png)
 *Prysmix opens to a clean drop target — drag a file or folder in, double-click a file, or press `Ctrl+O`.*
-[![Buy Me A Coffee](https://cdn.buymeacoffee.com/buttons/default-orange.png)](https://buymeacoffee.com)
+
 ---
 
 ## What it opens
@@ -204,3 +204,5 @@ Prysmix is free software built by **Tenuvah Designs** and licensed under the **G
 **Why GPLv3:** Prysmix bundles `@mlightcad/libredwg-web` (LibreDWG, licensed under GPL-3.0) to parse `.dwg` and `.dxf` CAD drawings, so the application as a whole is distributed under GPLv3.
 
 Full licence texts, copyright notices, and source links for every shipped library (including all GPL and LGPL components) are listed in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt).
+---
+[![Buy Me A Coffee](https://cdn.buymeacoffee.com/buttons/default-orange.png)](https://buymeacoffee.com)
