@@ -153,6 +153,17 @@ test.describe('Make Default popup', () => {
     await expect(dialog.getByRole('region', { name: 'Make Prysmix the default' })).toBeFocused();
   });
 
+  test('on macOS it explains Finder\'s Get Info > Open with > Change All, with no button', async ({ page }) => {
+    const dialog = await openMakeDefault(page, 'macos');
+    await expect(page.locator('#viewport')).toHaveJSProperty('inert', true);
+    await expect(dialog.locator('h2:visible')).toHaveText(['Start from a file']);
+    await expect(dialog).toContainText('In Finder, select a file of that kind and choose File, then Get Info. Under Open with, choose Prysmix, then click Change All.');
+    await expect(dialog).not.toContainText('Windows', { useInnerText: true });
+    await expect(dialog).not.toContainText('file manager', { useInnerText: true });
+    await expect(dialog.getByRole('button')).toHaveCount(0);
+    await expect(dialog.getByRole('region', { name: 'Make Prysmix the default' })).toBeFocused();
+  });
+
   test('its button asks the OS to open ms-settings:defaultapps and nothing else', async ({ page }) => {
     const dialog = await openMakeDefault(page);
     const before = await readTinyCalls(page);
@@ -176,6 +187,7 @@ test.describe('the popups at the 640 x 480 minimum', () => {
     { id: 'keys', name: 'Keys' },
     { id: 'make-default', name: 'Make Default' },
     { id: 'make-default', name: 'Make Default', os: 'linux' },
+    { id: 'make-default', name: 'Make Default', os: 'macos' },
   ];
   for (const { id, name, os } of popupsToFit) {
     test(`${name}${os ? ` on ${os}` : ''} fits, with nothing cut off or scrolled away`, async ({ page }) => {

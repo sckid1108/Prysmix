@@ -1,13 +1,15 @@
 {
   "name": "prysmix",
   "title": "Prysmix",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "id": "com.tenuvahdesigns.prysmix",
   "size": "1024x768",
   "icon": "assets/icon.png",
+  "pageOrigin": "app",
   "readAccess": true,
   "windowPlacement": true,
   "rememberWindows": true,
+  "portable": true,
   "frontend": {
     "build": "npm run build",
     "dist": "dist",

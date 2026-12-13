@@ -50,13 +50,17 @@ export interface SnapRect {
   height: number;
 }
 
+/** Told how far a file has loaded, as a whole percent from 0 to 99. */
+export type LoadProgress = (percent: number) => void;
+
 /** One kind of file's viewer. A new one is made for each file the shell shows. */
 export interface Viewer {
   /**
    * Shows the file in the viewer's host element. Rejects with a ViewerError. If
    * `signal` aborts, because a newer file was opened, it stops and frees what it made.
+   * A viewer that can tell how far it has got reports it to `progress`.
    */
-  load(file: ViewerFile, signal: AbortSignal): Promise<void>;
+  load(file: ViewerFile, signal: AbortSignal, progress?: LoadProgress): Promise<void>;
   /** Frees everything the file used and stops playback. */
   dispose(): void;
   /** Fits the file to the window (F). */

@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.5.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.5.1). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -25,7 +25,7 @@ All supported file types count when stepping through a folder in natural order (
 | **3D Models** | `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.3mf`, `.dae`, `.3ds`, `.usdz` *(best effort)* | Studio lighting, bundled Draco / meshoptimizer / Basis KTX2 decoders, looping animations, local in-folder textures and `.mtl`/`.bin` sidecars only. Up to 200 MB. |
 | **Gaussian Splats** | `.splat`, `.ksplat`, `.spz`, splat `.ply` | Rendered inside the same 3D viewport with full orbit, pan, zoom, background, and grid controls. |
 | **3D CAD** | `.step`, `.stp`, `.iges`, `.igs`, `.brep`, `.brp` | Meshed in a background Web Worker via OpenCascade WASM, preserving face colours with crisp drawn edges. Up to 200 MB. |
-| **PDF** | `.pdf` | Rendered with pdf.js (up to 200 MB); continuous page scroll fitted to width, page counter, zoom/fit toolbar, selectable text, read-only forms and annotations. Password-protected PDFs are not opened. |
+| **PDF** | `.pdf` | Rendered with pdf.js (up to 1 GB, read in pieces as pages are shown); continuous page scroll fitted to width, page counter, zoom/fit toolbar, selectable text, read-only forms and annotations. Password-protected PDFs are not opened. |
 | **Markdown** | `.md`, `.markdown` | Clean rendered view (headings, lists, tables, code blocks, quotes, and local in-folder images only); sanitised with DOMPurify. |
 | **HTML (safe preview)** | `.html`, `.htm` | Locked-down sandboxed frame with no scripts and no network access; loads only images and style sheets from the page's own folder or below. |
 | **Text, Data & Code** | `.txt`, `.log`, `.json` *(pretty-printed)*, `.xml`, `.yaml`, `.yml`, `.ini`, `.toml`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.swift`, `.go`, `.rs`, `.rb`, `.php`, `.lua`, `.sh`, `.ps1`, `.bat`, `.css`, `.sql`, `.v`, `.sv`, `.vhd`, `.vhdl` | Fixed-width font with wrapped lines and `highlight.js` syntax colouring (up to 50 MB). A `.ts` file is checked by bytes: MPEG transport streams open as video, while text `.ts` files open as TypeScript. |
@@ -65,7 +65,7 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 
 ## How it was built
 
-- **Shell & runtime:** Built on **tinyjs** (v0.78.0), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
+- **Shell & runtime:** Built on **tinyjs** (v0.82.0), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
 - **Frontend & build:** Written in **TypeScript** and bundled with **Vite**. The single-window frontend (`src/frontend`) communicates with the backend (`src/backend`) exclusively through tinyjs's typed bridge (`src/shared/bridge.ts`).
 - **Main bundled libraries** (full versions, licences, and copyleft source links are in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt)):
   - **Images:** `@imagemagick/magick-wasm` (ImageMagick)
@@ -86,6 +86,7 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 - **1.3.0** — Read-only document viewers (PDF via pdf.js, Markdown, safe HTML preview, highlighted text/code, virtualised CSV/TSV tables), `.ts`/`.mts`/`.m2ts`/`.flv` playback via `mpegts.js`, JPEG extension aliases, and the 3D view controls update (free 360° orbit, wireframe, brightness, background, grid, reset view).
 - **1.4.0** — Live folder watching, automatically updating the stepping list as files in the shown folder are added, deleted, or renamed.
 - **1.5.0** — The first release on GitHub, built there for Windows, Linux, and macOS. The Linux and macOS zips are new and not yet checked on those systems.
+- **1.5.1** — Faster file reads (PDFs are read in pieces as their pages are shown, and PDFs up to 1 GB open), an estimated loading percentage while a STEP, IGES, or BREP part loads, Make Default and Open with fixed on macOS, tinyjs v0.82.0 (from v0.78.0) with its security hardening, and portable mode: a `data` folder beside Prysmix (or `Prysmix Data` on Linux and macOS) keeps its recent files and settings with it, for a USB stick.
 
 ---
 
@@ -93,14 +94,14 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 
 ### Prebuilt download
 
-Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.5.0 has one self-contained zip for each system, plus the complete GPLv3 source:
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.5.1 has one self-contained zip for each system, plus the complete GPLv3 source:
 
 | Download | For |
 | :--- | :--- |
-| `Prysmix-1.5.0-windows-x64.zip` | Windows 11 (x64) |
-| `Prysmix-1.5.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
-| `Prysmix-1.5.0-macos-arm64.zip` | macOS on Apple silicon |
-| `Prysmix-1.5.0-source.zip` | The source code |
+| `Prysmix-1.5.1-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.5.1-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.5.1-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.5.1-source.zip` | The source code |
 
 > The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
 
@@ -115,7 +116,7 @@ Full usage, **Open with**, and removal steps are in [`release/README.txt`](relea
 
 ### Build from source
 
-Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.78.0** unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
+Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.82.0** unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
 
 ```bash
 npm ci
@@ -204,5 +205,3 @@ Prysmix is free software built by **Tenuvah Designs** and licensed under the **G
 **Why GPLv3:** Prysmix bundles `@mlightcad/libredwg-web` (LibreDWG, licensed under GPL-3.0) to parse `.dwg` and `.dxf` CAD drawings, so the application as a whole is distributed under GPLv3.
 
 Full licence texts, copyright notices, and source links for every shipped library (including all GPL and LGPL components) are listed in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt).
----
-[![Buy Me A Coffee](https://cdn.buymeacoffee.com/buttons/default-orange.png)](https://buymeacoffee.com)

@@ -99,6 +99,10 @@ tinyjs.json          { name, title, size, id, version, icon?,
                        executables?: ["my-cli.exe", "linux/"],  // narrow executables/ (default: all for this OS)
                        // macos.executableEntitlements: { "my-cli": ["com.apple.security.cs.allow-jit"] }
                        debug?: true | "open", browserAccelerators?: true,
+                       portable?: true | "userdata",  // built apps: data goes in
+                                            // data/ by the exe, "<title> Data"/ by
+                                            // the .app or the Linux app folder,
+                                            // IF that folder exists
                        permissions?: { microphone?: "why", camera?: "why",
                                        speechRecognition?: "why" },
                        chrome?: { frame, windowControls, windowControlsPos,

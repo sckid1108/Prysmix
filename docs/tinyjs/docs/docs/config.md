@@ -203,9 +203,9 @@ When the screens have changed since the last run (a display unplugged), windows 
 
 ### `windowPlacement` {#windowPlacement}
 
-`boolean` · Linux
+`boolean` · Linux only (not needed elsewhere)
 
-`true` if the app places its own windows (`setPosition`, `center`). Wayland doesn't let apps do that, so on Linux this runs the app through X11 (XWayland) when it's available. Does nothing on macOS and Windows.
+Window placement (`setPosition`, `center`) works on every platform except a Linux Wayland session, which doesn't let apps place their own windows. `true` runs the app through X11 (XWayland) there when it's available, so placement works. macOS and Windows always allow placement and ignore this key.
 
 ### `activation` {#activation}
 
@@ -232,6 +232,18 @@ Developer tools in a built app: `true` lets F12 open them (⌥⌘I on macOS too)
 `boolean` · default: `false` · Windows
 
 `true` keeps WebView2's own keyboard shortcuts (Ctrl+P print, Ctrl+F find, Ctrl+R reload…). They're off by default so they can't fire underneath your app's own shortcuts.
+
+### `portable` {#portable}
+
+`true` or a folder name · default: `false` · built apps
+
+Lets the app keep its data in a folder beside it instead of the user's profile. It's used only if that folder exists when the app starts: `data` beside the exe on Windows, `<title> Data` beside the `.app` on macOS or beside the app's folder on Linux. A string names the folder instead.
+
+```json
+{ "portable": true }
+```
+
+Not everything moves with the folder. Logins may not survive a change of computer, [secrets](./secrets) never do, and on Windows and Linux a portable copy doesn't open `myapp://` links. Read [portable apps](./portable-apps) before you offer this to people.
 
 ### `about` {#about}
 

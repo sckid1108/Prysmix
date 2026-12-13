@@ -40,7 +40,7 @@ Two more keys adjust the site:
 - [`userAgent`](./config#userAgent) replaces the webview's user agent, for sites that sniff it. On Windows it's applied to the main window only. Popups and other windows keep WebView2's own.
 - [`inject`](./config#inject) is a script that runs at document start in the top frame of every page, after `tiny` is set up and before the site's own scripts. Use it to add a find bar, hide a banner or patch a missing API. It runs as part of the site's page and has no extra rights: its `tiny` calls are gated as the site's origin, and the site's code can read or undo anything it does.
 
-Cookies, `localStorage` and IndexedDB live in the webview's own store, shared by every window of the app. On Windows each app gets its own WebView2 profile in `%APPDATA%\<id>\WebView2`, and the dev and built copies share it. See [cookies](#cookies) for reading and setting the jar from the backend.
+Cookies, `localStorage` and IndexedDB live in the webview's own store, shared by every window of the app. On Windows each app gets its own WebView2 profile in `%APPDATA%\<id>\WebView2`, and the dev and built copies share it. A built app running [portable](./portable-apps) keeps its own. See [cookies](#cookies) for reading and setting the jar from the backend.
 
 ## the api gate {#api-gate}
 
@@ -244,7 +244,7 @@ export function onNavigate(info, app) {
 | `fail` | the load failed; `error` says why | ignored |
 | `crash` | the page's web process died | ignored |
 
-- **Answer fast.** An `http(s)` ask with no answer after about 400 ms is allowed, so a slow or missing handler can't stop the site from loading. An ask for another scheme with no answer is blocked.
+- **Answer fast.** Once you export `onNavigate`, an ask with no answer after about 400 ms is blocked — a slow handler fails closed, for `http(s)` and every other scheme. Without an `onNavigate`, `http(s)` loads go ahead.
 - `file://` pages and iframe navigations to `http(s)` aren't asked.
 - `isMainFrame` is `true` for `http(s)` asks. For other schemes it's `true` or `false` on macOS and `null` on Linux and Windows, which can't tell.
 - The page gets the same events (except `policy`) as `tiny.api.on('navigate', fn)`.

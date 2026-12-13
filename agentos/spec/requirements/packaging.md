@@ -7,7 +7,7 @@ serves:
 - spec/goals/opens-from-double-click
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T22:27:56Z'
+  at: '2026-12-13T22:53:08Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -27,6 +27,12 @@ verified:
   at: '2026-12-04T22:15:42Z'
 - by: human:owner
   at: '2026-12-04T22:29:10Z'
+- by: human:owner
+  at: '2026-12-06T01:58:09Z'
+- by: human:owner
+  at: '2026-12-13T22:44:03Z'
+- by: human:owner
+  at: '2026-12-13T22:59:28Z'
 ---
 
 # Packaging
@@ -44,7 +50,7 @@ Each release ships, side by side:
 
 Each platform zip unzips to a `Prysmix` folder holding what `tinyjs build` produces on that platform. On Windows that's `prysmix.exe` (the app, with the interface bundled inside) and `launcher.exe` (the window). On Linux it's the equivalent pair from tinyjs's Linux build, and on macOS the `.app` bundle tinyjs builds. The folder also holds:
 
-- `README.txt`: how to start it, use Open with, and remove it, in plain words.
+- `README.txt`: how to start it, use Open with, carry it portably, and remove it, in plain words.
 - `LICENSE.txt`: the GNU GPL v3.
 - `THIRD_PARTY_LICENSES.txt`: each shipped library's licence.
 
@@ -57,11 +63,22 @@ In the repo, these three files live in `release/`, and the packaging script copi
 - Unzipping and double-clicking the app starts it, with nothing else to install. On Windows 11 it uses the built-in WebView2. On Linux it needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian/Ubuntu), which desktop distributions normally include. On macOS it uses the system's WebKit. README.txt says so.
 - The macOS app is ad-hoc signed and not notarized (that needs an Apple Developer ID), so the first time it's opened with right-click, Open. README.txt says so.
 - It runs from any folder the user can read, including a USB stick. It writes nothing outside what the Data section allows.
+- **Portable (from 1.5.1):** with a `data` folder next to `prysmix.exe` (Windows), or `Prysmix Data` next to the Prysmix folder (Linux) or next to `Prysmix.app` (macOS), Prysmix keeps its data there, so it can travel on a USB stick with its recent files and window place (`spec/data`). README.txt explains how, and that a portable copy isn't in Open with on Windows and Linux.
 - The built app runs once per user (tinyjs's single instance), and Open with works as that section describes.
 
 ## Version
 
-The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. The About box and the zip names show it. Each release bumps it: 1.0.0 for v1, 1.1.0 for v1.1, 1.2.0 for v1.2, 1.3.0 for v1.3, 1.4.0 for Live folder, 1.5.0 for the first GitHub release built for Windows, Linux and macOS.
+The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. The About box and the zip names show it. Each release bumps it:
+
+| Version | Release |
+|:--|:--|
+| 1.0.0 | v1 |
+| 1.1.0 | v1.1 |
+| 1.2.0 | v1.2 |
+| 1.3.0 | v1.3 |
+| 1.4.0 | Live folder |
+| 1.5.0 | The first GitHub release built for Windows, Linux and macOS |
+| 1.5.1 | Faster file reads, the 3D CAD loading percentage, the macOS Make Default fix, tinyjs v0.82.0 and portable mode |
 
 ## Building
 
@@ -69,7 +86,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 
 It also writes `Prysmix-<version>-source.zip`. That comes from a cleaned export of the committed `HEAD`, made with the same personal-detail scrubbing and fail-closed check as the publish script (`plan/publishing`). So the source matches the built commit, with no personal details from local `agentos/` records. If the check finds a personal detail left in the export, it writes no source zip and fails.
 
-From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release runs `npm ci` and `npm run package` on three systems, each with tinyjs v0.78.0, and attaches the three platform zips and one source zip to that release:
+From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release runs `npm ci` and `npm run package` on three systems, each with the pinned tinyjs, and attaches the three platform zips and one source zip to that release. The pin is v0.82.0 from 2026-12-13; 1.5.0 was built with v0.78.0. The three systems are:
 
 - Windows (x64);
 - Ubuntu 22.04 (x64): the oldest glibc tinyjs supports, so the Linux zip runs on older distributions too;

@@ -13,21 +13,29 @@ const DISK = '/__disk/';
 
 /**
  * The page comes from the Vite dev server, an http origin that may not read file:
- * URLs as tinyjs's own page may (readAccess). So the real fileUrl result is moved
- * onto this origin, unchanged after `file:///`, and served from `onDisk` of that
- * file's path. Every file URL the page asks for lands in the returned list.
+ * URLs as tinyjs's own page may. So the mock's `tiny.fileURL` result is moved onto
+ * this origin, unchanged after `file:///`, and served from `onDisk` of that file's
+ * path. Every file URL the page asks for lands in the returned list. Install it
+ * before the mock: it wraps the bridge as the mock puts it on the window.
  */
 async function serveFileUrls(page: Page, onDisk: (path: string) => string): Promise<string[]> {
   const asked: string[] = [];
-  await page.route('**/shared/paths.ts*', async (route) => {
-    const original = await (await route.fetch()).text();
-    const body = original.replace('export function fileUrl(', 'function diskFileUrl(');
-    expect(body, 'paths.ts still exports fileUrl').not.toBe(original);
-    await route.fulfill({
-      contentType: 'application/javascript',
-      body: `${body}\nexport function fileUrl(path) { return diskFileUrl(path).replace('file:///', '${DISK}'); }\n`,
+  await page.addInitScript((disk: string) => {
+    let bridge: { fileURL: (path: string) => string } | undefined;
+    // Another wrapper, such as serveFileBytes's, may be waiting for the bridge too.
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called below with `window` as `this`
+    const earlier = Object.getOwnPropertyDescriptor(window, 'tiny')?.set;
+    Object.defineProperty(window, 'tiny', {
+      configurable: true,
+      get: () => bridge,
+      set: (value: { fileURL: (path: string) => string }) => {
+        const fileURL = value.fileURL;
+        value.fileURL = (path) => fileURL(path).replace('file:///', disk);
+        bridge = value;
+        earlier?.call(window, value);
+      },
     });
-  });
+  }, DISK);
   await page.route(`**${DISK}**`, async (route) => {
     const fileUrl = `file:///${new URL(route.request().url()).pathname.slice(DISK.length)}`;
     asked.push(fileUrl);
@@ -39,25 +47,38 @@ async function serveFileUrls(page: Page, onDisk: (path: string) => string): Prom
 /** Where the page fetches a file's bytes, in place of the backend reading them. */
 const BYTES = '/__bytes';
 
-interface Bridge { api: { call: (name: string, args?: { path: string }) => Promise<unknown> } }
+interface FileArgs { path: string; offset?: number; length?: number }
+interface Bridge { api: { call: (name: string, args?: FileArgs) => Promise<unknown> } }
 
 /**
- * Makes the mocked bridge's readFileBytes return the file's real bytes, as
- * base64, read from `onDisk(path)`. A file that isn't there rejects with
- * 'not-found', a plain string as tinyjs's bridge rejects. Install it before the
- * mock: it wraps the bridge as the mock puts it on the window.
+ * Makes the mocked bridge read the real file at `onDisk(path)`: readFileBytes returns
+ * its bytes and readFileRange the range asked for, each as base64, and fileSize its
+ * size, where the mock was given none for it (the mock says 0 for those). A file that
+ * isn't there rejects with 'not-found', a plain string as tinyjs's bridge rejects.
+ * Install it before the mock: it wraps the bridge as the mock puts it on the window.
  */
 export async function serveFileBytes(page: Page, onDisk: (path: string) => string = (path) => path): Promise<void> {
   await page.route((url) => url.pathname === BYTES, async (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path') ?? '';
-    const bytes = await readFile(onDisk(path)).catch(() => null);
-    await (bytes ? route.fulfill({ body: encodeBase64(bytes) }) : route.fulfill({ status: 404 }));
+    const query = new URL(route.request().url()).searchParams;
+    const bytes = await readFile(onDisk(query.get('path') ?? '')).catch(() => null);
+    if (!bytes) {
+      await route.fulfill({ status: 404 });
+    } else if (query.has('size')) {
+      await route.fulfill({ body: String(bytes.length) });
+    } else {
+      // As the backend's readFileRange: fewer bytes near the end, none past it.
+      const offset = Number(query.get('offset') ?? 0);
+      const end = query.has('length') ? offset + Number(query.get('length')) : bytes.length;
+      await route.fulfill({ body: encodeBase64(bytes.subarray(offset, end)) });
+    }
   });
   await page.addInitScript((url: string) => {
     let bridge: Bridge | undefined;
     // Another wrapper, such as clipboard.ts's recordClipboard, may be waiting for the bridge too.
     // eslint-disable-next-line @typescript-eslint/unbound-method -- called below with `window` as `this`
     const earlier = Object.getOwnPropertyDescriptor(window, 'tiny')?.set;
+    const read = (query: string): Promise<string> =>
+      fetch(`${url}?${query}`).then((r) => (r.ok ? r.text() : Promise.reject('not-found'))); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
     Object.defineProperty(window, 'tiny', {
       configurable: true,
       get: () => bridge,
@@ -66,9 +87,13 @@ export async function serveFileBytes(page: Page, onDisk: (path: string) => strin
         value.api.call = (name, args) => {
           // Still made, so the mock records it.
           const result = call(name, args);
-          if (name !== 'readFileBytes' || !args) return result;
-          return fetch(`${url}?path=${encodeURIComponent(args.path)}`)
-            .then((r) => (r.ok ? r.text() : Promise.reject('not-found'))); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+          if (!args) return result;
+          const path = `path=${encodeURIComponent(args.path)}`;
+          if (name === 'readFileBytes') return read(path);
+          if (name === 'readFileRange') return read(`${path}&offset=${String(args.offset)}&length=${String(args.length)}`);
+          // A size the test gave the mock stands.
+          if (name === 'fileSize') return result.then((size) => (size === 0 ? read(`${path}&size`).then(Number) : size));
+          return result;
         };
         bridge = value;
         earlier?.call(window, value);

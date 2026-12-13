@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { fileSize, readFileBytes } from '../../shared/bridge';
 import { getExtension } from '../../shared/formats';
 import { createModel3dViewer } from '../viewers/model3d';
-import { ViewerError, type ViewerFactory } from '../viewers/types';
+import { type LoadProgress, ViewerError, type ViewerFactory } from '../viewers/types';
 import { type CadPart, type CadReply, type CadRequest, cadFormatOf } from './cad3d-parts';
 import { createWebGL2Renderer, type LoadedModel } from './view';
 
@@ -139,11 +139,71 @@ export function partsToGroup(parts: readonly CadPart[]): THREE.Group {
 const sessionReader = new CadReader(() => new Worker(new URL('./cad3d.worker.ts', import.meta.url), { type: 'module' }));
 
 /**
- * Loads a STEP, IGES or BREP file into a model the shared 3D view draws. The view frees its
- * geometry and materials when the user moves on. Rejects with a ViewerError, or `signal`'s reason.
+ * Seconds OpenCascade takes to read a megabyte of CAD file: the owner's 24.9 MB STEP file took
+ * 63 s. It reports no progress of its own, so the loading percent is estimated from this.
  */
-export async function loadCad(bytes: Uint8Array, path: string, signal: AbortSignal, reader: CadReader = sessionReader): Promise<LoadedModel> {
-  const parts = await reader.read(bytes, getExtension(path), signal);
+export const CAD_SECONDS_PER_MB = 2.5;
+const BYTES_PER_MB = 1024 * 1024;
+/** No percent for this long, so a quick file keeps the plain loading pill. */
+export const SHOW_AFTER_MS = 1000;
+/** How often the estimate is looked at again. */
+const TICK_MS = 250;
+
+/**
+ * How far OpenCascade has probably got with a file of `byteLength` bytes after `elapsedMs`, as a
+ * whole percent. It rises steadily to 90 by the time the file should take (at least 1 s), then
+ * creeps on ever more slowly, never past 99.
+ */
+export function estimatedPercent(elapsedMs: number, byteLength: number): number {
+  const expectedMs = Math.max(1000, (byteLength / BYTES_PER_MB) * CAD_SECONDS_PER_MB * 1000);
+  const t = Math.max(0, elapsedMs);
+  const percent = t <= expectedMs ? (90 * t) / expectedMs : 90 + 9 * (1 - Math.exp(-(t - expectedMs) / expectedMs));
+  return Math.min(99, Math.floor(percent));
+}
+
+/**
+ * Reports the estimate to `progress` each time its whole percent changes, from `SHOW_AFTER_MS` on,
+ * until the returned stop is called or `signal` aborts.
+ */
+function startEstimate(byteLength: number, signal: AbortSignal, progress: LoadProgress): () => void {
+  const start = Date.now();
+  let last = -1;
+  const timer = setInterval(() => {
+    const elapsed = Date.now() - start;
+    if (elapsed < SHOW_AFTER_MS) return;
+    const percent = estimatedPercent(elapsed, byteLength);
+    if (percent === last) return;
+    last = percent;
+    progress(percent);
+  }, TICK_MS);
+  const stop = (): void => {
+    clearInterval(timer);
+    signal.removeEventListener('abort', stop);
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  return stop;
+}
+
+/**
+ * Loads a STEP, IGES or BREP file into a model the shared 3D view draws. The view frees its
+ * geometry and materials when the user moves on. While the worker reads the file, `progress`
+ * hears an estimate of how far it has got. Rejects with a ViewerError, or `signal`'s reason.
+ */
+export async function loadCad(
+  bytes: Uint8Array,
+  path: string,
+  signal: AbortSignal,
+  reader: CadReader = sessionReader,
+  progress?: LoadProgress,
+): Promise<LoadedModel> {
+  // Taken before the read, which moves the bytes to the worker.
+  const stopEstimate = progress ? startEstimate(bytes.byteLength, signal, progress) : undefined;
+  let parts: CadPart[];
+  try {
+    parts = await reader.read(bytes, getExtension(path), signal);
+  } finally {
+    stopEstimate?.();
+  }
   signal.throwIfAborted();
   return { root: partsToGroup(parts), clips: [], release: () => undefined };
 }
@@ -154,5 +214,5 @@ export const createCad3dViewer: ViewerFactory = (host) => createModel3dViewer(ho
   fileSize,
   createRenderer: createWebGL2Renderer,
   // No folder to read beside a CAD part, and the shared renderer draws it.
-  loadModel: (bytes, path, _folder, _renderer, signal) => loadCad(bytes, path, signal),
+  loadModel: (bytes, path, _folder, _renderer, signal, progress) => loadCad(bytes, path, signal, sessionReader, progress),
 });

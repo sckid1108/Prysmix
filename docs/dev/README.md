@@ -9,7 +9,7 @@ It is read-only and makes no network requests. Users read `release/README.txt`.
 ## Prerequisites
 
 - Node.js 22 or newer, and npm.
-- tinyjs v0.78.0 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH.
+- tinyjs v0.82.0 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH.
   `scripts/tinyjs.js` uses the local copy first.
 - Windows 11 (WebView2), or Linux with WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
 
@@ -61,6 +61,13 @@ are refused. It refuses uncommitted changes, and `package.json` and `tinyjs.json
 It also writes `release-out/Prysmix-<version>-source.zip`, the GPLv3 source that ships next to the
 zips, from the same cleaned export of HEAD as the publish script (below).
 
+`tinyjs.json` sets `"portable": true` (`docs/tinyjs/docs/docs/portable-apps.md`). A built Prysmix that
+finds a `data` folder next to `prysmix.exe` (Windows), or `Prysmix Data` next to the Prysmix folder
+(Linux) or next to `Prysmix.app` (macOS), keeps its store, window places, webview storage, cache and
+logs there, and on Windows and Linux adds no Open with entries. With no folder nothing changes, so one
+build works both ways, and `release/README.txt` tells users how. `tinyjs dev` is never portable, so test
+it with a built app, and note that `tinyjs build` clears `dist/`, a `data` folder in it included.
+
 ## Release workflow
 
 `.github/workflows/release.yml` builds the release zips on GitHub and attaches them to a GitHub
@@ -74,9 +81,9 @@ because tinyjs builds only for the OS it runs on:
 | `ubuntu-22.04` | `Prysmix-<version>-linux-x64.zip` |
 | `macos-latest` | `Prysmix-<version>-macos-arm64.zip` |
 
-Each job sets up Node 22, downloads the pinned tinyjs v0.78.0 release archive (`TINYJS_VERSION`, never
+Each job sets up Node 22, downloads the pinned tinyjs v0.82.0 release archive (`TINYJS_VERSION`, never
 "latest") into `tools/tinyjs`, checks it against the SHA-256 in the job's matrix entry, and checks that
-`tinyjs version` reports v0.78.0. Then it runs `npm ci` and `npm run package`, and uploads its zip with
+`tinyjs version` reports v0.82.0. Then it runs `npm ci` and `npm run package`, and uploads its zip with
 `gh release upload --clobber`. Linux builds on Ubuntu 22.04 because its glibc 2.35 is the floor tinyjs
 supports: a newer runner would make a zip that won't load on older distributions. The Linux job installs
 WebKitGTK 4.1, checks that the built binaries need no glibc above 2.35, and is the one that uploads the
@@ -124,11 +131,12 @@ for the version). Start with `docs/tinyjs/docs/docs/index.md`.
 
 - `tinyjs.json`'s `fileExtensions` must equal the viewable formats of `CURRENT_RELEASE` (`VIEWABLE_EXTENSIONS` in
   `src/shared/formats.ts`), not the formats of later releases. `tests/unit/manifest.test.ts` checks it.
-  tinyjs writes the Open with entries each time a built app starts. Prysmix writes none.
-- The version in `package.json` and `tinyjs.json` must stay equal (1.5.0 for the first GitHub release),
+  tinyjs writes the Open with entries each time a built app starts, unless it is running portable.
+  Prysmix writes none.
+- The version in `package.json` and `tinyjs.json` must stay equal (1.5.1 now),
   and so must the version in `package-lock.json`. The About box (`src/frontend/index.html`) shows it too, and
   `tests/unit/licences.test.ts` checks that. `release/README.txt` names the version and the source zip
-  (`Prysmix-1.5.0-source.zip`) too.
+  (`Prysmix-1.5.1-source.zip`) too.
 - `src/frontend/help/keys.ts` is the one table of keys and mouse controls. The Keys popup (Help, or `F1`)
   is drawn from it, and `release/README.txt` lists the same controls.
 - Every shipped library is in `release/THIRD_PARTY_LICENSES.txt` and the About box, with the source

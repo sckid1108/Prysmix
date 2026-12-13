@@ -8,12 +8,14 @@ serves:
 - spec/goals/light-and-steady
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T01:31:43Z'
+  at: '2026-12-13T20:27:42Z'
 verified:
 - by: human:owner
   at: '2026-12-04T00:56:24Z'
 - by: human:owner
   at: '2026-12-04T01:32:28Z'
+- by: human:owner
+  at: '2026-12-13T20:28:53Z'
 ---
 
 # Documents (v1.3)
@@ -29,6 +31,7 @@ Prysmix shows documents as read-only views. It never runs a document's code, nev
 - Text can be selected and copied (`Ctrl+C`), and Snip works on the pages.
 - pdf.js's worker, standard fonts and character maps are bundled. A PDF's own links to web pages open in the default browser only when clicked; nothing else leaves the computer.
 - A password-protected PDF gets the card "This PDF is password-protected, and Prysmix doesn't open protected files."
+- pdf.js reads a PDF in pieces, as it needs them, so the first page shows without reading the whole file, and a large PDF doesn't have to fit in memory whole.
 
 ## Markdown (`.md`, `.markdown`)
 
@@ -62,7 +65,7 @@ A link to a web page opens in the default browser when clicked, as the Buy Me a 
 
 ## Limits
 
-- Text, Markdown, HTML and table files over **50 MB**, and PDFs over **200 MB**, get the "too large" card.
+- Text, Markdown, HTML and table files over **50 MB**, and PDFs over **1 GB**, get the "too large" card. (Before PDFs were read in pieces, the PDF limit was 200 MB.)
 - Each viewer frees what it made when the user moves on: pdf.js documents and pages, object URLs, and the rendered DOM.
 
 ## Snip and copy

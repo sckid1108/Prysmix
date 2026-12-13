@@ -23,8 +23,9 @@ const dec = new TextDecoder();
 // Bridge tracing is opt-in and EXPLICIT. `tinyjs dev` seeds TINYJS_DEBUG='dev'
 // for the launcher's devtools (any non-empty value arms F12), which must not
 // drag the full message trace along with it — and a shell's `=0`/`=false` is
-// someone asking for silence, not a truthy string.
-const DEBUG = !['', '0', 'false', 'dev'].includes(String(tjs.env.TINYJS_DEBUG || ''));
+// someone asking for silence, not a truthy string. Cleared for built apps in
+// createApp so an inherited TINYJS_DEBUG cannot turn tracing on in release.
+let DEBUG = !['', '0', 'false', 'dev'].includes(String(tjs.env.TINYJS_DEBUG || ''));
 // txiki has no tjs.platform; OS=Windows_NT is always set by Windows itself,
 // and navigator.platform reads "Linux …" from uname on Linux.
 const IS_WIN = tjs.env.OS === 'Windows_NT';
@@ -270,8 +271,11 @@ if (nativeFetch) globalThis.fetch = async function fetchFollowingSafely(input, i
     input = input.url;
   }
   // exotic inputs (data:/file: urls) keep the native path untouched — the rules
-  // here only understand plain http(s)
-  const url0 = typeof input === 'string' ? input : (input instanceof URL ? input.href : null);
+  // here only understand plain http(s). Trim strings first so leading
+  // whitespace (" https://...") can't slip past the http(s) check into
+  // nativeFetch without redirect/header hardening.
+  const rawUrl0 = typeof input === 'string' ? input.trim() : (input instanceof URL ? input.href : null);
+  const url0 = rawUrl0;
   if (url0 === null || !/^https?:\/\//i.test(url0)) return nativeFetch(input, init);
   const mode = init.redirect || 'follow';
   let url = url0;
@@ -544,7 +548,7 @@ async function busNameOwned(name) {
 const reqCache = new Map();
 async function systemRequirements(ids, refresh) {
   const wanted = (Array.isArray(ids) && ids.length ? ids : Object.keys(REQUIREMENTS))
-    .filter((id) => REQUIREMENTS[id]);
+    .filter((id) => Object.hasOwn(REQUIREMENTS, id));
   // Only Linux splits these out; elsewhere the platform ships them.
   if (!IS_LINUX) return wanted.map((id) => ({ id, ok: true, feature: REQUIREMENTS[id].feature }));
   const distro = await distroId();
@@ -861,7 +865,7 @@ function dbg(dir, line) {
 // redacted too. Only the built-in channels are known here: an app's own
 // method that ships a token is its business.
 const quietIds = new Set();
-const QUIET_CALL = /\\?"method\\?"\s*:\s*\\?"(secrets|clip)\./;
+const QUIET_CALL = /\\?"method\\?"\s*:\s*\\?"(secrets|clip|fetch)\./;
 function redact(line) {
   const sp = line.indexOf(' ');
   const op = sp < 0 ? line : line.slice(0, sp);
@@ -870,7 +874,7 @@ function redact(line) {
   const hide = () => op + (id ? ' ' + id : '') + ' [redacted]';
   switch (op.replace(/@.*/, '')) {
     case 'CLIPWRITE': case 'CLIPCHANGE': return op + ' [redacted]';
-    case 'SECRET': quietIds.add(id); return hide();
+    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': quietIds.add(id); return hide();
     case 'GET': if (/ clipboard$/.test(line)) quietIds.add(id); return line;
     case 'CALL': if (!QUIET_CALL.test(rest)) return line; quietIds.add(id); return hide();
     case 'GOT': case 'RET': return quietIds.delete(id) ? hide() : line;
@@ -882,6 +886,20 @@ function redact(line) {
 // Each entry maps a method to its wire op and the params serialized as
 // tab-separated args (order matters; see launcher-macos.cc do_dialog).
 const one = (s) => String(s ?? '').replace(/[\t\n\r]/g, ' ');
+const VALID_RESIZE_EDGES = new Set(['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']);
+const validResizeEdge = (edge) => {
+  const e = String(edge || 'se').toLowerCase();
+  if (!VALID_RESIZE_EDGES.has(e)) throw new TypeError('invalid resize edge: ' + e);
+  return e;
+};
+const checkWinId = (id, allowMain) => {
+  const s = String(id ?? '');
+  if (allowMain && s === 'main') return 'main';
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(s) || s === 'main' || s === '*')
+    throw new TypeError('invalid window id: ' + JSON.stringify(s));
+  return s;
+};
+const isInternalStoreKey = (k) => k === '__screens' || k.startsWith('__tinyjs.');
 // tray.set's titleColor -> '#rrggbbaa' or '#light,#dark' on the wire ('' =
 // the system's colour). '#rgb' / '#rgba' are expanded; anything else is
 // dropped with a warning rather than sent for the launcher to misread.
@@ -985,7 +1003,10 @@ function controlsWire(v) {
   if (v === true) return 'all';
   if (v === false) return 'none';
   if (Array.isArray(v)) {
-    const names = v.map((n) => CONTROL_NAMES[String(n).toLowerCase()]).filter(Boolean);
+    const names = v.map((n) => {
+      const k = String(n).toLowerCase();
+      return Object.hasOwn(CONTROL_NAMES, k) ? CONTROL_NAMES[k] : null;
+    }).filter(Boolean);
     return names.length ? [...new Set(names)].join(',') : 'none';
   }
   return '';
@@ -1103,26 +1124,35 @@ function compileNameGate(spec) {
     console.log(`tinyjs: "api" can't be ${JSON.stringify(spec)} — denying everything (fail closed)`);
     spec = { disable: ['*'] };
   }
-  let disable = [], enable = [];
-  const add = (s) => {
-    if (!s) return;
-    disable = disable.concat(s.disable ?? []);
-    enable = enable.concat(s.enable ?? []);
-  };
+  let presetDisable = [], presetEnable = [];
   if (spec.preset) {
-    if (!API_PRESETS[spec.preset]) {
+    if (!Object.hasOwn(API_PRESETS, spec.preset)) {
       console.log(`tinyjs: unknown "api" preset "${spec.preset}" — denying everything (fail closed)`);
-      add({ disable: ['*'] });
-    } else add(API_PRESETS[spec.preset]);
+      presetDisable = ['*'];
+    } else {
+      presetDisable = presetDisable.concat(API_PRESETS[spec.preset].disable ?? []);
+      presetEnable = presetEnable.concat(API_PRESETS[spec.preset].enable ?? []);
+    }
   }
-  add(spec);
+  const specDisable = Array.isArray(spec.disable) ? [...spec.disable] : [];
+  const specEnable = Array.isArray(spec.enable) ? [...spec.enable] : [];
+  const enable = presetEnable.concat(specEnable);
   // An enable list on its own reads as "only these" — and used to mean
   // "everything", since nothing was disabled. Make it mean what it says.
-  if (!disable.length && enable.length) disable = ['*'];
-  if (!disable.length) return null; // nothing denied = no gate
+  if (!presetDisable.length && !specDisable.length && enable.length) specDisable.push('*');
+  if (!presetDisable.length && !specDisable.length) return null; // nothing denied = no gate
   const match = (pats, m) => pats.some((p) =>
     p === '*' || p === m || (p.endsWith('.*') && m.startsWith(p.slice(0, -1))));
-  return (m) => API_ALWAYS.includes(m) || match(enable, m) || !match(disable, m);
+  // Explicit spec.enable wins over spec.disable, and explicit spec.disable
+  // overrides preset.enable so { preset: 'wrapper', disable: ['shell.open'] }
+  // actually disables shell.open.
+  return (m) => {
+    if (API_ALWAYS.includes(m)) return true;
+    if (match(specEnable, m)) return true;
+    if (match(specDisable, m)) return false;
+    if (match(presetEnable, m)) return true;
+    return !match(presetDisable, m);
+  };
 }
 
 // The full gate: (method, origin) -> allowed. "origins" scopes by the CALLING
@@ -1160,7 +1190,7 @@ export function filterGain(f) {
   return Number(f.gain ?? (f.type === 'gain' ? 1 : 0));
 }
 export function audioFilterRow(f) {
-  const row = [FILTER_LABELS[f.type] ?? 'bq_peaking',
+  const row = [Object.hasOwn(FILTER_LABELS, f.type) ? FILTER_LABELS[f.type] : 'bq_peaking',
     Number(f.freq ?? 1000), Number(f.q ?? 1), filterGain(f)];
   // gainR only rides along when the channels actually differ, so the
   // common symmetric case stays a 4-field row
@@ -1268,7 +1298,7 @@ const EVENT_GATE = {
   beforequit: 'app.beforeQuit',
 };
 export function eventGateName(event) {
-  return EVENT_GATE[event] ?? 'event.' + event;
+  return Object.hasOwn(EVENT_GATE, event) ? EVENT_GATE[event] : 'event.' + event;
 }
 // The script that delivers one event to one window. With an origin, it
 // first checks the page is still that origin — the window may have
@@ -1280,7 +1310,7 @@ export function eventGateName(event) {
 export function eventScript(event, data, origin) {
   const emit = 'window.__emit&&window.__emit(' + JSON.stringify({ event, data }) + ')';
   if (origin === undefined) return emit;
-  const test = String(origin).startsWith('file://')
+  const test = String(origin) === 'file://'
     ? 'location.protocol==="file:"'
     : 'location.origin===' + JSON.stringify(String(origin));
   return '(function(){if(!(' + test + '))return;' + emit + '})()';
@@ -1354,9 +1384,9 @@ export function capabilityVerdicts(uses, { callAllowed, eventAllowed, platform, 
   };
   const calls = {}, events = {};
   for (const n of names(uses?.calls))
-    calls[n] = verdict(callAllowed(n), n, CAPABILITY_FEATURES[n]);
+    calls[n] = verdict(callAllowed(n), n, Object.hasOwn(CAPABILITY_FEATURES, n) ? CAPABILITY_FEATURES[n] : undefined);
   for (const e of names(uses?.events))
-    events[e] = verdict(eventAllowed(e), eventGateName(e), EVENT_FEATURES[e]);
+    events[e] = verdict(eventAllowed(e), eventGateName(e), Object.hasOwn(EVENT_FEATURES, e) ? EVENT_FEATURES[e] : undefined);
   return { calls, events };
 }
 // Does a TINYJS_MEDIA_ORIGINS line set (mediaTrustLines) trust this origin
@@ -1391,8 +1421,13 @@ function linuxUnusablePermission(name) {
 export function shellOpenAllowed(target, origin, ownOrigins) {
   if (origin === undefined) return true;
   const o = String(origin);
-  if (o.startsWith('file://') || ownOrigins.has(o)) return true;
-  return /^(https?|mailto):/i.test(String(target ?? '').trim());
+  if (o === 'file://' || ownOrigins.has(o)) return true;
+  const s = String(target ?? '').trim();
+  if (!s || /[\x00-\x1f\x7f]/.test(s)) return false;
+  let u;
+  try { u = new URL(s); } catch { return false; }
+  if (u.protocol === 'http:' || u.protocol === 'https:') return !!u.hostname && /^https?:\/\//i.test(s);
+  return u.protocol === 'mailto:';
 }
 
 // tiny.embedURL (#107). Players like YouTube's refuse to run without a Referer
@@ -1464,6 +1499,10 @@ export function makeEmbedHost(extraHosts) {
       if (!server) start();
       let id = idFor.get(href);
       if (!id) {
+        if (byId.size >= 512) {
+          const oldest = idFor.entries().next().value;
+          if (oldest) { idFor.delete(oldest[0]); byId.delete(oldest[1]); }
+        }
         id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
           (b) => b.toString(16).padStart(2, '0')).join('');
         idFor.set(href, id);
@@ -1507,12 +1546,89 @@ export function mediaTrustLines(spec, ownOrigins) {
 }
 
 // Per-app data root: ~/Library/Application Support/<id> (macOS),
-// %APPDATA%\<id> (Windows), or $XDG_DATA_HOME/<id> (Linux).
+// %APPDATA%\<id> (Windows), or $XDG_DATA_HOME/<id> (Linux). A built app
+// running portable uses its own folder instead (set by createApp).
+let portableDir = null;
 function appDataDir(appId) {
+  if (portableDir) return portableDir;
   const id = appId || 'tinyjs-app';
   if (IS_WIN) return (tjs.env.APPDATA || tjs.homeDir + '/AppData/Roaming') + '/' + id;
   if (IS_LINUX) return (tjs.env.XDG_DATA_HOME || tjs.homeDir + '/.local/share') + '/' + id;
   return tjs.homeDir + '/Library/Application Support/' + id;
+}
+
+// Only this user may read a portable app's folder, as with %APPDATA%: the
+// launcher checks whose it is and sets its permissions (private_dir in
+// launcher-win.cc). Returns why not, or null.
+async function makePrivate(bundle, dir) {
+  let code;
+  try {
+    const p = tjs.spawn([bundle + '\\launcher.exe', '--private-dir', dir],
+                        { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+    code = (await p.wait()).exit_status;
+  } catch (e) { return e?.message ?? String(e); }
+  if (code === 0) return null;
+  return { 3: 'it is a link', 4: 'owned by another user', 5: 'on a network drive' }[code]
+    ?? 'could not make it private';
+}
+
+// Linux: the same promise as %APPDATA% and ~/.local/share, and the same checks
+// as macOS's portable_setup. lstat, so a link to someone else's folder isn't
+// followed. The chmod takes away group and other access (the folder holds
+// cookies, and mkdir made it 0755) but adds nothing: a folder its owner made
+// read-only stays read-only, and the write probe below then refuses it. A
+// FAT/exFAT stick has no permissions to set, and chmod may fail there: that
+// isn't a reason to refuse it (Windows skips the step on USB drives too).
+async function makePrivateLinux(bundle, dir) {
+  let st;
+  try { st = await tjs.lstat(dir); } catch (e) { return e?.message ?? String(e); }
+  if (!st.isDirectory) return 'it is a link';
+  if (st.uid !== tjs.system.userInfo.userId) return 'owned by another user';
+  if (st.mode & 0o077) await tjs.chmod(dir, st.mode & 0o700).catch(() => {});
+  return null;
+}
+
+// "portable": the built app's own data folder, or null to stay in the usual
+// place. The folder existing is what switches it on, so one build serves both.
+// Windows: inside the app's folder (data\ by the exe), which its in-place
+// updater leaves alone. Linux: BESIDE the app's folder ("<title> Data"), as on
+// macOS, because the Linux updater swaps the whole app folder and would delete
+// anything inside it. macOS decides in its launcher (portable_setup), which
+// needs the answer before its webview exists.
+export async function portableDataDir(bundle, portable, {
+  secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
+  beside = IS_LINUX, title = 'tinyjs',
+} = {}) {
+  if (!bundle || !portable) return null;
+  let base = bundle.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (beside) base = base.replace(/\/[^/]*$/, '') || '/';
+  const name = portable === true ? (beside ? title + ' Data' : 'data') : String(portable).replace(/\\/g, '/');
+  const dir = (base === '/' ? '' : base) + '/' + name;
+  try { if (!(await tjs.stat(dir)).isDirectory) return null; } catch { return null; }
+  // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
+  // would fall back to the profile every tinyjs app shares.
+  let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
+  if (!why && secure) why = await secure(bundle, dir);
+  if (!why) {
+    // Program Files, a read-only share: find out now, not when saves fail.
+    const probe = dir + '/.write-test-' + crypto.randomUUID();
+    try {
+      await tjs.writeFile(probe, new Uint8Array(0));
+      await tjs.remove(probe);
+    } catch (e) { why = e?.message ?? String(e); }
+  }
+  if (!why) return dir;
+  console.log(`tinyjs: "portable" can't use ${dir} (${why}); using ${IS_WIN ? '%APPDATA%' : 'the usual folder'} instead`);
+  return null;
+}
+
+// A portable copy's part of the single-instance name: it and an installed copy
+// (or two portable ones) hold different data, so they're different instances.
+export async function portableInstance(dir) {
+  if (!dir) return '';
+  const real = (await tjs.realPath(dir).catch(() => dir)).replace(/\\/g, '/').toLowerCase();
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(real)));
+  return '-' + Array.from(h.subarray(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // Linux XDG user dirs (Downloads, Desktop, Documents) from user-dirs.dirs, the
@@ -1693,7 +1809,7 @@ function withDeclaredSize(saved, declared) {
 }
 export const __screensForTest = { screenAtIn, screenForIn, matchScreenIn, layoutKey, placementFor, screenSnapshot, withDeclaredSize };
 
-export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', size = '960x640', version = '0.0.0', tinyjsVersion = 'dev', id = null, launcherPath, api = {}, onMenu, onTray, onHotkey, onContextMenu, onSystem, onOpenUrl, onOpenFiles, onNotificationClick, onNotificationAction, onMediaKey, onWindowClosed, onWindowState, onClipboardChange, onUpdateAvailable, onAudioTap, onLocale, onNavigate, onDownload, onWindowOpen, onBeforeQuit, onQuit, chrome = null, update = null, activation = null, mainWindow = true, readAccess = null, audioTap = null, windowPlacement = null, contextMenu = true, browserAccelerators = false, debug = false, about = null, userAgent = null, urlScheme = null, fileExtensions = null, openFolders = false, permissions = null, offscreenRescue = null, downloads = null, popups = null, apiAccess = null, inject = null, resourcesPath = null, executablesPath = null, rememberWindows = false, embedHosts = null, pageOrigin = 'file' }) {
+export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', size = '960x640', version = '0.0.0', tinyjsVersion = 'dev', id = null, launcherPath, api = {}, onMenu, onTray, onHotkey, onContextMenu, onSystem, onOpenUrl, onOpenFiles, onNotificationClick, onNotificationAction, onMediaKey, onWindowClosed, onWindowState, onClipboardChange, onUpdateAvailable, onAudioTap, onLocale, onNavigate, onDownload, onWindowOpen, onBeforeQuit, onQuit, chrome = null, update = null, activation = null, mainWindow = true, readAccess = null, audioTap = null, windowPlacement = null, contextMenu = true, browserAccelerators = false, debug = false, about = null, userAgent = null, urlScheme = null, fileExtensions = null, openFolders = false, permissions = null, offscreenRescue = null, downloads = null, popups = null, apiAccess = null, inject = null, resourcesPath = null, executablesPath = null, rememberWindows = false, embedHosts = null, pageOrigin = 'file', portable = false, isDev = null }) {
   if (typeof mainWindow !== 'boolean') throw new Error('mainWindow must be a boolean');
   if (pageOrigin !== 'file' && pageOrigin !== 'app') throw new Error('pageOrigin must be "file" or "app"');
   if (!mainWindow && url) throw new Error('`url` needs a main window to load into — drop mainWindow: false');
@@ -1729,8 +1845,19 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   // widen media/read access, or hand WebView2 flags like
   // --remote-debugging-port (#29). Only attach is macOS-.app plumbing, so it
   // is ignored there too.
-  const built = (IS_WIN || IS_LINUX) && !!(await bundlePath());
-  const attachPath = built ? null : tjs.env.TINYJS_SOCKET;
+  // A built app ignores inherited TINYJS_* / WEBVIEW2_* env knobs on every OS,
+  // including macOS bare binaries and --cli shims (isDev: false is baked into
+  // entry.js by cli.js). Only macOS .app bundle launches use attach mode.
+  const bp = await bundlePath();
+  const built = isDev === false || ((IS_WIN || IS_LINUX) && !!bp);
+  if (built && !debug) DEBUG = false;
+  const macAppAttach = !IS_WIN && !IS_LINUX && !!bp && tjs.exePath.includes('.app/Contents/MacOS/');
+  // Before anything asks for appDataDir. Dev has no app folder of its own (its
+  // exe is the shared tjs runtime), so it keeps the usual place. A packaged
+  // .app's launcher drops inherited TINYJS_* before setting this one.
+  portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
+    : (IS_WIN || IS_LINUX) && built ? await portableDataDir(bp, portable, { title }) : null;
+  const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
   let proc = null;
   let readable, writable;
   let pagePath = null;
@@ -1846,7 +1973,10 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // the same three as Tinyjs* plist keys / Resources/app/inject.js):
     // "downloads": auto | ask | deny, "popups": external | window | deny,
     // "inject": document-start JS source (already bundled by cli.js).
+    // Default remote site wrappers ("url") to "ask" so a wrapped site cannot
+    // silently drop files into Downloads without explicit opt-in.
     if (downloads) spawnEnv.TINYJS_DOWNLOADS = String(downloads);
+    else if (url) spawnEnv.TINYJS_DOWNLOADS = 'ask';
     if (popups) spawnEnv.TINYJS_POPUPS = String(popups);
     if (inject) spawnEnv.TINYJS_INJECT = String(inject);
     // "debug": false (default) = no inspector anywhere, true = F12 (mac also
@@ -1888,6 +2018,12 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // window is launcher.exe — so all of them shared cookies, localStorage
     // (file:// is one origin here), IndexedDB and permissions (#29). No
     // migration from the old shared %APPDATA%\launcher.exe: apps start fresh.
+    if (IS_WIN && portableDir) spawnEnv.TINYJS_PORTABLE = '1'; // no Start Menu entry
+    // Linux: the launcher gives WebKit its own data manager in this folder
+    // (cookies, localStorage, IndexedDB, cache) instead of ~/.local/share/<id>.
+    // Dev keeps everything (see `built`), so drop an inherited one there too.
+    if (IS_LINUX) delete spawnEnv.TINYJS_PORTABLE_DIR;
+    if (IS_LINUX && portableDir) spawnEnv.TINYJS_PORTABLE_DIR = portableDir;
     if (IS_WIN) spawnEnv.TINYJS_WEBVIEW2_DATA = (appDataDir(id) + '/WebView2').replace(/\//g, '\\');
     // Linux: the app id names the WM class (window ↔ .desktop matching) and
     // the notification identity. Dev sets it from the CLI; built apps here.
@@ -1916,9 +2052,11 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       // autoplay: WKWebView never gates playback on a gesture, Chromium does
       // — and satellite windows (visualizers analysing a silent twin stream)
       // may never receive a click at all.
-      const flags = ['--allow-file-access-from-files', '--ignore-gpu-blocklist',
-                     '--enable-unsafe-webgpu',
+      // Only pass --allow-file-access-from-files when actually serving file://
+      // pages (never for site wrappers or pageOrigin: "app").
+      const flags = ['--ignore-gpu-blocklist', '--enable-unsafe-webgpu',
                      '--autoplay-policy=no-user-gesture-required'];
+      if (!url && !appOrigin) flags.unshift('--allow-file-access-from-files');
       let extra = spawnEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS || '';
       for (const f of flags) if (!extra.includes(f)) extra = (extra ? extra + ' ' : '') + f;
       spawnEnv.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = extra;
@@ -1976,6 +2114,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   }
 
   const writer = writable.getWriter();
+  // tiny.files.getDirectory()'s folder (the launcher grants it to pages)
+  if (appOrigin) queueMicrotask(() => send('FAPPDIR ' + esc(appDataDir(id) + '/files')));
   // Frontend base for win.open page resolution: a directory in file mode, or
   // the dev-server origin when htmlPath is a URL (devUrl mode).
   const isUrl = (s) => /^https?:\/\//i.test(String(s ?? ''));
@@ -1998,7 +2138,25 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     }
     return parts[0] + '/' + out.join('/');
   };
-  function pageForWindow(page) {
+  // Resolve symlinks on the nearest existing ancestor so a symlink inside a
+  // confined directory cannot escape the prefix check.
+  async function realPathOrAncestor(p) {
+    const clean = normPath(p);
+    const tail = [];
+    let cur = clean;
+    for (;;) {
+      try {
+        const real = normPath(await tjs.realPath(cur)).replace(/\/$/, '');
+        return tail.length ? real + '/' + tail.reverse().join('/') : real;
+      } catch {
+        const sl = cur.lastIndexOf('/');
+        if (sl <= 0) return clean;
+        tail.push(cur.slice(sl + 1));
+        cur = cur.slice(0, sl);
+      }
+    }
+  }
+  async function pageForWindow(page) {
     if (page == null) return page;
     const p = String(page);
     if (isUrl(p)) return p;
@@ -2010,8 +2168,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     const rooted = isAbs(p) || /^[\\/]/.test(p); // incl. \\server\share
     if (isUrl(frontendDir)) return rooted ? refuse() : p;
     const fold = (s) => (IS_WIN ? s.toLowerCase() : s);
-    const root = normPath(frontendDir).replace(/\/$/, '');
-    const abs = normPath(rooted ? p : frontendDir + '/' + p);
+    const root = (await realPathOrAncestor(frontendDir)).replace(/\/$/, '');
+    const abs = await realPathOrAncestor(rooted ? p : frontendDir + '/' + p);
     if (!fold(abs).startsWith(fold(root) + '/')) refuse();
     return abs;
   }
@@ -2026,7 +2184,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       send(op + ' ' + qid + (rest != null ? ' ' + rest : ''));
     });
   }
-  const query = (what) => ask('GET', what);
+  const query = (what) => ask('GET', one(what));
   // A dialog whose answer comes back HERE, not to a page: the DLG id is
   // q<qid>, which every launcher answers as GOT <qid> <json>.
   // Page call ids can't take that shape (they carry ':' or are hex).
@@ -2039,6 +2197,39 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     });
   }
 
+  // tiny.files (#128): grants for the page's File System API. The launcher
+  // keeps the grant table and checks every request; the backend mints
+  // grants only from things the user did (a picker it ran itself, a drop,
+  // a file the OS opened with the app), the app's own say-so
+  // (app.files.grant), or a yes to the confirm behind requestPermission.
+  // A grant token only works on app://localhost pages.
+  const offeredPaths = new Map(); // dropped / opened paths -> when
+  const offerPaths = (paths) => {
+    const now = Date.now();
+    for (const p of paths || []) offeredPaths.set(String(p), now);
+    for (const [p, t] of offeredPaths) if (offeredPaths.size > 256 || now - t > 3600e3) offeredPaths.delete(p);
+  };
+  // A field of an F* launcher line. The line is tab-separated and newline-
+  // terminated, so a tab or line break in one field would add fields (a
+  // dry-run FUPGRADE read as a commit) or whole commands (an FGRANT for any
+  // path): refuse them. Paths go through esc() instead, which encodes them.
+  const wireField = (v, what) => {
+    const s = String(v ?? '');
+    if (/[\t\r\n]/.test(s)) throw new TypeError(`files: bad ${what}`);
+    return s;
+  };
+  // grant tokens are 128 bits of hex (tf::grant); anything else is refused
+  // before it reaches the launcher
+  const isGrantToken = (t) => typeof t === 'string' && /^[0-9a-f]{32}$/.test(t);
+
+  async function fileGrant(win, path, { kind = 'any', mode = 'read', create = false } = {}) {
+    if (!['any', 'file', 'directory'].includes(kind)) throw new TypeError(`app.files.grant: kind must be 'file', 'directory' or 'any'`);
+    if (mode !== 'read' && mode !== 'readwrite') throw new TypeError(`app.files.grant: mode must be 'read' or 'readwrite'`);
+    const r = await ask('FGRANT', [wireField(win, 'window id'), kind, mode === 'readwrite' ? 'rw' : 'r', create ? 1 : 0, esc(path)].join('\t'));
+    if (!r || r.err) throw new Error(`files: can't grant ${path}: ${r?.err || 'no answer from the launcher'}`);
+    return r;
+  }
+
   // Where a PAGE's tiny.win.printToPDF(path) may write (#36). The app's own
   // pages (file://, the dev server) keep the path they asked for. Any other
   // origin (a wrapped site, a page it navigated to) writes directly only
@@ -2047,6 +2238,10 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   // panel pre-filled with the requested name. Otherwise a hostile page could
   // drop PDF bytes over any file the user can write. Backend app.printToPDF
   // is unrestricted.
+  const filesOwnPage = (m, what) => {
+    if (m?.origin !== APP_ORIGIN)
+      throw new Error(`tiny.${what}: only the app's own pages, served from app://localhost/ ("pageOrigin": "app" in tinyjs.json)`);
+  };
   const ownPageOrigins = new Set(['file://']);
   if (appOrigin) ownPageOrigins.add(APP_ORIGIN);
   if (htmlPath && isUrl(String(htmlPath)))
@@ -2057,11 +2252,24 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     const fold = (x) => (IS_WIN ? x.toLowerCase() : x);
     const home = IS_WIN ? (tjs.env.USERPROFILE || tjs.homeDir) : tjs.homeDir;
     const downloads = IS_LINUX ? xdgDirs.DOWNLOAD : home + '/Downloads';
-    const roots = [downloads, appDataDir(id), tjs.tmpDir];
-    if (!IS_WIN) roots.push('/tmp', '/private/tmp');
+    // Non-own origins may silently write only inside Downloads (never
+    // appDataDir, which holds store.json / files/ / WebView2/, and never /tmp).
+    const roots = [downloads];
     if (p && !p.includes('\0') && !(/^[A-Za-z][\w+.-]*:/.test(p) && !/^[A-Za-z]:[\\/]/.test(p))) {
-      const abs = normPath(isAbs(p) || /^[\\/]/.test(p) ? p : downloads + '/' + p);
-      const inside = roots.some((r) => r && fold(abs).startsWith(fold(normPath(r).replace(/\/$/, '')) + '/'));
+      const abs = await realPathOrAncestor(isAbs(p) || /^[\\/]/.test(p) ? p : downloads + '/' + p);
+      let inside = false;
+      for (const r of roots) {
+        if (!r) continue;
+        const rr = (await realPathOrAncestor(r)).replace(/\/$/, '');
+        if (fold(abs).startsWith(fold(rr) + '/')) { inside = true; break; }
+      }
+      // A portable app is often run straight from Downloads, which puts its
+      // data folder inside that root.
+      if (inside && portableDir) {
+        // Case-blind on every OS: macOS disks usually are too.
+        const own = (await realPathOrAncestor(portableDir)).replace(/\/$/, '').toLowerCase();
+        if ((abs.toLowerCase() + '/').startsWith(own + '/')) inside = false;
+      }
       if (inside) return IS_WIN ? abs.replace(/\//g, '\\') : abs;
     }
     const name = p.replace(/^.*[\\/]/, '') || 'page.pdf';
@@ -2228,10 +2436,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // notify() is naturally fire-and-forget; an unhandled rejection here
     // would kill the whole backend, so it never throws — it resolves false.
     try {
-      const aq = (s) => '"' + String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-      let script = 'display notification ' + aq(body ?? '') + ' with title ' + aq(title ?? 'tinyjs');
-      if (subtitle) script += ' subtitle ' + aq(subtitle);
-      const p = tjs.spawn(['/usr/bin/osascript', '-e', script], { stdout: 'ignore', stderr: 'ignore' });
+      const argv = ['/usr/bin/osascript', '-e',
+        'on run argv',
+        '-e', 'if (count of argv) >= 3 and (item 3 of argv) is not "" then',
+        '-e', 'display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)',
+        '-e', 'else',
+        '-e', 'display notification (item 1 of argv) with title (item 2 of argv)',
+        '-e', 'end if',
+        '-e', 'end run',
+        '--', String(body ?? ''), String(title ?? 'tinyjs'), String(subtitle ?? '')];
+      const p = tjs.spawn(argv, { stdout: 'ignore', stderr: 'ignore' });
       const st = await p.wait();
       return st.exit_status === 0 && !st.term_signal;
     } catch (e) {
@@ -2241,10 +2455,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   }
 
   function send(line) {
-    dbg('>>', line);
+    const s = String(line);
+    // Hard framing invariant: the socket protocol is strictly newline-delimited,
+    // so an embedded CR or LF would inject a second launcher command.
+    if (/[\r\n]/.test(s)) throw new Error('tinyjs: refused wire line containing CR/LF');
+    dbg('>>', s);
     // EPIPE is normal during shutdown (the launcher closes the socket the
     // moment the window goes away) — only unexpected errors are worth noise.
-    writer.write(enc.encode(line + '\n')).catch((e) => {
+    writer.write(enc.encode(s + '\n')).catch((e) => {
       if (!/EPIPE|ECONNRESET/.test(String(e))) console.log('tinyjs send error:', e);
     });
   }
@@ -2262,7 +2480,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   const winOrigins = new Map();
   function eventAllowed(origin, event) {
     if (!apiGate || origin === undefined) return true;   // no gate / older launcher
-    if (String(origin).startsWith('file://') || ownPageOrigins.has(origin)) return true;
+    if (String(origin) === 'file://' || ownPageOrigins.has(origin)) return true;
     return apiGate(eventGateName(event), origin);
   }
   function pushToWindow(win, event, data) {
@@ -2732,7 +2950,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     },
     // edge: 'n'|'ne'|'e'|'se'|'s'|'sw'|'w'|'nw' — frameless windows have no
     // WM resize border, so the page supplies the grip.
-    startResize(edge) { send('RESIZEWIN ' + String(edge || 'se')); },
+    startResize(edge) { send('RESIZEWIN ' + validResizeEdge(edge)); },
     zoom() { send('WINOP zoom'); },
     // Native NSPasteboard — no osascript/pbpaste spawns, no scratch files.
     clipboard: {
@@ -2860,6 +3078,15 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // Resolve true; throw with the reason ('no such file', 'no application
     // registered for URL', …) on failure.
     embedURL: (target) => embedHost.url(target),
+    // tiny.files (#128): hand a page a file or folder. Resolves to a token;
+    // the page turns it into a handle with tiny.files.fromGrant(token). The
+    // grant lives until that window's page reloads, navigates or closes.
+    // opts: { kind: 'any' | 'file' | 'directory', mode: 'read' | 'readwrite',
+    // create: make a missing file }.
+    files: {
+      grant: async (win, path, opts) =>
+        (await fileGrant(typeof win === 'object' && win ? win.id : String(win || 'main'), String(path), opts)).t,
+    },
     shell: {
       open: (target) => shellOp('open', target),
       reveal: (path) => shellOp('reveal', path),
@@ -2922,7 +3149,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     async playSound(target) {
       // no target = the alert beep, as tiny.app.playSound() does
       if (!target) return app.beep();
-      const name = SOUND_ALIASES[OS]?.[target] ?? target;
+      const aliases = Object.hasOwn(SOUND_ALIASES, OS) ? SOUND_ALIASES[OS] : null;
+      const name = (aliases && Object.hasOwn(aliases, target)) ? aliases[target] : target;
       return (await ask('SOUND', esc(name)))?.ok === true;
     },
     // Now Playing (Control Center / lock screen) + hardware media keys.
@@ -2939,8 +3167,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // default). Resolves when playback FINISHES (false if interrupted).
     async say(text, opts) {
       const { voice, rate } = opts ?? {};
+      const r = Number.isFinite(+rate) ? +rate : 0;
       return (await ask('SAY', esc(String(text ?? '')) + '\t' + esc(voice ?? '') +
-                        '\t' + (rate ?? 0)))?.ok === true;
+                        '\t' + r))?.ok === true;
     },
     stopSpeaking() { send('SAYSTOP'); return true; },
     // Installed voices: [{ id, name, lang, quality: 'default'|'enhanced'|
@@ -2952,7 +3181,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // Needs the 'screen' permission and macOS 14+; throws with the reason
     // otherwise.
     async captureScreen(screenId) {
-      const r = await ask('CAPTURE', String(screenId ?? 0));
+      const sid = Number.isFinite(+screenId) ? Math.trunc(+screenId) : 0;
+      const r = await ask('CAPTURE', String(sid));
       if (!r?.ok) throw new Error(r?.error ?? 'capture failed');
       return { path: r.path, width: r.width, height: r.height };
     },
@@ -3136,10 +3366,23 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       },
       // Quick Look (the Finder-spacebar preview panel, no qlmanage spawn).
       // Path or array of paths (arrow keys page through); quickLook() closes.
-      quickLook(paths) {
+      // opts.maxWidth / maxHeight cap the panel, in points (#127).
+      quickLook(paths, opts) {
         appMacosOnly('quickLook');
         const list = paths == null ? [] : [].concat(paths);
-        send('QUICKLOOK' + (list.length ? ' ' + list.map(esc).join('\t') : ''));
+        const dim = (k) => {
+          const v = opts?.[k];
+          if (v == null) return 0;
+          if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0)
+            throw new TypeError(`quickLook: ${k} must be a positive number`);
+          return Math.round(v);
+        };
+        const w = dim('maxWidth'), h = dim('maxHeight');
+        // a path that itself reads 'max:…' goes as './max:…' (same file) so
+        // the launcher can't take it for the cap field
+        const fields = list.map((p) => esc(/^max:/.test(String(p)) ? './' + p : p));
+        if (list.length && (w || h)) fields.unshift(`max:${w}:${h}`);
+        send('QUICKLOOK' + (fields.length ? ' ' + fields.join('\t') : ''));
         return true;
       },
       // On-device OCR (Vision, accurate mode) -> { text, blocks: [{ text,
@@ -3160,7 +3403,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
         async start({ screenId, path } = {}) {
           appMacosOnly('recorder.start');
           if (!path) throw new Error('recorder.start needs a { path }');
-          const r = await ask('RECORD', 'start ' + (screenId ?? 0) + '\t' + esc(path));
+          const sid = Number.isFinite(+screenId) ? Math.trunc(+screenId) : 0;
+          const r = await ask('RECORD', 'start ' + sid + '\t' + esc(path));
           if (!r?.ok) throw new Error(r?.error ?? 'record failed');
           return true;
         },
@@ -3254,7 +3498,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       const appIdStr = id || 'tinyjs-app';
       const safeId = appIdStr.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
       const clean = String(ext ?? '').replace(/^\./, '').toLowerCase();
-      if (!clean) return 'failed';
+      if (!/^[a-z0-9][a-z0-9+._-]{0,63}$/.test(clean)) return 'failed';
       // 'folder' is the one non-extension case worth spelling, since it's the
       // mime a folder-opening app actually needs.
       // the same type registration used: the system's own for the extension
@@ -3282,8 +3526,10 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           resources: resourcesPath,
           executables: executablesPath,
           data: appDataDir(id),
-          cache: (tjs.env.LOCALAPPDATA || tjs.homeDir + '/AppData/Local') + '/' + (id || 'tinyjs-app') + '/Cache',
-          logs: (tjs.env.LOCALAPPDATA || tjs.homeDir + '/AppData/Local') + '/' + (id || 'tinyjs-app') + '/Logs',
+          cache: portableDir ? portableDir + '/Cache'
+            : (tjs.env.LOCALAPPDATA || tjs.homeDir + '/AppData/Local') + '/' + (id || 'tinyjs-app') + '/Cache',
+          logs: portableDir ? portableDir + '/Logs'
+            : (tjs.env.LOCALAPPDATA || tjs.homeDir + '/AppData/Local') + '/' + (id || 'tinyjs-app') + '/Logs',
           temp: tjs.tmpDir,
           downloads: tjs.homeDir + '/Downloads',
           desktop: tjs.homeDir + '/Desktop',
@@ -3295,8 +3541,10 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           resources: resourcesPath,
           executables: executablesPath,
           data: appDataDir(id),
-          cache: (tjs.env.XDG_CACHE_HOME || tjs.homeDir + '/.cache') + '/' + (id || 'tinyjs-app'),
-          logs: (tjs.env.XDG_STATE_HOME || tjs.homeDir + '/.local/state') + '/' + (id || 'tinyjs-app'),
+          cache: portableDir ? portableDir + '/Cache'
+            : (tjs.env.XDG_CACHE_HOME || tjs.homeDir + '/.cache') + '/' + (id || 'tinyjs-app'),
+          logs: portableDir ? portableDir + '/Logs'
+            : (tjs.env.XDG_STATE_HOME || tjs.homeDir + '/.local/state') + '/' + (id || 'tinyjs-app'),
           temp: tjs.tmpDir,
           downloads: xdgDirs.DOWNLOAD,
           desktop: xdgDirs.DESKTOP,
@@ -3306,9 +3554,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           home: tjs.homeDir,
           resources: resourcesPath,
           executables: executablesPath,
-          data: tjs.homeDir + '/Library/Application Support/' + (id || 'tinyjs-app'),
-          cache: tjs.homeDir + '/Library/Caches/' + (id || 'tinyjs-app'),
-          logs: tjs.homeDir + '/Library/Logs/' + (id || 'tinyjs-app'),
+          data: appDataDir(id),
+          cache: portableDir ? portableDir + '/Cache' : tjs.homeDir + '/Library/Caches/' + (id || 'tinyjs-app'),
+          logs: portableDir ? portableDir + '/Logs' : tjs.homeDir + '/Library/Logs/' + (id || 'tinyjs-app'),
           temp: tjs.tmpDir,
           downloads: tjs.homeDir + '/Downloads',
           desktop: tjs.homeDir + '/Desktop',
@@ -3388,6 +3636,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
         app.show();
         return;
       }
+      const winId = checkWinId(id, false);
+      id = winId;
       let p = String(page ?? 'index.html');
       if (!isUrl(p) && !isAbs(p)) {
         if (!frontendDir) throw new Error('win.open needs an absolute page path or URL here');
@@ -3450,6 +3700,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     },
     // Handle for any window ('main' or a secondary id).
     window(id) {
+      id = checkWinId(id, true);
       const t = (cmd, rest) => send(id === 'main'
         ? cmd + (rest != null ? ' ' + rest : '')
         : cmd + '@' + id + (rest != null ? ' ' + rest : ''));
@@ -3498,7 +3749,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           if (opts?.files) console.log('tinyjs: app.window(id).startDrag() drags the window and ignores { files } — drag files out from the page: tiny.win.startDrag({ files })');
           t('DRAGWIN');
         },
-        startResize: (edge) => t('RESIZEWIN', String(edge || 'se')),
+        startResize: (edge) => t('RESIZEWIN', validResizeEdge(edge)),
         setClickThrough: (v) => t('WINOP', 'clickthrough ' + (v ? 1 : 0)),
         setLevel: (level) => t('WINOP', 'level ' + one(level ?? 'normal')),
         setAllSpaces: (v) => t('WINOP', 'allspaces ' + (v ? 1 : 0)),
@@ -3564,9 +3815,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // onUpdateAvailable export with { current, latest, notes } — wire your
     // own prompt, then update.install().
     update: {
-      check: () => checkForUpdate({ url: update?.url, version, publicKey: update?.publicKey }),
+      check: () => checkForUpdate({ url: update?.url, version, publicKey: update?.publicKey, appId: id }),
       async install() {
-        const bundle = await installUpdate({ url: update?.url, version, publicKey: update?.publicKey });
+        const bundle = await installUpdate({ url: update?.url, version, publicKey: update?.publicKey, appId: id });
         relaunch(bundle);
         setTimeout(() => app.quit(), 250);
         return true;
@@ -3649,13 +3900,17 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     try { s.reader.cancel(); } catch {}
   }
   async function doFetch(p, _a, m) {
+    let parsedUrl;
+    try { parsedUrl = new URL(String(p.url ?? '').trim()); } catch { throw new TypeError('tiny.fetch: invalid url'); }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:')
+      throw new TypeError('tiny.fetch: only http(s) URLs are allowed');
     const init = {};
     if (p.method) init.method = p.method;
     if (p.headers) init.headers = p.headers;
     if (p.redirect) init.redirect = p.redirect;
     if (p.bodyText != null) init.body = p.bodyText;
     else if (p.bodyB64 != null) init.body = b64ToU8(p.bodyB64);
-    const res = await globalThis.fetch(String(p.url), init);
+    const res = await globalThis.fetch(parsedUrl.href, init);
     const headers = {};
     res.headers.forEach((v, k) => { headers[k] = v; });
     const head = {
@@ -3665,9 +3920,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     if (!p.stream) return { ...head, bodyB64: u8ToB64(new Uint8Array(await res.arrayBuffer())) };
     // The page pulls chunks on demand; keep the reader alive under its id.
     // A reloaded page reuses ids — drop the stream it left behind first.
+    const win = m?.window || 'main';
     const key = streamKey(m, p.id);
     cancelFetchStream(key);
-    fetchStreams.set(key, { reader: res.body.getReader(), win: m?.window || 'main' });
+    let winCount = 0;
+    for (const s of fetchStreams.values()) if (s.win === win) winCount++;
+    if (winCount >= 64) {
+      try { res.body?.cancel(); } catch {}
+      throw new Error('tiny.fetch: too many concurrent streams');
+    }
+    fetchStreams.set(key, { reader: res.body.getReader(), win });
     return { ...head, streaming: true };
   }
   async function pullFetchStream({ id }, _a, m) {
@@ -3706,10 +3968,27 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
   };
-  // Inject into the main-window host. The guard makes a line landing before
-  // tiny.js has run (or after a reload wiped the page) a silent no-op — the
-  // client hello replays the bank once the page is back.
-  const smpHost = (js) => send('EVAL ' + esc('window.__tinySampler&&window.__tinySampler.' + js));
+  // Inject into the main-window host. Only deliver when main is an own or
+  // sampler-authorized origin, and check location in-page so a mid-flight
+  // navigation to a third-party page never sees local sample file paths.
+  function samplerOriginAllowed(origin) {
+    if (origin === undefined) return true;
+    const o = String(origin);
+    if (o === 'file://' || ownPageOrigins.has(o)) return true;
+    return !apiGate || apiGate('sampler.load', o);
+  }
+  function smpHost(js) {
+    const origin = winOrigins.get('main');
+    if (winOrigins.has('main') && !samplerOriginAllowed(origin)) return;
+    let body = 'window.__tinySampler&&window.__tinySampler.' + js;
+    if (origin !== undefined) {
+      const test = String(origin) === 'file://'
+        ? 'location.protocol==="file:"'
+        : 'location.origin===' + JSON.stringify(String(origin));
+      body = '(function(){if(!(' + test + '))return;' + body + '})()';
+    }
+    send('EVAL ' + esc(body));
+  }
   const smpHostLoad = (name, path) =>
     smpHost('load(' + JSON.stringify(name) + ',' + JSON.stringify(path) + ')');
   function samplerResolve(name, result) {
@@ -3768,6 +4047,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       if (bytes instanceof ArrayBuffer) bytes = new Uint8Array(bytes);
       else if (ArrayBuffer.isView(bytes)) bytes = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       if (!(bytes instanceof Uint8Array)) throw new Error('sampler.load: pass a path or an ArrayBuffer');
+      if (bytes.byteLength > 64 * 1024 * 1024) throw new Error('sampler.load: sample exceeds 64 MiB limit');
       const dir = pathsRecord.cache + '/sampler';
       await tjs.makeDir(dir, { recursive: true }).catch(() => {});
       path = dir + '/' + encodeURIComponent(name);
@@ -3839,15 +4119,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   }
   function samplerUnload(name) {
     name = String(name);
+    const prev = sampler.bank.get(name);
     if (!sampler.bank.delete(name)) return;
+    if (prev && samplerSpilled.delete(prev)) tjs.remove(prev).catch(() => {});
     if (IS_LINUX) send('SAMPLER UNLOAD ' + esc(name));
     else smpHost('unload(' + JSON.stringify(name) + ')');
   }
   // Re-arm the mac/win host: the main page just said hello (first boot or a
   // reload), so its Web Audio state is blank — replay master + the bank.
   // Loads still pending resolve off these replays' answers.
-  function samplerRearm() {
+  function samplerRearm(origin) {
     if (IS_LINUX || (!sampler.bank.size && sampler.master === 1)) return;
+    if (!samplerOriginAllowed(origin)) return;
     if (sampler.master !== 1) smpHost('master(' + sampler.master + ')');
     for (const [name, path] of sampler.bank) smpHostLoad(name, path);
   }
@@ -4002,7 +4285,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     'macos.ai.generate': async ({ prompt, instructions }) => (macosOnly('ai.generate'), app.macos.ai.generate(prompt, { instructions })),
     'win.setPosition': async ({ x, y, screen, units }, _a, m) => (forWin(m).setPosition(x, y, { screen, units }), true),
     'win.open': async ({ id: wid, ...opts }) =>
-      (app.win.open(wid, { ...opts, page: pageForWindow(opts.page) }), true),
+      (app.win.open(wid, { ...opts, page: await pageForWindow(opts.page) }), true),
     'win.close': async ({ id: wid }, _a, m) => {
       const target = wid ?? m?.window ?? 'main';
       if (target === 'main') app.quit();
@@ -4043,10 +4326,27 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     },
     'update.install': async () => app.update.install(),
     'win.print': async (_p, _a, m) => (forWin(m).print(), true),
-    'store.get': async ({ key }) => app.store.get(key),
-    'store.set': async ({ key, value }) => app.store.set(key, value),
-    'store.delete': async ({ key }) => app.store.delete(key),
-    'store.all': async () => app.store.all(),
+    'store.get': async ({ key }) => {
+      const k = String(key ?? '');
+      if (isInternalStoreKey(k)) return undefined;
+      return app.store.get(k);
+    },
+    'store.set': async ({ key, value }) => {
+      const k = String(key ?? '');
+      if (isInternalStoreKey(k)) throw new Error('store: reserved key');
+      return app.store.set(k, value);
+    },
+    'store.delete': async ({ key }) => {
+      const k = String(key ?? '');
+      if (isInternalStoreKey(k)) throw new Error('store: reserved key');
+      return app.store.delete(k);
+    },
+    'store.all': async () => {
+      const all = await app.store.all();
+      const out = {};
+      for (const [k, v] of Object.entries(all)) if (!isInternalStoreKey(k)) out[k] = v;
+      return out;
+    },
     'hotkey.register': async ({ id: hid, combo }) => app.hotkey.register(hid, combo),
     'hotkey.unregister': async ({ id: hid }) => (app.hotkey.unregister(hid), true),
     // Read the app's (or system's) rendered audio output as PCM chunks
@@ -4056,11 +4356,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       if (!audioTap)
         return { ok: false, code: 'not-declared',
                  message: 'add "audioTap": "app" | "system" to tinyjs.json' };
-      if (scope === 'system' && audioTap !== 'system')
+      const sc = String(scope);
+      if (sc !== 'app' && sc !== 'system')
+        return { ok: false, code: 'invalid-scope', message: 'scope must be "app" or "system"' };
+      if (sc === 'system' && audioTap !== 'system')
         return { ok: false, code: 'not-declared',
                  message: 'system scope requires "audioTap": "system" in tinyjs.json' };
       const iv = Math.max(20, Math.min(500, interval | 0));
-      const r = await ask('AUDIOTAP', scope + '\t' + (excludeSelf ? 1 : 0) + '\t' + iv);
+      const r = await ask('AUDIOTAP', sc + '\t' + (excludeSelf ? 1 : 0) + '\t' + iv);
       if (r && r.ok) audioTapOwner = m?.window || 'main';
       return r ?? { ok: false, code: 'failed' };
     },
@@ -4095,14 +4398,17 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // The two host-only calls: the main window's Web Audio host answering a
     // load, and asking for bytes when the bank file sits outside its
     // file:// read root.
-    'sampler.hostResult': async ({ name, ok, error }) =>
-      (samplerResolve(String(name), { ok: !!ok, error }), true),
+    'sampler.hostResult': async ({ name, ok, error }, _a, m) => {
+      if (IS_LINUX || (m?.window || 'main') !== 'main') throw new Error('sampler.hostResult: host-only');
+      samplerResolve(String(name), { ok: !!ok, error });
+      return true;
+    },
     'sampler.bytes': async ({ name }, _a, m) => samplerBytes(name, m),
     // Every page announces itself once tiny.js is up. The main window's
     // hello doubles as the sampler re-arm signal on mac/win: a reload wiped
     // the host's decoded bank, so replay it (TODO-audio-sampler.md).
     'client.hello': async (_p, _a, m) => {
-      if ((m?.window || 'main') === 'main') samplerRearm();
+      if ((m?.window || 'main') === 'main') samplerRearm(m?.origin);
       return true;
     },
     'win.startDrag': async (_p, _a, m) => (forWin(m).startDrag(), true),
@@ -4143,7 +4449,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // tell a page more than calling would, and a gated page needs it most.
     'client.capabilities': async (uses, _a, m) => {
       const origin = m?.origin;
-      const own = origin === undefined || String(origin).startsWith('file://') || ownPageOrigins.has(origin);
+      const own = origin === undefined || String(origin) === 'file://' || ownPageOrigins.has(origin);
       const allows = (name) => !apiGate || apiGate(name, origin);
       return capabilityVerdicts(uses, {
         callAllowed: (n) => n === 'media.proxy'
@@ -4167,9 +4473,48 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     'app.paths': async () => app.paths(),
     'app.setAsDefaultHandler': async ({ ext }) => app.setAsDefaultHandler(ext),
     'shell.open': async ({ target }, _app, meta) => {
-      if (!shellOpenAllowed(target, meta?.origin, ownPageOrigins))
+      const t = String(target ?? '').trim();
+      if (!shellOpenAllowed(t, meta?.origin, ownPageOrigins))
         throw new Error(`shell.open: a page from ${meta.origin} may only open http(s) and mailto links`);
-      return app.shell.open(target);
+      return app.shell.open(t);
+    },
+    // tiny.files (#128). Pickers run their dialog here, so the page gets
+    // a grant for exactly what the user chose (null = cancelled).
+    'files.pick': async ({ kind, multiple, types, mode, name } = {}, _a, m) => {
+      filesOwnPage(m, 'files');
+      const win = m?.window || 'main';
+      const method = kind === 'save' ? 'dialog.saveFile' : kind === 'directory' ? 'dialog.pickFolder'
+        : multiple ? 'dialog.openFiles' : 'dialog.openFile';
+      const got = await askDialog(method, { types, name });
+      if (!got) return null;
+      const list = Array.isArray(got) ? got : [got];
+      const opts = kind === 'save'
+        ? { kind: 'file', mode: 'readwrite', create: true }
+        : { kind: kind === 'directory' ? 'directory' : 'file', mode: mode === 'readwrite' ? 'readwrite' : 'read' };
+      return Promise.all(list.map((p) => fileGrant(win, p, opts)));
+    },
+    'files.fromDrop': async ({ path, mode } = {}, _a, m) => {
+      filesOwnPage(m, 'files');
+      if (!offeredPaths.has(String(path)))
+        throw new Error('tiny.files.fromDrop: not a path that was dropped on the app or opened with it');
+      return fileGrant(m?.window || 'main', String(path), { mode: mode === 'readwrite' ? 'readwrite' : 'read' });
+    },
+    // requestPermission({ mode: 'readwrite' }) on a read grant: ask the user
+    'files.upgrade': async ({ t } = {}, _a, m) => {
+      filesOwnPage(m, 'files');
+      // t comes from the page: only a well-formed token goes on the line
+      if (!isGrantToken(t)) return false;
+      const win = wireField(m?.window || 'main', 'window id');
+      const info = await ask('FUPGRADE', [win, t, 0].join('\t'));
+      if (!info || info.err) return false;
+      if (info.write) return true;
+      const yes = await askDialog('dialog.confirm', {
+        message: `Allow ${title} to save changes to “${info.name}”?`,
+        detail: info.path, ok: 'Allow', cancel: "Don't Allow",
+      });
+      if (!yes) return false;
+      const done = await ask('FUPGRADE', [win, t, 1].join('\t'));
+      return !!done?.write;
     },
     'embed.url': async ({ url }) => app.embedURL(url),
     'shell.reveal': async ({ path }) => app.shell.reveal(path),
@@ -4185,7 +4530,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     'sound.play': async ({ target }) => app.playSound(target),
     'win.share': async (p, _a, m) => forWin(m).share(p),
     'system.idleTime': async () => app.system.idleTime(),
-    'macos.quickLook': async ({ paths }) => (macosOnly('quickLook'), app.macos.quickLook(paths)),
+    'macos.quickLook': async ({ paths, opts }) => (macosOnly('quickLook'), app.macos.quickLook(paths, opts)),
     'app.captureScreen': async ({ screenId }) => app.captureScreen(screenId),
     'app.pickColor': async () => app.pickColor(),
     'app.mouseTracking.start': async () => mouseTrackingStart(),
@@ -4207,6 +4552,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   };
   const forWin = (m) => app.window(m?.window || 'main');
   const methods = { ...api, ...builtins };
+  // An app's api method named like a built-in never runs: the page's call
+  // reaches the built-in (dialogs and find even earlier, in the dispatcher)
+  // and nothing says so. Say so in dev (tinyjs dev always sets TINYJS_DEBUG).
+  if (!built && tjs.env.TINYJS_DEBUG) {
+    const taken = new Set([...Object.keys(builtins), ...Object.keys(DIALOG_OPS), 'win.find', 'win.stopFind']);
+    for (const name of Object.keys(api ?? {})) {
+      if (taken.has(name)) {
+        console.warn(`tinyjs: warning: your backend's api.${name} is never called — "${name}" is a ` +
+          `tinyjs built-in, and tiny.api.call('${name}') reaches that instead. Rename yours.`);
+      }
+    }
+  }
   const apiGate = compileApiGate(apiAccess);
   const subframeGate = compileSubframeGate(apiAccess);
   const mediaLines = mediaTrustLines(apiAccess, [...ownPageOrigins]);
@@ -4235,29 +4592,21 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   async function handleCall(line) {
     const sp = line.indexOf(' ', 5);
     const id = line.slice(5, sp);
-    // Call ids are "<windowId>:<seq>" — routing lives inside the id, so
-    // RET lines need no changes and handlers learn who called.
-    const callerWin = id.includes(':') ? id.slice(0, id.indexOf(':')) : 'main';
+    // Call ids are "<windowId>:<seq>" — split at the LAST colon so a crafted
+    // id can never impersonate 'main' via "main:x:<seq>".
+    const colon = id.lastIndexOf(':');
+    const callerWin = colon >= 0 ? id.slice(0, colon) : 'main';
     let status = 0;
     let result;
     try {
-      // Launcher forwards the bound call's argument array: ["<payload>"] —
-      // plus the calling frame's origin, which every launcher APPENDS, so it
-      // is always the LAST element (engine-attested, not page-claimed).
-      //
-      // Read it by position-from-the-end, never as [1]. On Windows the main
-      // window's RPC rides the webview library's bind(), whose argument array
-      // is whatever the page passed to window.__invoke(...) — so a hostile
-      // wrapped site could pass a second argument of its own and land it
-      // where [1] reads, claiming any origin the manifest trusts and
-      // inheriting that keyhole's grant. That defeats "api".origins on the
-      // very window that hosts the wrapped site. (macOS and Linux build the
-      // two-element array themselves from the message body and were never
-      // exposed; the page's extra arguments now simply sit in the middle and
-      // are ignored.) Found by review 2026-08-06, before any of this shipped.
+      if (!callerWin) throw new Error('invalid window id');
       const callArgs = JSON.parse(line.slice(sp + 1));
+      if (!Array.isArray(callArgs) || callArgs.length < 1)
+        throw new Error('malformed CALL argument array');
       const payload = callArgs[0];
       const origin = callArgs.length > 1 ? callArgs[callArgs.length - 1] : undefined;
+      if (origin === undefined && apiAccess && typeof apiAccess === 'object' && apiAccess.origins)
+        throw new Error('missing launcher-attested origin');
       // A subframe marker can only sit between payload and origin. On
       // Windows' main window the page controls that middle, but a marker
       // there only makes its own call stricter.
@@ -4272,17 +4621,17 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       // to the launcher before `methods` is consulted, and they must not slip
       // past it.
       if (subframe && !subframeGate(method, origin)) {
-        if (tjs.env.TINYJS_DEBUG) console.log(`tinyjs: denied "${method}" for subframe ${origin ?? 'unknown origin'} (tinyjs.json "api".origins)`);
+        if (!built && tjs.env.TINYJS_DEBUG) console.log(`tinyjs: denied "${method}" for subframe ${origin ?? 'unknown origin'} (tinyjs.json "api".origins)`);
         throw new Error(`"${method}" from a subframe (${origin}) needs a tinyjs.json "api".origins key that allows it`);
       }
       if (apiGate && !apiGate(method, origin)) {
-        if (tjs.env.TINYJS_DEBUG) console.log(`tinyjs: denied "${method}" for ${origin ?? 'unknown origin'} (tinyjs.json "api")`);
+        if (!built && tjs.env.TINYJS_DEBUG) console.log(`tinyjs: denied "${method}" for ${origin ?? 'unknown origin'} (tinyjs.json "api")`);
         throw new Error(`"${method}" is disabled by tinyjs.json "api"`);
       }
 
       // Native dialogs: hand the call id to the launcher; it runs the panel
       // on the UI thread and resolves the page's promise itself.
-      const dlg = DIALOG_OPS[method];
+      const dlg = Object.hasOwn(DIALOG_OPS, method) ? DIALOG_OPS[method] : null;
       if (dlg) {
         send(`DLG ${id} ${dialogWire(method, params ?? {})}`);
         return;
@@ -4299,7 +4648,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
         return;
       }
 
-      const fn = methods[method];
+      const fn = Object.hasOwn(methods, method) ? methods[method] : null;
       if (!fn) throw new Error('unknown method: ' + method);
       result = await fn(params ?? {}, app, { window: callerWin, origin });
     } catch (e) {
@@ -4355,7 +4704,11 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           fire('onTray', onTray, null, app);
         } else if (line.startsWith('DROP ')) {
           // Files dragged onto the window; real filesystem paths.
-          try { push('drop', { paths: JSON.parse(line.slice(5)) }); } catch {}
+          try {
+            const paths = JSON.parse(line.slice(5));
+            offerPaths(paths);
+            push('drop', { paths });
+          } catch {}
         } else if (line.startsWith('HOTKEY ')) {
           const id = line.slice(7);
           push('hotkey', { id });
@@ -4494,6 +4847,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           // "Open With" / Dock drop / file association (packaged .app only).
           try {
             const paths = JSON.parse(line.slice(10));
+            offerPaths(paths);
             push('open-files', { paths });
             fire('onOpenFiles', onOpenFiles, paths, app);
           } catch {}
@@ -4501,7 +4855,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           // Navigation policy ask: NAVQ <qid> <winid>\t<url>\t<frame>.
           // The launcher holds the webview's decision handler, so answer
           // promptly. Main-frame http(s): an app with no onNavigate (or one
-          // that returns nothing) allows; the launcher allows after 400ms.
+          // that returns nothing) allows; with onNavigate (NAVHOOK 1) the
+          // launcher DENIES after 400ms (fails closed).
           // Any other scheme (mailto:, ms-settings:, someapp://…, in any
           // frame — #30): only 'external' hands it to the OS; no handler or
           // no verdict denies, and the launcher denies after 400ms. frame is
@@ -4509,7 +4864,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           // send none: those only ever asked about the main frame).
           const sp = line.indexOf(' ', 5);
           const qid = line.slice(5, sp);
-          const [win, navUrl, frame] = line.slice(sp + 1).split('\t');
+          const [rawWin, rawNavUrl, frame] = line.slice(sp + 1).split('\t');
+          const win = unesc(rawWin ?? '');
+          const navUrl = unesc(rawNavUrl ?? '');
           const web = /^(https?|file|about|data|blob):/i.test(navUrl ?? '');
           const isMainFrame = frame === undefined || frame === 'main' ? true : frame === 'sub' ? false : null;
           (async () => {
@@ -4559,7 +4916,10 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           // (or not) synchronously. Unanswered after 400ms = configured mode.
           const sp = line.indexOf(' ', 7);
           const qid = line.slice(7, sp);
-          const [pid, opener, popUrl, mode] = line.slice(sp + 1).split('\t');
+          const [rawPid, rawOpener, rawPopUrl, mode] = line.slice(sp + 1).split('\t');
+          const pid = unesc(rawPid ?? '');
+          const opener = unesc(rawOpener ?? '');
+          const popUrl = unesc(rawPopUrl ?? '');
           (async () => {
             let verdict = mode;
             if (onWindowOpen) {
@@ -4631,6 +4991,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
 
   // onBeforeQuit exported: the launcher asks before every user quit (#121).
   syncQuitHook();
+  if (onNavigate) send('NAVHOOK 1');
 
   // about:'menu' turns the macOS About item into a plain menu click — the
   // launcher sends `MENU about`, so it lands in onMenu('about') and the page
@@ -4682,8 +5043,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // to a pipe whose server runs as this user (#29.2, the #12 twin).
     const instPipe = IS_WIN
       ? '\\\\.\\pipe\\tinyjs-app-' + (id || 'tinyjs-app') + '-' +
-        String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_')
-      : await linuxInstanceSock(id || 'tinyjs-app');
+        String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_') +
+        await portableInstance(portableDir)
+      : await linuxInstanceSock((id || 'tinyjs-app') + await portableInstance(portableDir));
     const handoffExe = exeDir + 'launcher.exe';
     let haveInstancePipe = false;
     // Relaunched by an update: the instance that spawned us still owns the
@@ -4758,6 +5120,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
               const { value, done: d } = await rd.read();
               if (d) break;
               buf += dec.decode(value, { stream: true });
+              if (buf.length > 1024 * 1024) { try { rd.cancel(); } catch {} break; }
             }
             for (const line of buf.split('\n')) {
               if (!line.trim()) continue;
@@ -4768,6 +5131,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
                 push('open-url', { url: msg.url });
                 fire('onOpenUrl', onOpenUrl, msg.url, app);
               } else if (msg.paths?.length) {
+                offerPaths(msg.paths);
                 push('open-files', { paths: msg.paths });
                 fire('onOpenFiles', onOpenFiles, msg.paths, app);
               }
@@ -4783,42 +5147,45 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // x-scheme-handler MimeType (+ xdg-mime default); fileExtensions get
     // glob'd mime types via a shared-mime-info package. Failures are silent:
     // a sandboxed/odd session still runs the app, just unregistered.
-    if (IS_LINUX && haveInstancePipe) {
+    // Not for a portable copy, as on Windows: the entry would go stale when
+    // it moves, and would take links and files away from an installed copy.
+    if (IS_LINUX && haveInstancePipe && !portableDir) {
       try {
         const dataHome = tjs.env.XDG_DATA_HOME || tjs.homeDir + '/.local/share';
         const appIdStr = id || 'tinyjs-app';
-        const openCmd = '"' + exeDir + 'launcher" --open ' + instPipe + ' "' + tjs.exePath + '" %u';
+        const safeId = appIdStr.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
+        const desktopEsc = (s) => String(s ?? '').replace(/[\r\n]/g, ' ');
+        // Exec quoting (\ " $ ` get a backslash), then the key-file layer
+        // doubles every backslash — single-escaped, GLib rejects the value.
+        const execQuote = (s) => '"' + String(s ?? '').replace(/[\r\n]/g, '').replace(/[\\"$`]/g, (c) => (c === '\\' ? '\\\\\\\\' : '\\\\' + c)).replace(/%/g, '%%') + '"';
+        const xmlEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+        const openCmd = `${execQuote(exeDir + 'launcher')} --open ${execQuote(instPipe)} ${execQuote(tjs.exePath)} %u`;
         let iconLine = '';
-        if (await exists(exeDir + 'icon.png')) iconLine = 'Icon=' + exeDir + 'icon.png\n';
+        if (await exists(exeDir + 'icon.png')) iconLine = 'Icon=' + desktopEsc(exeDir + 'icon.png') + '\n';
         else if (pagePath && (await exists(dirOf(dirOf(pagePath)) + '/icon.png'))) {
-          iconLine = 'Icon=' + dirOf(dirOf(pagePath)) + '/icon.png\n';
+          iconLine = 'Icon=' + desktopEsc(dirOf(dirOf(pagePath)) + '/icon.png') + '\n';
         }
         const mimes = [];
+        const validSchemes = [];
         for (const scheme of urlScheme ? [].concat(urlScheme) : []) {
-          mimes.push('x-scheme-handler/' + scheme);
+          const sc = String(scheme).toLowerCase();
+          if (!/^[a-z][a-z0-9+.-]{0,63}$/.test(sc)) continue;
+          validSchemes.push(sc);
+          mimes.push('x-scheme-handler/' + sc);
         }
-        // A folder isn't a file type with an extension — it's one fixed mime,
-        // so it needs no shared-mime-info XML of its own.
         if (openFolders) mimes.push('inode/directory');
-        // File types: join the type the system already has for the extension
-        // (text/markdown for .md…), so the app is one more "Open with" choice.
-        // Only an extension nothing claims gets a type of the app's own. This
-        // used to define application/x-<id>-<ext> for EVERY extension, with the
-        // same *.ext glob as the real type — which can change how file
-        // managers and other apps classify those files. A package file left by
-        // that is rewritten, or removed when nothing needs it.
-        const safeId = appIdStr.toLowerCase().replace(/[^a-z0-9.-]/g, '-');
         const pkgFile = dataHome + '/mime/packages/' + safeId + '.xml';
         const ownPrefix = 'application/x-' + safeId + '-';
         const dataDirs = [dataHome, ...(tjs.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':')];
         let xml = '';
         for (const ext of fileExtensions ?? []) {
           const e = String(ext).replace(/^\./, '');
+          if (!/^[A-Za-z0-9][A-Za-z0-9+._-]{0,63}$/.test(e)) continue;
           const known = await systemMimeForExt(e, dataDirs, ownPrefix);
           if (known) { mimes.push(known); continue; }
           const mt = ownPrefix + e.toLowerCase();
           mimes.push(mt);
-          xml += `  <mime-type type="${mt}"><comment>${title} document</comment><glob pattern="*.${e}"/></mime-type>\n`;
+          xml += `  <mime-type type="${xmlEsc(mt)}"><comment>${xmlEsc(title)} document</comment><glob pattern="*.${xmlEsc(e)}"/></mime-type>\n`;
         }
         const hadPkg = await exists(pkgFile);
         if (xml) {
@@ -4833,16 +5200,17 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
           tjs.spawn(['update-mime-database', dataHome + '/mime'],
                     { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
         }
-        const desktop = '[Desktop Entry]\nType=Application\nName=' + title +
+        const desktopName = safeId + '.desktop';
+        const desktop = '[Desktop Entry]\nType=Application\nName=' + desktopEsc(title) +
           '\nExec=' + openCmd + '\n' + iconLine +
-          'Terminal=false\nStartupWMClass=' + appIdStr + '\n' +
+          'Terminal=false\nStartupWMClass=' + desktopEsc(appIdStr) + '\n' +
           (mimes.length ? 'MimeType=' + mimes.join(';') + ';\n' : '');
         await tjs.makeDir(dataHome + '/applications', { recursive: true });
-        await tjs.writeFile(dataHome + '/applications/' + appIdStr + '.desktop', enc.encode(desktop));
+        await tjs.writeFile(dataHome + '/applications/' + desktopName, enc.encode(desktop));
         tjs.spawn(['update-desktop-database', dataHome + '/applications'],
                   { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
-        for (const scheme of urlScheme ? [].concat(urlScheme) : []) {
-          tjs.spawn(['xdg-mime', 'default', appIdStr + '.desktop', 'x-scheme-handler/' + scheme],
+        for (const sc of validSchemes) {
+          tjs.spawn(['xdg-mime', 'default', desktopName, 'x-scheme-handler/' + sc],
                     { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
         }
       } catch {}
@@ -4850,26 +5218,35 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
 
     // Registration (idempotent HKCU writes; no admin). The handler command
     // is the launcher's --open mode pointing at this exe + instance pipe.
-    if (IS_WIN && haveInstancePipe && (urlScheme || fileExtensions?.length)) {
+    // Not for a portable copy: the entries would outlive it or go stale when
+    // it moves, and would take links and files away from an installed copy.
+    if (IS_WIN && !portableDir && haveInstancePipe && (urlScheme || fileExtensions?.length)) {
       const launcherExe = exeDir + 'launcher.exe';
-      const openCmd = '"' + launcherExe + '" --open ' + instPipe + ' "' + tjs.exePath + '" "%1"';
-      const reg = (args) => tjs.spawn(hiddenArgv(['reg', 'add', ...args, '/f']),
-        { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
-      const CLS = 'HKCU\\Software\\Classes\\';
-      for (const scheme of urlScheme ? [].concat(urlScheme) : []) {
-        await reg([CLS + scheme, '/ve', '/d', 'URL:' + title]);
-        await reg([CLS + scheme, '/v', 'URL Protocol', '/d', '']);
-        await reg([CLS + scheme + '\\DefaultIcon', '/ve', '/d', tjs.exePath + ',0']);
-        await reg([CLS + scheme + '\\shell\\open\\command', '/ve', '/d', openCmd]);
-      }
-      if (fileExtensions?.length) {
-        const progid = 'tinyjs.' + (id || 'tinyjs-app');
-        await reg([CLS + progid, '/ve', '/d', title]);
-        await reg([CLS + progid + '\\DefaultIcon', '/ve', '/d', tjs.exePath + ',0']);
-        await reg([CLS + progid + '\\shell\\open\\command', '/ve', '/d', openCmd]);
-        for (const ext of fileExtensions) {
-          await reg([CLS + '.' + String(ext).replace(/^\./, '') + '\\OpenWithProgIds',
-                     '/v', progid, '/d', '']);
+      if (!/[\\"\r\n]/.test(instPipe.replace(/^\\\\\.\\pipe\\/, '')) && !/["\r\n]/.test(launcherExe) && !/["\r\n]/.test(tjs.exePath)) {
+        const openCmd = '"' + launcherExe + '" --open ' + instPipe + ' "' + tjs.exePath + '" "%1"';
+        const reg = (args) => tjs.spawn(hiddenArgv(['reg', 'add', ...args, '/f']),
+          { stdout: 'ignore', stderr: 'ignore' }).wait().catch(() => {});
+        const CLS = 'HKCU\\Software\\Classes\\';
+        for (const scheme of urlScheme ? [].concat(urlScheme) : []) {
+          const sc = String(scheme).toLowerCase();
+          if (!/^[a-z][a-z0-9+.-]{0,63}$/.test(sc)) continue;
+          await reg([CLS + sc, '/ve', '/d', 'URL:' + title]);
+          await reg([CLS + sc, '/v', 'URL Protocol', '/d', '']);
+          await reg([CLS + sc + '\\DefaultIcon', '/ve', '/d', tjs.exePath + ',0']);
+          await reg([CLS + sc + '\\shell\\open\\command', '/ve', '/d', openCmd]);
+        }
+        if (fileExtensions?.length) {
+          const safeApp = String(id || 'tinyjs-app').replace(/[^A-Za-z0-9._-]/g, '-');
+          const progid = 'tinyjs.' + safeApp;
+          await reg([CLS + progid, '/ve', '/d', title]);
+          await reg([CLS + progid + '\\DefaultIcon', '/ve', '/d', tjs.exePath + ',0']);
+          await reg([CLS + progid + '\\shell\\open\\command', '/ve', '/d', openCmd]);
+          for (const ext of fileExtensions) {
+            const e = String(ext).replace(/^\./, '');
+            if (!/^[A-Za-z0-9][A-Za-z0-9+._-]{0,63}$/.test(e)) continue;
+            await reg([CLS + '.' + e + '\\OpenWithProgIds',
+                       '/v', progid, '/d', '']);
+          }
         }
       }
     }
@@ -4882,6 +5259,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   // wants cold-start files should register its handler in its first script,
   // or read them from the backend instead.
   if (cliPaths.length) {
+    offerPaths(cliPaths);
     push('open-files', { paths: cliPaths });
     fire('onOpenFiles', onOpenFiles, cliPaths, app);
   }

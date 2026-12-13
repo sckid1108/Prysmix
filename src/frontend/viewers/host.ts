@@ -1,4 +1,4 @@
-import type { Viewer, ViewerFactory, ViewerFile } from './types';
+import type { LoadProgress, Viewer, ViewerFactory, ViewerFile } from './types';
 
 export type LoadOutcome =
   | { status: 'shown'; viewer: Viewer }
@@ -39,12 +39,14 @@ export class ViewerHost {
 
   /**
    * Shows `file` with a new viewer from `factory`. `prepare` runs first, under the
-   * same signal, for checks the shell makes before any viewer exists.
+   * same signal, for checks the shell makes before any viewer exists. `onProgress` hears
+   * how far the viewer has got, until the load finishes or a newer one overtakes it.
    */
   async load(
     file: ViewerFile,
     factory: ViewerFactory,
     prepare?: (signal: AbortSignal) => Promise<void>,
+    onProgress?: LoadProgress,
   ): Promise<LoadOutcome> {
     this.clear();
     const generation = this.generation;
@@ -55,13 +57,17 @@ export class ViewerHost {
     this.element.append(container);
     this.container = container;
     const overtaken = (): boolean => generation !== this.generation;
+    let finished = false;
+    const progress: LoadProgress = (percent) => {
+      if (!finished && !overtaken()) onProgress?.(percent);
+    };
 
     let viewer: Viewer | null = null;
     try {
       await prepare?.(controller.signal);
       if (overtaken()) return { status: 'overtaken' };
       viewer = factory(container);
-      await viewer.load(file, controller.signal);
+      await viewer.load(file, controller.signal, progress);
     } catch (error) {
       viewer?.dispose();
       if (overtaken()) return { status: 'overtaken' };
@@ -69,6 +75,7 @@ export class ViewerHost {
       this.container = null;
       return { status: 'failed', error };
     } finally {
+      finished = true;
       if (!overtaken()) this.controller = null;
     }
     if (overtaken()) {

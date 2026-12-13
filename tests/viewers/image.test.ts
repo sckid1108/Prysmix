@@ -82,12 +82,30 @@ function setUp() {
 }
 
 const FILE = { path: 'C:\\Pics\\photo.png', kind: 'native-image' } as const;
+/** What tinyjs's fileURL gives for FILE in a page served from app://localhost. */
+const FILE_URL = 'app://localhost/__tiny/file/C%3A%5CPics%5Cphoto.png';
+
+/** tinyjs's fileURL, as a page served from app://localhost has it. */
+const fileURL = vi.fn((path: string) => `app://localhost/__tiny/file/${encodeURIComponent(path)}`);
 
 beforeEach(() => {
+  vi.stubGlobal('tiny', { fileURL });
   vi.stubGlobal('ResizeObserver', class { observe(): void { /* no layout here */ } disconnect(): void { /* nor here */ } });
   magick.magickPicture.mockImplementation(() => {
     const url = URL.createObjectURL(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
     return Promise.resolve({ url, release: () => { URL.revokeObjectURL(url); } });
+  });
+});
+
+describe('the image viewer loading a picture', () => {
+  it('has the WebView decode the file from the URL tinyjs gives for its path', async () => {
+    const { viewer, img } = setUp();
+    const decoded: string[] = [];
+    img.decodes = (url) => { decoded.push(url); return true; };
+    await viewer.load(FILE, new AbortController().signal);
+    expect(fileURL).toHaveBeenCalledExactlyOnceWith(FILE.path);
+    expect(decoded).toEqual([FILE_URL]);
+    expect(magick.magickPicture).not.toHaveBeenCalled();
   });
 });
 
@@ -96,7 +114,7 @@ describe('the image viewer letting go of its picture', () => {
     const { host, viewer, img, readout } = setUp();
     await viewer.load(FILE, new AbortController().signal);
     expect(host.children).toContain(img);
-    expect(img.getAttribute('src')).toMatch(/^file:/);
+    expect(img.getAttribute('src')).toBe(FILE_URL);
     expect(host.listeners.size).toBeGreaterThan(0);
 
     viewer.dispose();

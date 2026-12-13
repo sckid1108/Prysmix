@@ -7,7 +7,7 @@ serves:
 - spec/goals/private-and-read-only
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T11:34:12Z'
+  at: '2026-12-13T20:09:29Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -17,6 +17,8 @@ verified:
   at: '2026-12-03T23:36:30Z'
 - by: human:owner
   at: '2026-12-04T11:34:19Z'
+- by: human:owner
+  at: '2026-12-13T20:09:37Z'
 ---
 
 # Interfaces
@@ -27,7 +29,9 @@ Every interface is typed in `src/shared/bridge.ts`.
 
 | Call | Promises |
 |:--|:--|
-| `readFileBytes({ path })` | The file's bytes as binary data. It rejects with `not-found` or `no-permission` when those apply. Never returns a JSON array of numbers. |
+| `readFileBytes({ path })` | The file's bytes as binary data. It rejects with `not-found` or `no-permission` when those apply. Never returns a JSON array of numbers. Used where `tiny.files` isn't available. |
+| `readFileRange({ path, offset, length })` | Up to `length` bytes from `offset`, encoded as `readFileBytes` encodes them. Fewer near the end of the file, none past it. Rejects as `readFileBytes` does. Used where `tiny.files` isn't available. |
+| `grantFileRead({ path })` | A token the page opens with `tiny.files.fromGrant`, giving the calling window read-only access to that one file. Rejects with `not-found` or `no-permission` when those apply. |
 | `fileSize({ path })` | The file's size in bytes, so callers can reject oversized files (such as 3D models over 200 MB) before reading them. Rejects with `not-found` or `no-permission` when those apply. |
 | `listSiblingFiles({ path })` | Full paths of the supported, non-hidden files in `path`'s folder, in natural, case-insensitive order. Includes `path` itself if it still exists. |
 | `listFolder({ path })` | The same list for a dropped folder. |
@@ -44,7 +48,7 @@ Every interface is typed in `src/shared/bridge.ts`.
 
 ## tinyjs calls the frontend uses
 
-`store.get/set`, `menu.set/on`, `dialog.openFile`, `win.setTitle/onDrop/setSize/setMinSize/center`, `clipboard.write` (PNG as base64), `app.shell.open` (a file in its default app, a URL in the browser, or `ms-settings:defaultapps` on Windows), `system` (OS platform detection), `quit`, `log`. Nothing else.
+`store.get/set`, `menu.set/on`, `dialog.openFile`, `win.setTitle/onDrop/setSize/setMinSize/center`, `clipboard.write` (PNG as base64), `app.shell.open` (a file in its default app, a URL in the browser, or `ms-settings:defaultapps` on Windows), `system` (OS platform detection), `fileURL` (URLs for pictures and media), `files.fromGrant` (reading a granted file), `quit`, `log`. Nothing else.
 
 ## Command line
 
@@ -57,8 +61,8 @@ Every interface is typed in `src/shared/bridge.ts`.
 | `recentFiles` | No history yet: same as `[]` | Treated as `[]` and rewritten as `[]` | `[]`: the user cleared it |
 | `windowCentred` | Never centred: centre on this run | Same as omitted | `false`: same as omitted |
 
-Writing one key never changes another.
+Writing one key never changes another. Prysmix keeps nothing in `localStorage` or IndexedDB.
 
 ## Files
 
-`tinyjs.json` sets the name, id (`com.tenuvahdesigns.prysmix`), version, size (`1024x768`), `rememberWindows`, `readAccess`, icons and the registered `fileExtensions`, which list exactly what the running release supports.
+`tinyjs.json` sets the name, id (`com.tenuvahdesigns.prysmix`), version, size (`1024x768`), `rememberWindows`, `readAccess`, `pageOrigin` (`"app"`), icons and the registered `fileExtensions`, which list exactly what the running release supports.

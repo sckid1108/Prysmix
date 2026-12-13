@@ -6,12 +6,11 @@ import {
   Orientation,
 } from '@imagemagick/magick-wasm';
 import { expect, type Page, test } from '@playwright/test';
-import { fileUrl } from '../../src/shared/paths';
 import {
   fixture, loaded, MAGICK_LOAD_TIMEOUT_MS, MAGICK_TEST_TIMEOUT_MS, openMedia, serveFileBytes,
 } from './media-helpers';
 import { expectSteadyHeap, heapReader } from './memory';
-import { installTinyMock, openApp, readTinyCalls } from './tiny-mock';
+import { fileUrl, installTinyMock, openApp, readTinyCalls } from './tiny-mock';
 
 /** Every ImageMagick fixture, from tests/fixtures/images/magick, and its size upright. */
 const MAGICK_FIXTURES: Readonly<Record<string, { width: number; height: number }>> = {

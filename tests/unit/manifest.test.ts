@@ -4,6 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { isViewableFile, VIEWABLE_EXTENSIONS } from '../../src/shared/formats';
 
 interface Manifest {
+  name: string;
+  title: string;
+  portable?: unknown;
   icon: string;
   about?: unknown;
   windows: { icon: string };
@@ -86,7 +89,7 @@ function extensionMismatch(registered: readonly string[], supported: Iterable<st
 const NO_MISMATCH = { missing: [], extra: [], repeated: [] };
 
 describe('tinyjs.json', () => {
-  // tinyjs adds the built app to Open with for exactly these extensions, on Windows and Linux.
+  // tinyjs adds the built app to Open with for exactly these extensions, on Windows, Linux and macOS.
   it('registers exactly the file types the running release can show', () => {
     expect(extensionMismatch(manifest.fileExtensions, VIEWABLE_EXTENSIONS)).toEqual(NO_MISMATCH);
   });
@@ -108,6 +111,17 @@ describe('tinyjs.json', () => {
     expect(manifest.fileExtensions).toContain('glb');
     for (const ext of ['splat', 'ksplat', 'spz']) expect(manifest.fileExtensions).toContain(ext);
     for (const ext of ['step', 'stp', 'iges', 'igs', 'brep', 'brp']) expect(manifest.fileExtensions).toContain(ext);
+  });
+
+  // With "portable": true, tinyjs v0.82.0 looks for `data` beside the exe on Windows, and for
+  // "<title> Data" beside the app's folder on Linux and beside the .app on macOS
+  // (docs/tinyjs/runtime/bridge.js portableDataDir, docs/tinyjs/docs/docs/portable-apps.md).
+  it('runs portable from the folders release/README.txt tells users to create', () => {
+    expect(manifest.portable).toBe(true);
+    const readme = readFileSync(new URL('release/README.txt', root), 'utf8');
+    expect(readme).toContain(`a folder called data, next to ${manifest.name}.exe`);
+    expect(readme).toContain(`a folder called ${manifest.title} Data, next to the Prysmix folder`);
+    expect(readme).toContain(`called ${manifest.title} Data next to ${manifest.title}.app`);
   });
 
   it('uses the Prysmix About box, not the tinyjs one', () => {

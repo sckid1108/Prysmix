@@ -134,6 +134,33 @@ test.describe('3D CAD parts', () => {
     await expect(page.locator('#error-card p')).toHaveText("This file looks damaged, or it's in a version of the format Prysmix can't read.", { timeout: THREE_D_LOAD_TIMEOUT_MS });
   });
 
+  test('while a part loads, the pill shows an estimated percent, and the next file\'s pill starts plain', async ({ page }) => {
+    // OpenCascade's worker never answers, so each part stays loading.
+    await page.addInitScript(() => {
+      window.Worker = class {
+        addEventListener = (): void => undefined;
+        postMessage = (): void => undefined;
+        terminate = (): void => undefined;
+      } as unknown as typeof Worker;
+    });
+    const start = new Date('2026-12-13T09:00:00');
+    await page.clock.install({ time: start });
+    await serveFileBytes(page);
+    await openMedia(page, [fixture('cad3d/bracket.step'), fixture('cad3d/bracket.brep')]);
+    const pill = page.getByRole('status');
+    await expect(pill).toHaveText(/^Loading… \d+%$/, { timeout: THREE_D_LOAD_TIMEOUT_MS });
+    // Kept from screen readers, which would read the pill out again at every change.
+    await expect(page.locator('#loading-percent')).toHaveAttribute('aria-hidden', 'true');
+
+    // Time stops, so the next part can't reach its first percent: its pill can only be plain.
+    await page.clock.pauseAt(start.getTime() + 60 * 60 * 1000);
+    await page.keyboard.press('ArrowRight');
+    await expect(page).toHaveTitle(/bracket\.brep/);
+    await expect(pill).toHaveText('Loading…');
+    await page.clock.resume();
+    await expect(pill).toHaveText(/^Loading… \d+%$/, { timeout: THREE_D_LOAD_TIMEOUT_MS });
+  });
+
   test('OpenCascade starts on its worker only when the first part opens, and that one worker reads the next part too', async ({ page }) => {
     await countWorkers(page);
     await serveFileBytes(page);

@@ -22,7 +22,7 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   # Pinned tinyjs, never "latest": its GitHub release tag. Each job downloads that release's archive
   # and checks it against the SHA-256 in the matrix, so no remote installer script runs.
-  TINYJS_VERSION: v0.78.0
+  TINYJS_VERSION: v0.82.0
 
 jobs:
   package:
@@ -30,7 +30,7 @@ jobs:
     strategy:
       # One platform failing shouldn't stop the others uploading their zips.
       fail-fast: false
-      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.78.0 release asset for the platform and its
+      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.82.0 release asset for the platform and its
       # SHA-256, as listed in that release's checksums.txt. Change them together with TINYJS_VERSION.
       matrix:
         include:
@@ -38,19 +38,19 @@ jobs:
             zip_os: windows
             arch: x64
             tinyjs_asset: tinyjs-windows-x86_64.zip
-            tinyjs_sha256: 068b067be6394cc7f2fd2c7600123175839b12144fe324aef7df0e5fc14007f6
+            tinyjs_sha256: 63621de16822d15f591448f1f7f6d80a3258f7a864d6296a2422b0f15a46e672
           # 22.04 is the glibc floor (2.35) tinyjs supports. A newer runner would build a Linux zip
           # that refuses to load on older distributions (docs/tinyjs/skill/references/release.md).
           - runner: ubuntu-22.04
             zip_os: linux
             arch: x64
             tinyjs_asset: tinyjs-linux-x86_64.tar.gz
-            tinyjs_sha256: 261c21e826d6fa45d4881e47129dba951298f0bd1612ce766701dec9613ed4c1
+            tinyjs_sha256: 5253b5e426f95175616d1a2586bafd5ea376dcaf26f3def704a20f064f29b08f
           - runner: macos-latest
             zip_os: macos
             arch: arm64
             tinyjs_asset: tinyjs-macos-arm64.tar.gz
-            tinyjs_sha256: 1e009ccce77f7324d23962a202dd930cfef4c7690b8f669b342f78803d3a234d
+            tinyjs_sha256: 6d4048efd79a8bbe8c6b3a272950b916b0ba3022547bbc709ee3ca0635d5bbc2
     runs-on: ${{ matrix.runner }}
     env:
       TINYJS_ASSET: ${{ matrix.tinyjs_asset }}

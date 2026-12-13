@@ -1,10 +1,10 @@
 import { writeFile } from 'node:fs/promises';
 import { expect, type Page, test } from '@playwright/test';
-import { fileUrl } from '../../src/shared/paths';
 import {
   fixture, loaded, MAGICK_LOAD_TIMEOUT_MS, MAGICK_TEST_TIMEOUT_MS, openMedia,
 } from './media-helpers';
 import { expectSteadyHeap, heapReader, MEMORY_LOAD_TIMEOUT_MS, MEMORY_TEST_TIMEOUT_MS, memoryName, memoryPaths } from './memory';
+import { fileUrl } from './tiny-mock';
 
 /** Every format the WebView shows itself, from tests/fixtures/images/webview. */
 const WEBVIEW_FORMATS = ['png', 'jpg', 'jfif', 'gif', 'apng', 'webp', 'svg', 'bmp', 'ico', 'avif'];

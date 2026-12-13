@@ -194,8 +194,8 @@ describe('the 3D mesh viewer', () => {
     deps = {
       ...disk,
       createRenderer,
-      loadModel: async (...args) => {
-        const model = await loadMesh(...args);
+      loadModel: async (bytes, path, reader, r, signal) => {
+        const model = await loadMesh(bytes, path, reader, r, signal);
         made.push(model.root);
         return model;
       },
@@ -296,8 +296,8 @@ describe('the 3D mesh viewer', () => {
     const controller = new AbortController();
     const revoke = vi.spyOn(URL, 'revokeObjectURL');
     let spies: ReturnType<typeof vi.spyOn>[] = [];
-    deps.loadModel = async (...args) => {
-      const model = await loadMesh(...args);
+    deps.loadModel = async (bytes, path, reader, r, signal) => {
+      const model = await loadMesh(bytes, path, reader, r, signal);
       spies = spyOnDisposal(model.root);
       controller.abort();
       return model;
@@ -311,8 +311,8 @@ describe('the 3D mesh viewer', () => {
 
   it('frees the model when the view can\'t be made to take it', async () => {
     let spies: ReturnType<typeof vi.spyOn>[] = [];
-    deps.loadModel = async (...args) => {
-      const model = await loadMesh(...args);
+    deps.loadModel = async (bytes, path, reader, r, signal) => {
+      const model = await loadMesh(bytes, path, reader, r, signal);
       spies = spyOnDisposal(model.root);
       // The view watches its area's size: make that fail as it's built.
       vi.stubGlobal('ResizeObserver', function ResizeObserver() { throw new Error('no observer'); });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMediaViewer } from '../../src/frontend/viewers/media';
 import { ViewerError, type ViewerFile } from '../../src/frontend/viewers/types';
 
@@ -136,15 +136,20 @@ function setUp(playResults: (Error | Promise<void>)[] = []) {
 
 const VIDEO: ViewerFile = { path: 'C:\\Clips\\take #1.mp4', kind: 'video' };
 const AUDIO: ViewerFile = { path: '/home/ana/Room Tone.ogg', kind: 'audio' };
+
+/** tinyjs's fileURL, as a page served from app://localhost has it. */
+const fileURL = vi.fn((path: string) => `app://localhost/__tiny/file/${encodeURIComponent(path)}`);
+beforeEach(() => { vi.stubGlobal('tiny', { fileURL }); });
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('media viewer', () => {
-  it('loads a video by its file URL, with controls, and starts playing', async () => {
+  it('loads a video from the URL tinyjs gives for its path, with controls, and starts playing', async () => {
     const { doc, host, viewer } = setUp();
     const loading = viewer.load(VIDEO, new AbortController().signal);
     const video = doc.player;
     expect(video.tagName).toBe('VIDEO');
-    expect(video.src).toBe('file:///C:/Clips/take%20%231.mp4');
+    expect(fileURL).toHaveBeenCalledExactlyOnceWith(VIDEO.path);
+    expect(video.src).toBe('app://localhost/__tiny/file/C%3A%5CClips%5Ctake%20%231.mp4');
     expect(video.controls).toBe(true);
     expect(video.loop).toBe(true);
     expect(host.children).toEqual([video]);
@@ -160,7 +165,7 @@ describe('media viewer', () => {
     const loading = viewer.load(AUDIO, new AbortController().signal);
     const audio = doc.player;
     expect(audio.tagName).toBe('AUDIO');
-    expect(audio.src).toBe('file:///home/ana/Room%20Tone.ogg');
+    expect(audio.src).toBe('app://localhost/__tiny/file/%2Fhome%2Fana%2FRoom%20Tone.ogg');
     const [card] = host.children;
     expect(card?.tagName).toBe('SECTION');
     expect(card?.className).toBe('glass card');

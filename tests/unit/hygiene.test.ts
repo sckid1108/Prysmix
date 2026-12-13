@@ -77,6 +77,12 @@ const isNoReply = (email: string): boolean => email.toLowerCase().endsWith('@use
  */
 const isExample = (email: string): boolean => /@(?:(?:[^@]+\.)?example(?:\.(?:com|net|org))?|[^@]+\.(?:invalid|test))$/i.test(email);
 
+/**
+ * A path in a Windows user's folder, unless the user is the placeholder `me`: tinyjs's copied docs show
+ * `C:\Users\me\AppData\Roaming` as an example (docs/tinyjs/docs/docs/portable-apps.md).
+ */
+const usersPath = /[A-Za-z]:[\\/]+Users[\\/]+(?![\\/]|me[\\/])/i;
+
 describe('README.md, LICENSE and docs/', () => {
   const files = tracked.filter((f) => f === 'README.md' || f === 'LICENSE' || f.startsWith('docs/'));
   // Text files only: an image's compressed bytes are not addresses.
@@ -95,8 +101,17 @@ describe('README.md, LICENSE and docs/', () => {
 
   it('hold no C:\\Users\\ or /home/ path', () => {
     for (const [file, text] of texts) {
-      expect(text, file).not.toMatch(/[A-Za-z]:[\\/]+Users[\\/]/i);
+      expect(text, file).not.toMatch(usersPath);
       expect(text, file).not.toMatch(/\/home\//);
+    }
+  });
+
+  it('lets through only the placeholder user me in a C:\\Users\\ path', () => {
+    for (const placeholder of ['C:\\Users\\me\\AppData\\Roaming', 'C:\\\\Users\\\\me\\\\AppData', 'c:/Users/me/']) {
+      expect(placeholder, placeholder).not.toMatch(usersPath);
+    }
+    for (const real of ['C:\\Users\\alice\\AppData', 'c:/Users/meg/', 'D:\\\\Users\\\\me2\\', 'C:\\Users\\']) {
+      expect(real, real).toMatch(usersPath);
     }
   });
 

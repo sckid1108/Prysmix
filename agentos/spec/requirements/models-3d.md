@@ -6,8 +6,8 @@ serves:
 - spec/goals/simple-for-anyone
 - spec/goals/light-and-steady
 generated:
-  by: the Evaluator
-  at: '2026-12-04T07:18:23Z'
+  by: agent:claude-opus-5-5
+  at: '2026-12-13T21:43:49Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -17,6 +17,8 @@ verified:
   at: '2026-12-04T00:56:24Z'
 - by: human:owner
   at: '2026-12-04T07:19:18Z'
+- by: human:owner
+  at: '2026-12-13T21:45:18Z'
 ---
 
 # 3D models and 3D CAD (v1.2, view update in v1.3)
@@ -60,6 +62,11 @@ These choices stay the same from one 3D file to the next while Prysmix is open, 
 
 - Files over **200 MB**, and models too big for the computer's graphics memory, get the "too large" card instead of freezing.
 - A typical model (up to 20 MB) shows its first frame within **3 seconds** on a mid-range PC. While a model loads, the loading pill shows.
+- **3D CAD loading percentage:** a large CAD file can take a minute or more. For example, a 24.9 MB STEP file took 63 s on the owner's PC. While a 3D CAD file loads, the loading pill adds an estimated percentage after the first second, as in `Loading… 42%`.
+  - OpenCascade reports no progress of its own, so the figure is estimated from the file's size, at about 2.5 seconds per MB.
+  - It rises steadily to 90% at the expected time, then creeps on more and more slowly. It never shows 100% before the model is on screen.
+  - Screen readers hear `Loading…` alone, not every change.
+  - Other files' pills don't change.
 - OpenCascade is loaded only when the first CAD file is opened, in a background worker, so the window stays responsive.
 - If the computer's graphics can't run WebGL 2, 3D files get the card "This computer's graphics can't show 3D files."
 - All geometry, materials and textures are freed when the user moves on, and the WebGL context is kept and reused, not recreated for every file.

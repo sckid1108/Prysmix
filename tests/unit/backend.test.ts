@@ -9,9 +9,11 @@ interface FakeDisk {
   dirs?: Record<string, TjsDirEntry[]>;
   /** Files that exist but can't be opened for reading. */
   unreadable?: string[];
+  /** The most bytes one read of an open file gives, as a read may give fewer than asked for. */
+  readLimit?: number;
 }
 
-function fakeTjs({ files = {}, dirs = {}, unreadable = [] }: FakeDisk): TjsRuntime {
+function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity }: FakeDisk): TjsRuntime {
   const missing = (path: string): Error => new Error(`ENOENT ${path}`);
   return {
     readFile: (path) => {
@@ -35,8 +37,17 @@ function fakeTjs({ files = {}, dirs = {}, unreadable = [] }: FakeDisk): TjsRunti
     },
     open: (path) => {
       if (unreadable.includes(path)) return Promise.reject(new Error(`EACCES ${path}`));
-      if (!(path in files)) return Promise.reject(missing(path));
-      return Promise.resolve({ close: () => Promise.resolve() });
+      const bytes = files[path];
+      if (!bytes) return Promise.reject(missing(path));
+      return Promise.resolve({
+        // As txiki.js's FileHandle.read: the bytes read at `position`, or null at the end of the file.
+        read: (buffer, position) => {
+          const piece = bytes.subarray(position, position + Math.min(buffer.length, readLimit));
+          buffer.set(piece);
+          return Promise.resolve(piece.length ? piece.length : null);
+        },
+        close: () => Promise.resolve(),
+      });
     },
     watch: () => {
       throw new Error('This fake disk does not watch: the folder-watch tests give their own tjs.watch.');
@@ -133,6 +144,107 @@ describe('api.readFileBytes', () => {
     const failure = Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
     vi.stubGlobal('tjs', { ...fakeTjs({}), readFile: () => Promise.reject(failure) });
     await expect(backend.api.readFileBytes({ path: '/a/b.png' })).rejects.toBe(failure);
+  });
+});
+
+describe('api.readFileRange', () => {
+  const PATH = 'C:\\Docs\\big.pdf';
+  /** 1000 bytes, no two neighbours alike, so a range read from the wrong place shows. */
+  const BYTES = Uint8Array.from({ length: 1000 }, (_, i) => (i * 7) % 251);
+
+  /** The file on a fake disk where reading it whole fails, so only reading the range can pass. */
+  function rangeOnlyDisk(disk: FakeDisk = {}): void {
+    vi.stubGlobal('tjs', {
+      ...fakeTjs({ files: { [PATH]: BYTES }, ...disk }),
+      readFile: () => Promise.reject(new Error('read the whole file')),
+    });
+    jsonBridge();
+  }
+
+  async function readRange(offset: number, length: number): Promise<Uint8Array> {
+    const { openFileSource } = await import('../../src/shared/bridge');
+    return (await openFileSource(PATH)).read(offset, length);
+  }
+
+  it('reads a range from the middle of the file, and only that', async () => {
+    rangeOnlyDisk();
+    expect(await readRange(300, 64)).toEqual(BYTES.slice(300, 364));
+  });
+
+  it('gives the bytes there are, where the range runs past the end', async () => {
+    rangeOnlyDisk();
+    expect(await readRange(990, 64)).toEqual(BYTES.slice(990));
+  });
+
+  it('gives no bytes from past the end', async () => {
+    rangeOnlyDisk();
+    expect(await readRange(1000, 64)).toEqual(new Uint8Array(0));
+    expect(await readRange(5000, 64)).toEqual(new Uint8Array(0));
+  });
+
+  it('reads on until the range is full, where each read gives only a few bytes', async () => {
+    rangeOnlyDisk({ readLimit: 7 });
+    expect(await readRange(100, 50)).toEqual(BYTES.slice(100, 150));
+  });
+
+  it('gives the size of the file it opens, from fileSize', async () => {
+    rangeOnlyDisk();
+    const { openFileSource } = await import('../../src/shared/bridge');
+    expect((await openFileSource(PATH)).size).toBe(BYTES.length);
+  });
+
+  it.each([
+    ['not-found', {}, '/gone.pdf'],
+    ['no-permission', { unreadable: [PATH] }, PATH],
+  ])('rejects with %s, as readFileBytes does', async (reason, disk, path) => {
+    rangeOnlyDisk(disk);
+    await expect(backend.api.readFileRange({ path, offset: 0, length: 10 })).rejects.toThrow(new Error(reason));
+  });
+
+  it('closes the file it opened, whether the read worked or not', async () => {
+    const close = vi.fn(() => Promise.resolve());
+    const failure = new Error('EIO: i/o error');
+    let fails = false;
+    vi.stubGlobal('tjs', {
+      ...fakeTjs({}),
+      open: () => Promise.resolve({ read: () => (fails ? Promise.reject(failure) : Promise.resolve(null)), close }),
+    });
+    await backend.api.readFileRange({ path: PATH, offset: 0, length: 10 });
+    fails = true;
+    await expect(backend.api.readFileRange({ path: PATH, offset: 0, length: 10 })).rejects.toBe(failure);
+    expect(close).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('api.grantFileRead', () => {
+  /** tinyjs's app handle, with an app.files.grant that answers as `grant` says. */
+  function appWithGrant(grant: () => Promise<string>) {
+    const spy = vi.fn(grant);
+    return { spy, app: { files: { grant: spy } } };
+  }
+
+  it('grants the calling window read access to that one file, and returns the token', async () => {
+    const { spy, app } = appWithGrant(() => Promise.resolve('0123456789abcdef0123456789abcdef'));
+    await expect(backend.api.grantFileRead({ path: '/home/ana/Books/big.pdf' }, app, { window: 'w2' }))
+      .resolves.toBe('0123456789abcdef0123456789abcdef');
+    expect(spy.mock.calls).toEqual([['w2', '/home/ana/Books/big.pdf', { kind: 'file', mode: 'read' }]]);
+  });
+
+  it.each([
+    ['ENOENT', 'not-found'],
+    ['EISDIR', 'not-found'],
+    ['EACCES', 'no-permission'],
+  ])('rejects with %s as %s, as readFileBytes does', async (code, reason) => {
+    // As tinyjs's bridge.js fileGrant rejects: the launcher's code at the end of the message.
+    expect(TINYJS_BRIDGE).toContain("throw new Error(`files: can't grant ${path}: ${r?.err");
+    const { app } = appWithGrant(() => Promise.reject(new Error(`files: can't grant /a/b.pdf: ${code}`)));
+    await expect(backend.api.grantFileRead({ path: '/a/b.pdf' }, app, { window: 'main' })).rejects.toThrow(new Error(reason));
+  });
+
+  it('passes any other failure on as it is', async () => {
+    const failure = new Error("files: can't grant a.pdf: EINVAL");
+    const { app } = appWithGrant(() => Promise.reject(failure));
+    await expect(backend.api.grantFileRead({ path: 'a.pdf' }, app, { window: 'main' })).rejects.toBe(failure);
   });
 });
 
@@ -460,7 +572,7 @@ describe('rejectionReason', () => {
   });
 });
 
-/** tinyjs v0.78.0's backend runtime, as copied into docs/tinyjs. */
+/** tinyjs v0.82.0's backend runtime, as copied into docs/tinyjs. */
 const TINYJS_BRIDGE = readFileSync(new URL('../../docs/tinyjs/runtime/bridge.js', import.meta.url), 'utf8');
 
 describe('onOpenFiles', () => {

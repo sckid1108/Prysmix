@@ -1,5 +1,6 @@
 import './image.css';
-import { baseName, fileUrl } from '../../shared/paths';
+import { fileUrl } from '../../shared/bridge';
+import { baseName } from '../../shared/paths';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFile } from './types';
 import * as zoom from './zoom';
 

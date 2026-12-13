@@ -10,13 +10,15 @@ import {
   getDocument,
   GlobalWorkerOptions,
   PasswordException,
+  PDFDataRangeTransport,
+  type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFPageProxy,
   PixelsPerInch,
   TextLayer,
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { tiny } from '../../shared/bridge';
+import { type FileSource, tiny } from '../../shared/bridge';
 import { ViewerError } from '../viewers/types';
 import { webLink } from './bind';
 
@@ -181,25 +183,101 @@ function wrapDocument(doc: PDFDocumentProxy, links: object): PdfDocument {
   };
 }
 
+/** How many bytes pdf.js reads of a PDF at a time, as it needs them: pdf.js's own default. */
+const RANGE_CHUNK_SIZE = 64 * 1024;
+
 /**
- * Opens a PDF from its bytes, which pdf.js takes over. Rejects with a ViewerError:
- * `password` for a protected file, `damaged` for one pdf.js can't read.
+ * Hands pdf.js the pieces of the file it asks for, read from `source`. Once aborted (as
+ * destroying the document does), pieces still on their way are dropped: pdf.js has let
+ * go of what asked for them. A read that fails goes to `onFailure`.
  */
-export function openPdf(bytes: Uint8Array, openLink: (url: string) => void = (url) => { tiny().app.shell.open(url); }): PdfLoading {
-  const task = getDocument({
-    data: bytes,
-    // pdf.js asks the page for its fonts, character maps and decoders, which BundledData reads from the bundle.
-    useWorkerFetch: false,
-    BinaryDataFactory: BundledData,
-    // Fonts a PDF doesn't embed come from the bundled standard fonts, never the system's or the web's.
-    useSystemFonts: false,
-    // Pages draw on this thread, into canvases Snip can read.
-    disableWorkerRendering: true,
-    enableXfa: false,
-  });
+class SourceTransport extends PDFDataRangeTransport {
+  #aborted = false;
+  readonly #source: FileSource;
+  readonly #onFailure: (err: unknown) => void;
+
+  constructor(source: FileSource, initialData: Uint8Array, onFailure: (err: unknown) => void) {
+    super(source.size, initialData);
+    this.#source = source;
+    this.#onFailure = onFailure;
+  }
+
+  override requestDataRange(begin: number, end: number): void {
+    this.#source.read(begin, end - begin).then(
+      (chunk) => { if (!this.#aborted) this.onDataRange(begin, chunk); },
+      (err: unknown) => { if (!this.#aborted) this.#onFailure(err); },
+    );
+  }
+
+  override abort(): void {
+    this.#aborted = true;
+  }
+}
+
+/**
+ * Opens a PDF read in pieces from `source`: the first `chunkSize` bytes, then only those
+ * pdf.js asks for, `chunkSize` at a time, as it reads the pages shown. Rejects with a
+ * ViewerError, `password` for a protected file or `damaged` for one pdf.js can't read, or,
+ * where a read of the file fails, with that read's own error.
+ */
+export function openPdf(
+  source: FileSource,
+  openLink: (url: string) => void = (url) => { tiny().app.shell.open(url); },
+  chunkSize = RANGE_CHUNK_SIZE,
+): PdfLoading {
+  let task: PDFDocumentLoadingTask | null = null;
+  let transport: SourceTransport | null = null;
+  const letGo = new Error('The PDF was let go before it opened.');
+  /** Why the document ended before pdf.js was done with it, which opening it rejects with: let go, or the first failed read. */
+  const state: { destroyed: boolean; ended: { reason: unknown } | null } = { destroyed: false, ended: null };
+  // pdf.js leaves a document opening pending for good when it's destroyed or its data stops coming, so this ends the wait.
+  let stop: (reason: unknown) => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => { stop = reject; });
+  stopped.catch(() => undefined);
+  const end = (reason: unknown): void => {
+    state.ended ??= { reason };
+    stop(reason);
+  };
   const links = linkService(openLink);
+
+  const promise = (async () => {
+    const initialData = await source.read(0, Math.min(chunkSize, source.size));
+    // Destroyed while the first piece was read: nothing was started, so nothing is left to end.
+    if (state.destroyed) throw letGo;
+    transport = new SourceTransport(source, initialData, (err) => {
+      end(err);
+      // Ends the document, so a page waiting on the piece fails rather than waiting for good.
+      void task?.destroy().catch(() => undefined);
+    });
+    task = getDocument({
+      range: transport,
+      rangeChunkSize: chunkSize,
+      // Only the pieces the pages shown need are read, never the rest of the file behind them.
+      disableAutoFetch: true,
+      disableStream: true,
+      // pdf.js asks the page for its fonts, character maps and decoders, which BundledData reads from the bundle.
+      useWorkerFetch: false,
+      BinaryDataFactory: BundledData,
+      // Fonts a PDF doesn't embed come from the bundled standard fonts, never the system's or the web's.
+      useSystemFonts: false,
+      // Pages draw on this thread, into canvases Snip can read.
+      disableWorkerRendering: true,
+      enableXfa: false,
+    });
+    try {
+      return wrapDocument(await Promise.race([task.promise, stopped]), links);
+    } catch (err) {
+      throw state.ended ? state.ended.reason : openError(err);
+    }
+  })();
+
   return {
-    promise: task.promise.then((doc) => wrapDocument(doc, links), (err: unknown) => { throw openError(err); }),
-    destroy: () => task.destroy(),
+    promise,
+    destroy: async () => {
+      state.destroyed = true;
+      end(letGo);
+      transport?.abort();
+      await task?.destroy();
+    },
   };
 }

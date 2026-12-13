@@ -1,6 +1,6 @@
 import './media.css';
-import { tiny } from '../../shared/bridge';
-import { baseName, fileUrl } from '../../shared/paths';
+import { fileUrl, tiny } from '../../shared/bridge';
+import { baseName } from '../../shared/paths';
 import { type DemuxedSource, isDemuxed, playDemuxed } from './transport';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFactory } from './types';
 

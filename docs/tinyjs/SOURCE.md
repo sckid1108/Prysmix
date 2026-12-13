@@ -1,8 +1,9 @@
-# tinyjs v0.78.0, copied for reference
+# tinyjs v0.82.0, copied for reference
 
-- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.78.0.zip
-- Tag: v0.78.0
-- Downloaded: 2026-12-03 (UTC), as one archive
+- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.82.0.zip
+- Tag: v0.82.0, released 2026-12-11 (https://github.com/tarwin/tinyjsapp/releases/tag/v0.82.0)
+- Downloaded: 2026-12-13 (UTC), as one archive
+- Archive SHA-256: 369eead95c953e6ae6413be7975f5db697acba05190ea3f268677ba7e3966407
 - License: MIT, see LICENSE in this folder (Copyright (c) 2026 Tarwin Stroh-Spijer)
 
 These files are here for reference only, so agents can read tinyjs's docs and
@@ -11,22 +12,30 @@ or runs them: eslint ignores this folder, and neither tsconfig includes it.
 
 ## What was copied
 
-The archive's layout is kept, without its top folder `tinyjsapp-0.78.0/`.
+The archive's layout is kept, without its top folder `tinyjsapp-0.82.0/`.
 
 - `LICENSE`, `README.md`, `CHANGELOG.md`
 - `docs/docs/*.md`: the documentation pages, markdown only (`docs/changelog.md`
-  is the site's changelog stub)
+  is the site's changelog stub). `docs/docs/portable-apps.md` is new in
+  v0.82.0: the `"portable"` setting in `tinyjs.json`, and what moves into the
+  data folder beside the app on each OS.
 - `skill/`: the tinyjs agent skill and its references
 - `template/types/tiny.d.ts`: the types of the `tiny.*` API
 - `native/launcher-win.cc`, `native/launcher-linux.cc`,
   `native/launcher-macos.cc`: the native launchers, which own the window, its
   icon, the clipboard (CLIPWRITE) and quit. `native/combo.h` is their own small
   shared header (hotkey parsing), which all three include.
+- `native/tiny_files.h` and `native/tiny_files_win.h`: since v0.80.0, the
+  native side of `tiny.files` (the File System API: grants and operations
+  behind `app://localhost/__tiny/files/`). The Linux and macOS launchers share
+  `tiny_files.h`; the Windows launcher includes `tiny_files_win.h`.
 - `runtime/bridge.js`: the backend glue. It starts the launcher process, talks
   to it over a socket and handles quit and process lifetime.
 - `runtime/tiny.js`: the frontend `tiny.*` client the launchers inject into the
   page (their `tiny_client.h` is generated from it), including `tiny.quit` and
   `tiny.clipboard.write`.
+- `runtime/tiny-files.js`: since v0.80.0, the page-side client of `tiny.files`,
+  which the launchers inject too (their `TINY_FILES_JS`).
 
 ## What was left out, and why
 
@@ -43,7 +52,7 @@ The archive's layout is kept, without its top folder `tinyjsapp-0.78.0/`.
   files. `docs/docs/config.md` describes the same tinyjs.json fields as the schema.
 - `docs/docs/secrets.md`, tinyjs's keychain API page: the commit tool skips any
   file named like a secrets file. Read it at
-  https://github.com/tarwin/tinyjsapp/blob/v0.78.0/docs/docs/secrets.md if needed.
+  https://github.com/tarwin/tinyjsapp/blob/v0.82.0/docs/docs/secrets.md if needed.
 - Tests, examples and CI: `test/`, `native/combo_test.cc`, `template/` apart
   from `tiny.d.ts` (including `tjs.d.ts`, the txiki.js runtime types),
   `.github/` and `scripts/`.
@@ -56,4 +65,6 @@ The archive's layout is kept, without its top folder `tinyjsapp-0.78.0/`.
 - The repo's own notes: `CLAUDE.md` (agent instructions for tinyjs's
   developers, which an agent here would load as its own) and the `TODO-*.md` files.
 
-The archive has no prebuilt binaries or archives.
+The archive has no prebuilt binaries or archives. Its one binary file is
+`test/page-origin/app/src/frontend/empty.wasm`, an 8-byte empty WebAssembly
+module the tests load, left out with the rest of `test/`.

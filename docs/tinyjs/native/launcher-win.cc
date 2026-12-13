@@ -52,6 +52,7 @@
 #include <wincrypt.h>
 #include <aclapi.h>       // instance-pipe DACL (#29.2)
 #include <sddl.h>
+#include <winioctl.h>     // a portable app's drive: USB or built in
 #include <gdiplus.h>
 #include <d2d1.h>         // colour emoji menu icons (loaded at runtime)
 #include <dwrite.h>
@@ -91,6 +92,8 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#include "tiny_files_win.h" // tiny.files: grants + ops behind app://localhost/__tiny/files/
 
 // ---------------------------------------------------------------------------
 // globals
@@ -765,7 +768,8 @@ static HBITMAP emoji_dib(const std::string &utf8, int px, void **bits_out) {
   static bool tried = false;
   if (!tried) {
     tried = true;
-    HMODULE m1 = LoadLibraryW(L"d2d1.dll"), m2 = LoadLibraryW(L"dwrite.dll");
+    HMODULE m1 = LoadLibraryExW(L"d2d1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    HMODULE m2 = LoadLibraryExW(L"dwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     auto f1 = m1 ? (CreateD2D)(void *)GetProcAddress(m1, "D2D1CreateFactory") : nullptr;
     auto f2 = m2 ? (CreateDW)(void *)GetProcAddress(m2, "DWriteCreateFactory") : nullptr;
     if (f1 && f2) {
@@ -1334,6 +1338,11 @@ static const std::wstring &app_exe_env() {
   return exe;
 }
 
+// A "portable" app running from its own data folder (the bridge decides).
+static bool is_portable() {
+  return GetEnvironmentVariableW(L"TINYJS_PORTABLE", nullptr, 0) > 0;
+}
+
 // AppUserModelID shared by windows, toasts, and the Start-Menu shortcut.
 static std::wstring tinyjs_aumid() {
   std::string safe;
@@ -1352,8 +1361,10 @@ static void apply_relaunch_props(HWND hwnd) {
   if (exe.empty() || !hwnd)
     return;
   typedef HRESULT(WINAPI *GetStoreFn)(HWND, REFIID, void **);
-  static GetStoreFn get_store = (GetStoreFn)GetProcAddress(
-      LoadLibraryW(L"shell32.dll"), "SHGetPropertyStoreForWindow");
+  static GetStoreFn get_store = []() -> GetStoreFn {
+    HMODULE m = LoadLibraryExW(L"shell32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return m ? (GetStoreFn)(void *)GetProcAddress(m, "SHGetPropertyStoreForWindow") : nullptr;
+  }();
   if (!get_store)
     return;
   IPropertyStore *store = nullptr;
@@ -1405,7 +1416,7 @@ static bool load_combase() {
   if (state >= 0)
     return state == 1;
   state = 0;
-  HMODULE m = LoadLibraryW(L"combase.dll");
+  HMODULE m = LoadLibraryExW(L"combase.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!m)
     return false;
   p_RoInitialize = (RoInitialize_t)GetProcAddress(m, "RoInitialize");
@@ -1585,14 +1596,14 @@ static std::string build_toast_xml(const NotifReq &req) {
 // IInspectable*> answering only IUnknown + its exact IID.
 struct ToastActivatedHandler
     : WF::ITypedEventHandler<WUN::ToastNotification *, IInspectable *> {
-  ULONG refs = 1;
+  volatile LONG refs = 1;
   std::string notif_id;
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+  ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
   ULONG STDMETHODCALLTYPE Release() override {
-    if (refs > 1)
-      return --refs;
-    delete this;
-    return 0;
+    LONG r = InterlockedDecrement(&refs);
+    if (r == 0)
+      delete this;
+    return (ULONG)r;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
     if (!ppv)
@@ -1752,6 +1763,10 @@ static void create_start_menu_shortcut(const std::wstring &aumid,
   if (GetFileAttributesW(lnk.c_str()) != INVALID_FILE_ATTRIBUTES) {
     LnkInfo cur = read_shortcut(lnk);
     if (_wcsicmp(cur.target.c_str(), exe.c_str()) == 0 && cur.aumid == aumid)
+      return;
+    // A portable copy only needs the AUMID, for its toasts. Wherever this one
+    // points, an installed copy probably put it there: leave it theirs.
+    if (is_portable() && cur.aumid == aumid)
       return;
   }
   IShellLinkW *link = nullptr;
@@ -3170,10 +3185,14 @@ static bool cap_devices() {
       IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *,
       UINT, UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
   typedef HRESULT(WINAPI * DCompCreateT)(IDXGIDevice *, REFIID, void **);
-  static D3DCreateT d3d_create = (D3DCreateT)GetProcAddress(
-      LoadLibraryW(L"d3d11.dll"), "D3D11CreateDevice");
-  static DCompCreateT dcomp_create = (DCompCreateT)GetProcAddress(
-      LoadLibraryW(L"dcomp.dll"), "DCompositionCreateDevice");
+  static D3DCreateT d3d_create = []() -> D3DCreateT {
+    HMODULE m = LoadLibraryExW(L"d3d11.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return m ? (D3DCreateT)(void *)GetProcAddress(m, "D3D11CreateDevice") : nullptr;
+  }();
+  static DCompCreateT dcomp_create = []() -> DCompCreateT {
+    HMODULE m = LoadLibraryExW(L"dcomp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return m ? (DCompCreateT)(void *)GetProcAddress(m, "DCompositionCreateDevice") : nullptr;
+  }();
   if (!d3d_create || !dcomp_create)
     return false;
   // Hardware first; WARP where there is no GPU driver (VMs, CI runners).
@@ -3763,7 +3782,7 @@ static double window_scale(HWND hwnd) {
 static double monitor_scale(HMONITOR mon) {
   typedef HRESULT(WINAPI * GetDpiForMonitorT)(HMONITOR, int, UINT *, UINT *);
   static GetDpiForMonitorT fn = []() -> GetDpiForMonitorT {
-    HMODULE m = LoadLibraryW(L"shcore.dll");
+    HMODULE m = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     return m ? (GetDpiForMonitorT)GetProcAddress(m, "GetDpiForMonitor")
              : nullptr;
   }();
@@ -3886,6 +3905,10 @@ static HGLOBAL global_from(const void *data, size_t size) {
   if (!h)
     return nullptr;
   void *p = GlobalLock(h);
+  if (!p) {
+    GlobalFree(h);
+    return nullptr;
+  }
   memcpy(p, data, size);
   GlobalUnlock(h);
   return h;
@@ -3916,6 +3939,10 @@ static Gdiplus::Bitmap *decode_image_field(const std::string &image) {
   if (!mem)
     return nullptr;
   BYTE *dst = (BYTE *)GlobalLock(mem);
+  if (!dst) {
+    GlobalFree(mem);
+    return nullptr;
+  }
   CryptStringToBinaryA(b64.c_str(), 0, CRYPT_STRING_BASE64, dst, &len, nullptr,
                        nullptr);
   GlobalUnlock(mem);
@@ -3936,6 +3963,8 @@ static Gdiplus::Bitmap *decode_image_field(const std::string &image) {
 // clipboard.
 static HGLOBAL bitmap_to_dib(Gdiplus::Bitmap *bmp) {
   UINT w = bmp->GetWidth(), h = bmp->GetHeight();
+  if (w == 0 || h == 0 || w > 16384 || h > 16384)
+    return nullptr;
   Gdiplus::Rect rect(0, 0, (INT)w, (INT)h);
   Gdiplus::BitmapData bd;
   if (bmp->LockBits(&rect, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB,
@@ -3946,6 +3975,11 @@ static HGLOBAL bitmap_to_dib(Gdiplus::Bitmap *bmp) {
   HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + bits);
   if (mem) {
     BYTE *p = (BYTE *)GlobalLock(mem);
+    if (!p) {
+      GlobalFree(mem);
+      bmp->UnlockBits(&bd);
+      return nullptr;
+    }
     BITMAPINFOHEADER hdr = {};
     hdr.biSize = sizeof(hdr);
     hdr.biWidth = (LONG)w;
@@ -4240,12 +4274,26 @@ static void do_shell(webview_t, void *arg) {
   std::string target = p.size() > 1 ? wire_unescape(p[1]) : "";
   std::string json = "{\"ok\":true}";
   if (op == "open") {
-    HINSTANCE r = ShellExecuteW(nullptr, L"open", widen(target).c_str(),
-                                nullptr, nullptr, SW_SHOWNORMAL);
-    if ((INT_PTR)r <= 32)
-      json = "{\"ok\":false,\"error\":" +
-             json_escape("cannot open (" + std::to_string((INT_PTR)r) + ")") +
-             "}";
+    // Leading blanks/controls don't get past the scheme check; "search:" is
+    // Windows' alias for search-ms: (same Explorer handler, HKCR\search).
+    size_t lead = 0;
+    while (lead < target.size() && (unsigned char)target[lead] <= 0x20) lead++;
+    std::string low = target.substr(lead);
+    for (auto &c : low) c = (char)tolower((unsigned char)c);
+    bool blocked = low.rfind("ms-msdt:", 0) == 0 || low.rfind("search-ms:", 0) == 0 ||
+                   low.rfind("search:", 0) == 0 ||
+                   low.rfind("ms-officecmd:", 0) == 0 || low.rfind("javascript:", 0) == 0 ||
+                   low.rfind("vbscript:", 0) == 0 || low.rfind("data:", 0) == 0;
+    if (blocked) {
+      json = "{\"ok\":false,\"error\":\"blocked URL scheme\"}";
+    } else {
+      HINSTANCE r = ShellExecuteW(nullptr, L"open", widen(target).c_str(),
+                                  nullptr, nullptr, SW_SHOWNORMAL);
+      if ((INT_PTR)r <= 32)
+        json = "{\"ok\":false,\"error\":" +
+               json_escape("cannot open (" + std::to_string((INT_PTR)r) + ")") +
+               "}";
+    }
   } else if (op == "reveal") {
     PIDLIST_ABSOLUTE pidl = ILCreateFromPathW(widen(target).c_str());
     if (pidl) {
@@ -4332,6 +4380,12 @@ static void do_secret(webview_t, void *arg) {
   std::string service = p.size() > 1 ? wire_unescape(p[1]) : "";
   std::string account = p.size() > 2 ? wire_unescape(p[2]) : "";
   std::string value = p.size() > 3 ? wire_unescape(p[3]) : "";
+  if (service.find('\0') != std::string::npos || account.find('\0') != std::string::npos ||
+      service.find('/') != std::string::npos) {
+    got(req->qid, "{\"ok\":false,\"error\":\"invalid secret key\"}");
+    delete req;
+    return;
+  }
   std::wstring target = widen(service + "/" + account);
   std::string json;
   if (op == "get") {
@@ -4340,23 +4394,13 @@ static void do_secret(webview_t, void *arg) {
       std::string v((char *)cred->CredentialBlob, cred->CredentialBlobSize);
       CredFree(cred);
       json = "{\"ok\":true,\"value\":" + json_escape(v) + "}";
+      if (!v.empty()) SecureZeroMemory(&v[0], v.size());
     } else if (GetLastError() == ERROR_NOT_FOUND) {
       json = "{\"ok\":true,\"value\":null}";
     } else {
       json = "{\"ok\":false,\"error\":\"credential read failed\"}";
     }
   } else if (op == "set") {
-    // Credential Manager caps a blob at 2560 bytes — a HARDER limit than the
-    // macOS keychain, which takes 4 KB of emoji without complaint. Over the
-    // cap CredWriteW fails with 1783 (RPC_X_BAD_STUB_DATA), which names
-    // nothing, so check up front and say what the caller actually hit. The
-    // limit is BYTES of UTF-8, not characters: 4-byte emoji reach it four
-    // times faster than ASCII.
-    //
-    // Hardcoded, NOT CRED_MAX_CREDENTIAL_BLOB_SIZE: MinGW's wincred.h still
-    // defines that as the pre-Vista 512, and using it rejected writes this
-    // machine accepts. Bisected against a live CredWriteW on Windows 11 26200
-    // (2026-07-28): 2560 writes, 2561 fails — the documented Vista+ 5*512.
     const size_t kMaxSecretBytes = 2560;
     if (value.size() > kMaxSecretBytes) {
       json = "{\"ok\":false,\"error\":\"secret too large: " +
@@ -4385,7 +4429,9 @@ static void do_secret(webview_t, void *arg) {
   } else {
     json = "{\"ok\":false,\"error\":\"unknown op\"}";
   }
+  if (!value.empty()) SecureZeroMemory(&value[0], value.size());
   got(req->qid, json);
+  if (!json.empty()) SecureZeroMemory(&json[0], json.size());
   delete req;
 }
 
@@ -4579,16 +4625,17 @@ static void do_auth_verify(webview_t, void *arg); // fwd
 // answering only IUnknown + its exact pinterface IID.
 struct AuthResultHandler
     : WF::IAsyncOperationCompletedHandler<WSCU::UserConsentVerificationResult> {
-  ULONG refs = 1;
+  volatile LONG refs = 1;
   AuthCall *call = nullptr;
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+  ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
   ULONG STDMETHODCALLTYPE Release() override {
-    if (refs > 1)
-      return --refs;
-    if (call)
-      call->ReleaseC();
-    delete this;
-    return 0;
+    LONG r = InterlockedDecrement(&refs);
+    if (r == 0) {
+      if (call)
+        call->ReleaseC();
+      delete this;
+    }
+    return (ULONG)r;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
     if (!ppv)
@@ -4618,20 +4665,21 @@ struct AuthResultHandler
 // hop to the UI thread to start the actual verification prompt.
 struct AuthAvailHandler
     : WF::IAsyncOperationCompletedHandler<WSCU::UserConsentVerifierAvailability> {
-  ULONG refs = 1;
+  volatile LONG refs = 1;
   AuthCall *call = nullptr;
   WSCU::IUserConsentVerifierStatics *statics = nullptr; // owns one ref
   std::wstring reason;
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+  ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&refs); }
   ULONG STDMETHODCALLTYPE Release() override {
-    if (refs > 1)
-      return --refs;
-    if (statics)
-      statics->Release();
-    if (call)
-      call->ReleaseC();
-    delete this;
-    return 0;
+    LONG r = InterlockedDecrement(&refs);
+    if (r == 0) {
+      if (statics)
+        statics->Release();
+      if (call)
+        call->ReleaseC();
+      delete this;
+    }
+    return (ULONG)r;
   }
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
     if (!ppv)
@@ -4991,6 +5039,8 @@ static const char *DROP_FORWARD_JS =
     "});"
     "})();";
 
+static std::string origin_from_uri(const std::string &uri); // origin stamping, below
+
 struct DropMsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
   ULONG refs = 1;
   ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
@@ -5019,6 +5069,15 @@ struct DropMsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
     bool ours = wcscmp(s, L"tinyjs-drop") == 0;
     CoTaskMemFree(s);
     if (!ours)
+      return S_OK;
+    std::string origin = "null";
+    LPWSTR src = nullptr;
+    if (SUCCEEDED(args->get_Source(&src)) && src) {
+      origin = origin_from_uri(narrow(src));
+      CoTaskMemFree(src);
+    }
+    if (origin != "file://" && origin != "app://localhost" &&
+        origin.rfind("http://127.0.0.1:", 0) != 0 && origin.rfind("http://localhost:", 0) != 0)
       return S_OK;
     ICoreWebView2WebMessageReceivedEventArgs2 *a2 = nullptr;
     if (FAILED(args->QueryInterface(IID_ICoreWebView2WebMessageReceivedEventArgs2,
@@ -5060,8 +5119,6 @@ struct DropMsgHandler : public ICoreWebView2WebMessageReceivedEventHandler {
     return S_OK;
   }
 };
-
-static std::string origin_from_uri(const std::string &uri); // origin stamping, below
 
 // pageOrigin "app" (#123): each webview's latest MAIN-FRAME navigation url,
 // recorded by NavStartHandler. A document request for it has no Origin header
@@ -5135,6 +5192,563 @@ struct OffsetStream : public IStream {
   }
   HRESULT STDMETHODCALLTYPE Clone(IStream **) override { return E_NOTIMPL; }
 };
+
+// --- tiny.files (#128): app://localhost/__tiny/files/<op> --------------------
+// The transport of the page's File System API: runtime/tiny-files.js is the
+// client, native/tiny_files_win.h the ops and the grant table (the Windows
+// twin of tiny_files.h), TODO-file-handles.md the spec. serve_app has
+// already checked the request comes from the app's own pages. Every op
+// carries a grant token in X-Tiny-Files (checked in tf::handle, with the
+// window it belongs to); a request without one is refused before its body
+// is read. url reads (u/<token>/<name>) carry their own read-only token,
+// since a media element can't send headers. Responses are never documents.
+// Disk work runs on the thread pool under a WebResourceRequested deferral;
+// the body is copied out on the UI thread (the IStream is WebView2's).
+
+// Which window each webview is (install_browser_affordances fills it, UI
+// thread only): a grant belongs to the window that asked.
+static std::map<ICoreWebView2 *, std::string> g_wv_winid;
+static void tiny_files_eval(const std::string &win, const std::string &js); // after do_eval_win
+
+static void files_parse_q(std::string qstr, std::map<std::string, std::string> &q) {
+  size_t hs = qstr.find('#');
+  if (hs != std::string::npos) qstr.erase(hs);
+  auto dec = [](const std::string &s) {
+    std::string out;
+    for (size_t i = 0; i < s.size(); i++) {
+      if (s[i] == '%' && i + 2 < s.size() && isxdigit((unsigned char)s[i + 1]) &&
+          isxdigit((unsigned char)s[i + 2])) {
+        out += (char)strtol(s.substr(i + 1, 2).c_str(), nullptr, 16);
+        i += 2;
+      } else out += s[i];
+    }
+    return out;
+  };
+  size_t i = 0;
+  while (i < qstr.size()) {
+    size_t amp = qstr.find('&', i);
+    if (amp == std::string::npos) amp = qstr.size();
+    std::string kv = qstr.substr(i, amp - i);
+    size_t eq = kv.find('=');
+    if (eq != std::string::npos) q[dec(kv.substr(0, eq))] = dec(kv.substr(eq + 1));
+    i = amp + 1;
+  }
+}
+
+// [base, base+len) of an open file as a stream, read on demand with
+// positional reads (so WebView2 may read it from any thread). Big reads
+// and url() media go through this rather than a copy in memory.
+struct HandleStream : public IStream {
+  ULONG refs = 1;
+  tf::FdP fd;
+  ULONGLONG base, len, pos = 0;
+  HandleStream(tf::FdP f, ULONGLONG b, ULONGLONG l) : fd(std::move(f)), base(b), len(l) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override {
+    if (!ppv) return E_POINTER;
+    if (riid == IID_IUnknown || riid == IID_ISequentialStream || riid == IID_IStream) {
+      *ppv = static_cast<IStream *>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&refs); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG r = InterlockedDecrement(&refs);
+    if (!r) delete this;
+    return r;
+  }
+  HRESULT STDMETHODCALLTYPE Read(void *pv, ULONG cb, ULONG *pcbRead) override {
+    ULONG n = pos >= len ? 0 : (ULONG)std::min<ULONGLONG>(cb, len - pos);
+    long long got = n ? tf::full_read(fd->h, (char *)pv, n, (long long)(base + pos)) : 0;
+    pos += (ULONGLONG)got;
+    if (pcbRead) *pcbRead = (ULONG)got;
+    return (ULONG)got < cb ? S_FALSE : S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Write(const void *, ULONG, ULONG *) override { return STG_E_ACCESSDENIED; }
+  HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER move, DWORD origin, ULARGE_INTEGER *np) override {
+    LONGLONG from = origin == STREAM_SEEK_SET ? 0 : origin == STREAM_SEEK_CUR ? (LONGLONG)pos
+                  : origin == STREAM_SEEK_END ? (LONGLONG)len : -1;
+    if (from < 0) return STG_E_INVALIDFUNCTION;
+    LONGLONG p = from + move.QuadPart;
+    if (p < 0) return STG_E_INVALIDFUNCTION;
+    pos = (ULONGLONG)p;
+    if (np) np->QuadPart = pos;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override { return STG_E_ACCESSDENIED; }
+  HRESULT STDMETHODCALLTYPE CopyTo(IStream *, ULARGE_INTEGER, ULARGE_INTEGER *, ULARGE_INTEGER *) override { return E_NOTIMPL; }
+  HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE Revert() override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+  HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return STG_E_INVALIDFUNCTION; }
+  HRESULT STDMETHODCALLTYPE Stat(STATSTG *st, DWORD) override {
+    if (!st) return STG_E_INVALIDPOINTER;
+    memset(st, 0, sizeof *st);
+    st->type = STGTY_STREAM;
+    st->cbSize.QuadPart = len;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE Clone(IStream **) override { return E_NOTIMPL; }
+};
+// A byte answer: small ones are copied into memory on the worker thread
+// (cheaper for WebView2 to pull), big ones stream from the file.
+static const long long kFilesMemMax = 4 << 20;
+
+struct FilesJob {
+  ICoreWebView2WebResourceRequestedEventArgs *args = nullptr;
+  ICoreWebView2Deferral *def = nullptr;
+  ICoreWebView2Environment *env = nullptr;
+  tf::Req req;
+  tf::Resp resp;
+  std::string mem;     // resp.fd's range, read already (small reads)
+  // url reads
+  bool url = false;
+  std::string utok, name, range;
+  int err = 0;
+  tf::St st;
+  tf::FdP ufd;
+};
+static std::string files_watch_op(const tf::Req &r); // below
+static void files_respond(webview_t, void *a);       // below
+// inst == nullptr: run inline from the request handler (no deferral), so
+// answer right here rather than through the message queue.
+static void CALLBACK files_pool(PTP_CALLBACK_INSTANCE inst, void *a) {
+  FilesJob *j = (FilesJob *)a;
+  if (j->url) {
+    j->err = tf::url_open(j->req.win, j->utok, j->ufd, j->st);
+  } else {
+    if (j->req.op == "watch" || j->req.op == "unwatch") j->resp.json = files_watch_op(j->req);
+    else tf::handle(j->req, j->resp);
+    if (j->resp.fd && j->resp.len <= kFilesMemMax) {
+      j->mem.resize((size_t)j->resp.len);
+      long long n = j->resp.len ? tf::full_read(j->resp.fd->h, &j->mem[0], j->resp.len, j->resp.at) : 0;
+      j->mem.resize((size_t)std::max(0LL, n));
+      j->resp.fd.reset();
+    }
+  }
+  if (!inst) files_respond(nullptr, j);
+  else tiny_dispatch(files_respond, j);
+}
+
+// --- FileSystemObserver on ReadDirectoryChangesExW --------------------------
+// observe() → op "watch": the grant is checked and the folder opened
+// (tf::watch_open, handle-relative as every op), then a thread per watch
+// pushes change records into the window's page (window.__tinyFilesWatch,
+// set up by tiny-files.js). A watch belongs to its window and stops with
+// its grants (navigation, close) or on unobserve. A file is watched through
+// its folder. A buffer overflow (events dropped) is "unknown": rescan.
+struct FilesWatch {
+  std::string id, win, file; // file: the one name watched in dir, or ""
+  bool recursive = false;
+  HANDLE dir = nullptr, stop = nullptr;
+  HANDLE armed = nullptr; // set once the first read is queued (or failed)
+};
+static std::mutex g_fwatch_mx;
+static std::map<std::string, FilesWatch *> g_fwatches;
+struct FileNotifyExt { // FILE_NOTIFY_EXTENDED_INFORMATION (not in every SDK header)
+  DWORD NextEntryOffset, Action;
+  LARGE_INTEGER CreationTime, LastModificationTime, LastChangeTime, LastAccessTime, AllocatedLength, FileSize;
+  DWORD FileAttributes, ReparsePointTag;
+  LARGE_INTEGER FileId, ParentFileId;
+  DWORD FileNameLength;
+  WCHAR FileName[1];
+};
+typedef BOOL(WINAPI *RdcwExFn)(HANDLE, LPVOID, DWORD, BOOL, DWORD, LPDWORD, LPOVERLAPPED,
+                                LPOVERLAPPED_COMPLETION_ROUTINE, int);
+static std::string files_path_json(const std::string &rel) {
+  std::string out = "[";
+  size_t i = 0;
+  bool first = true;
+  while (i < rel.size()) {
+    size_t j = rel.find('/', i);
+    if (j == std::string::npos) j = rel.size();
+    if (j > i) { out += (first ? "" : ",") + tf::jstr(rel.substr(i, j - i)); first = false; }
+    i = j + 1;
+  }
+  return out + "]";
+}
+static DWORD WINAPI files_watch_thread(void *a) {
+  FilesWatch *w = (FilesWatch *)a;
+  static RdcwExFn rdcw = (RdcwExFn)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                          "ReadDirectoryChangesExW");
+  std::vector<DWORD> buf(64 * 1024 / sizeof(DWORD)); // DWORD-aligned, as the API needs
+  OVERLAPPED ov = {};
+  ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  const DWORD filter = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+                       FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+  std::string pendingFrom; // a rename's old half, waiting for its new half
+  bool pendingDir = false, havePending = false;
+  for (;;) {
+    ResetEvent(ov.hEvent);
+    if (!rdcw || !rdcw(w->dir, buf.data(), (DWORD)(buf.size() * sizeof(DWORD)), w->recursive, filter,
+                       nullptr, &ov, nullptr, 2 /* ReadDirectoryNotifyExtendedInformation */)) {
+      tiny_files_eval(w->win, "if(location.origin==='app://localhost'&&window.__tinyFilesWatch)window.__tinyFilesWatch(" + tf::jstr(w->id) +
+                                  ",[{\"type\":\"errored\",\"path\":[],\"kind\":\"directory\"}])");
+      if (w->armed) SetEvent(w->armed);
+      break;
+    }
+    // changes before the first read is queued are never reported: observe()
+    // only resolves after this
+    if (w->armed) { SetEvent(w->armed); w->armed = nullptr; }
+    HANDLE hs[2] = {ov.hEvent, w->stop};
+    if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) != WAIT_OBJECT_0) {
+      CancelIoEx(w->dir, &ov);
+      DWORD n;
+      GetOverlappedResult(w->dir, &ov, &n, TRUE);
+      break;
+    }
+    DWORD n = 0;
+    std::string recs;
+    auto add = [&](const std::string &type, const std::string &rel, bool dir, const std::string *from) {
+      std::string r = "{\"type\":\"" + type + "\",\"path\":" + files_path_json(rel) + ",\"kind\":\"" +
+                      (dir ? "directory" : "file") + "\"" +
+                      (from ? ",\"from\":" + files_path_json(*from) : std::string()) + "}";
+      // NTFS reports one write as several MODIFIEDs: one record per batch
+      if (recs.find(r) != std::string::npos) return;
+      recs += (recs.empty() ? "" : ",") + r;
+    };
+    if (!GetOverlappedResult(w->dir, &ov, &n, FALSE)) {
+      DWORD le = GetLastError();
+      if (le == ERROR_NOTIFY_ENUM_DIR) add("unknown", "", true, nullptr);
+      else {
+        add("errored", "", true, nullptr); // the folder went away, or access did
+        tiny_files_eval(w->win, "if(location.origin==='app://localhost'&&window.__tinyFilesWatch)window.__tinyFilesWatch(" + tf::jstr(w->id) + ",[" + recs + "])");
+        break;
+      }
+    } else if (n == 0) {
+      add("unknown", "", true, nullptr); // the buffer overflowed: events were dropped
+    } else {
+      // map a reported name to the watch's relative path; false = not ours
+      auto relOf = [&](std::string rel, std::string &out) -> bool {
+        for (auto &c : rel) if (c == '\\') c = '/';
+        if (!w->file.empty()) {               // a file: only that name, reported as the root
+          if (_stricmp(rel.c_str(), w->file.c_str()) != 0) return false;
+          out.clear();
+          return true;
+        }
+        if (rel.size() > 7 && rel.compare(rel.size() - 7, 7, ".crswap") == 0) return false; // our swap files
+        out = rel;
+        return !rel.empty();
+      };
+      char *p = (char *)buf.data();
+      for (;;) {
+        FileNotifyExt *fi = (FileNotifyExt *)p;
+        std::string name = tf::n8(std::wstring(fi->FileName, fi->FileNameLength / sizeof(wchar_t)));
+        bool dir = fi->FileAttributes & FILE_ATTRIBUTE_DIRECTORY;
+        std::string rel;
+        bool ours = relOf(name, rel);
+        if (fi->Action == FILE_ACTION_RENAMED_OLD_NAME) {
+          if (havePending) add("disappeared", pendingFrom, pendingDir, nullptr);
+          havePending = ours;
+          pendingFrom = rel;
+          pendingDir = dir;
+        } else if (fi->Action == FILE_ACTION_RENAMED_NEW_NAME) {
+          if (havePending && ours) add("moved", rel, dir, &pendingFrom);
+          else if (havePending) add("disappeared", pendingFrom, pendingDir, nullptr);
+          else if (ours) add("appeared", rel, dir, nullptr);
+          havePending = false;
+        } else if (ours) {
+          if (fi->Action == FILE_ACTION_ADDED) add("appeared", rel, dir, nullptr);
+          else if (fi->Action == FILE_ACTION_REMOVED) add("disappeared", rel, dir, nullptr);
+          // a folder's own MODIFIED is noise from its children changing
+          else if (fi->Action == FILE_ACTION_MODIFIED && !dir) add("modified", rel, dir, nullptr);
+        }
+        if (!fi->NextEntryOffset) break;
+        p += fi->NextEntryOffset;
+      }
+      // an old name with no new one in this batch: it left the watched tree
+      if (havePending) { add("disappeared", pendingFrom, pendingDir, nullptr); havePending = false; }
+    }
+    if (!recs.empty())
+      tiny_files_eval(w->win, "window.__tinyFilesWatch&&window.__tinyFilesWatch(" + tf::jstr(w->id) + ",[" + recs + "])");
+  }
+  { // ended on its own (an error): off the table first, so nobody stops a freed watch
+    std::lock_guard<std::mutex> lk(g_fwatch_mx);
+    auto it = g_fwatches.find(w->id);
+    if (it != g_fwatches.end() && it->second == w) g_fwatches.erase(it);
+  }
+  CloseHandle(ov.hEvent);
+  CloseHandle(w->dir);
+  CloseHandle(w->stop);
+  delete w;
+  return 0;
+}
+// with g_fwatch_mx held, and w just taken off the table: the thread frees w
+static void files_watch_stop(FilesWatch *w) { SetEvent(w->stop); }
+static void files_unwatch_win(const std::string &win) {
+  std::lock_guard<std::mutex> lk(g_fwatch_mx);
+  for (auto it = g_fwatches.begin(); it != g_fwatches.end();) {
+    if (it->second->win == win) { files_watch_stop(it->second); it = g_fwatches.erase(it); }
+    else ++it;
+  }
+}
+// ops "watch" (p, recursive) → {w} and "unwatch" (w) → {}
+static std::string files_watch_op(const tf::Req &r) {
+  if (r.op == "unwatch") {
+    std::lock_guard<std::mutex> lk(g_fwatch_mx);
+    auto it = g_fwatches.find(tf::qs(r, "w"));
+    if (it != g_fwatches.end() && it->second->win == r.win) { files_watch_stop(it->second); g_fwatches.erase(it); }
+    return "{}";
+  }
+  HANDLE dh = nullptr;
+  std::string file;
+  int e = tf::watch_open(r, dh, file);
+  if (e) return e < 0 ? "{\"err\":\"EREVOKED\"}" : tf::jerr(e);
+  FilesWatch *w = new FilesWatch;
+  w->win = r.win;
+  w->file = file;
+  w->recursive = file.empty() && tf::qs(r, "recursive") == "1";
+  w->dir = dh;
+  w->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  w->id = tf::rand_hex(8);
+  std::string id = w->id;
+  {
+    std::lock_guard<std::mutex> lk(g_fwatch_mx);
+    g_fwatches[id] = w;
+  }
+  HANDLE armed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  w->armed = armed;
+  HANDLE th = CreateThread(nullptr, 0, files_watch_thread, w, 0, nullptr);
+  if (!th) {
+    CloseHandle(armed);
+    std::lock_guard<std::mutex> lk(g_fwatch_mx);
+    g_fwatches.erase(id);
+    CloseHandle(w->dir);
+    CloseHandle(w->stop);
+    delete w;
+    return tf::jerr(EINVAL);
+  }
+  CloseHandle(th);
+  // the thread drops its copy once it has set it; on a timeout it still
+  // holds it, so leave it open
+  if (WaitForSingleObject(armed, 2000) == WAIT_OBJECT_0) CloseHandle(armed);
+  return "{\"w\":" + tf::jstr(id) + "}";
+}
+// --- Workers' sync calls over a WebView2 shared buffer ----------------------
+// Each app:// request costs ~1.1 ms of WebView2 IPC, which is most of the
+// time of a sync access handle op (and PGlite makes ~12,000 of them to
+// initdb). A channel is a shared buffer (ICoreWebView2_17) between one
+// window's page and a launcher thread: a round trip is ~13 µs.
+//   - The page asks for one (op "chan"); it's posted to the page
+//     ("sharedbufferreceived", additionalData {"tinyFilesChan": id}), and
+//     forWorker() hands it to a Worker in its transfer list.
+//   - The Worker writes a request (op, grant token, query, body) and bumps
+//     REQ; this thread runs it through tf::handle — the same ops, the same
+//     token check against the window — and bumps RESP. The Worker spins
+//     on RESP (a sync call blocks its thread anyway).
+//   - Doorbell: after ~20 ms with no request the thread parks on an event
+//     and says so in STATE; a request that finds it parked rings it with
+//     one app:// request (op "bell"). Lost wake-ups: the Worker stores REQ
+//     then reads STATE, the thread stores STATE then reads REQ, both with
+//     full barriers, so one of them sees the other.
+//   - A channel gives nothing a page doesn't already have through app://:
+//     every request still carries a grant token of this window. It is
+//     only posted to an app://localhost top-level document, at most
+//     kChanMax per window, and closed (STATE = closed, then Close() on the
+//     UI thread) with the window's grants: navigation, reload, close.
+// The page can rewrite the buffer while this thread reads it: lengths are
+// read once, bounds-checked, and the request copied out before use.
+// Layout (byte offsets; runtime/tiny-files.js has the same numbers):
+enum { FC_REQ = 0, FC_RESP = 64, FC_STATE = 128, FC_METHOD = 192, FC_HLEN = 196, FC_BLEN = 200,
+       FC_OUTLEN = 256, FC_OUTKIND = 260, FC_SIZE = 264, FC_HDR = 512, FC_DATA = 4096 };
+// STATE: 0 awake, 1 parked (ring), 2 closed. METHOD: 0 GET, 1 PUT, 2 POST.
+// HDR: "op\ntoken\nquery". OUTKIND: 0 JSON, 1 bytes (SIZE = the file's
+// size, a double), 2 the answer doesn't fit: ask again over app://.
+static const size_t kChanData = 8u << 20;
+static const int kChanMax = 8;
+struct FilesChan {
+  std::string id, win;
+  ICoreWebView2SharedBuffer *sb = nullptr;
+  BYTE *p = nullptr;
+  size_t size = 0;
+  HANDLE bell = nullptr, stop = nullptr;
+  std::atomic<bool> stopped{false};
+};
+static std::mutex g_fchan_mx;
+static std::map<std::string, FilesChan *> g_fchans;
+static inline volatile LONG *fc_i32(FilesChan *c, int off) { return (volatile LONG *)(c->p + off); }
+
+static void files_chan_free(webview_t, void *a) { // UI thread: WebView2 objects live there
+  FilesChan *c = (FilesChan *)a;
+  if (c->sb) {
+    c->sb->Close();
+    c->sb->Release();
+  }
+  CloseHandle(c->bell);
+  CloseHandle(c->stop);
+  delete c;
+}
+static void files_chan_serve(FilesChan *c) {
+  BYTE *p = c->p;
+  const size_t cap = c->size - FC_DATA;
+  LONG m = *fc_i32(c, FC_METHOD), hlen = *fc_i32(c, FC_HLEN), blen = *fc_i32(c, FC_BLEN);
+  tf::Req r;
+  tf::Resp out;
+  r.win = c->win;
+  std::string hdr = hlen > 0 && hlen <= FC_DATA - FC_HDR ? std::string((char *)p + FC_HDR, (size_t)hlen) : "";
+  size_t a = hdr.find('\n'), b = a == std::string::npos ? a : hdr.find('\n', a + 1);
+  if (b == std::string::npos) {
+    out.json = tf::jerr(EINVAL);
+  } else {
+    r.op = hdr.substr(0, a);
+    r.token = hdr.substr(a + 1, b - a - 1);
+    files_parse_q(hdr.substr(b + 1), r.q);
+    r.method = m == 0 ? "GET" : m == 1 ? "PUT" : "POST";
+    if (m != 0) {
+      r.body.assign((char *)p + FC_DATA, blen > 0 ? std::min((size_t)blen, cap) : 0);
+      r.has_body = true;
+    }
+    if (r.op == "ping") out.json = "{}"; // the Worker checking the buffer really is shared
+    else if (r.token.empty() || r.op == "appdir" || r.op == "watch" || r.op == "unwatch" || r.op == "chan" || r.op == "bell")
+      out.json = tf::jerr(EINVAL);
+    else tf::handle(r, out);
+  }
+  LONG kind = 0;
+  long long n = 0;
+  double size = 0;
+  if (out.fd) { // straight into the buffer; a short read past cap, the Worker asks for the rest
+    long long len = std::min<long long>(out.len, (long long)cap);
+    n = len > 0 ? tf::full_read(out.fd->h, (char *)p + FC_DATA, len, out.at) : 0;
+    if (n < 0) n = 0;
+    kind = 1;
+    size = (double)out.size;
+  } else if (out.json.size() > cap) {
+    kind = 2;
+  } else {
+    memcpy(p + FC_DATA, out.json.data(), out.json.size());
+    n = (long long)out.json.size();
+  }
+  *fc_i32(c, FC_OUTLEN) = (LONG)n;
+  *fc_i32(c, FC_OUTKIND) = kind;
+  memcpy(p + FC_SIZE, &size, sizeof size);
+}
+static DWORD WINAPI files_chan_thread(void *a) {
+  FilesChan *c = (FilesChan *)a;
+  volatile LONG *req = fc_i32(c, FC_REQ), *resp = fc_i32(c, FC_RESP), *state = fc_i32(c, FC_STATE);
+  LONG last = *req;
+  unsigned spins = 0;
+  ULONGLONG idle = 0;
+  bool parked = true; // STATE was 1 before the buffer was posted
+  HANDLE hs[2] = {c->stop, c->bell};
+  for (;;) {
+    if (c->stopped.load(std::memory_order_acquire)) break;
+    if (parked) {
+      if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
+      if (c->stopped.load(std::memory_order_acquire)) break;
+      InterlockedExchange(state, 0);
+      parked = false;
+      spins = 0;
+      idle = GetTickCount64();
+    }
+    LONG seq = *req;
+    if (seq == last) {
+      if (++spins < 20000) { YieldProcessor(); continue; }
+      if ((spins & 63) == 0 && (c->stopped.load(std::memory_order_acquire) || WaitForSingleObject(c->stop, 0) == WAIT_OBJECT_0)) break;
+      if (GetTickCount64() - idle < 20) { SwitchToThread(); continue; }
+      InterlockedExchange(state, 1); // park, unless a request slipped in
+      if (*req != last) { InterlockedExchange(state, 0); spins = 0; continue; }
+      parked = true;
+      continue;
+    }
+    MemoryBarrier(); // acquire: the request is visible after REQ
+    last = seq;
+    files_chan_serve(c);
+    MemoryBarrier(); // release: the answer is visible before RESP
+    InterlockedExchange(resp, seq);
+    spins = 0;
+    idle = GetTickCount64();
+  }
+  InterlockedExchange(state, 2);
+  tiny_dispatch(files_chan_free, c);
+  return 0;
+}
+// op "chan" (UI thread): make a channel for this window and post it to the page.
+static std::string files_chan_open(ICoreWebView2 *wv, ICoreWebView2Environment *env, const std::string &win) {
+  {
+    std::lock_guard<std::mutex> lk(g_fchan_mx);
+    int n = 0;
+    for (auto &kv : g_fchans) n += kv.second->win == win;
+    if (n >= kChanMax) return "{\"err\":\"EBUSY\"}";
+  }
+  LPWSTR src = nullptr; // only ever to the app's own top-level document
+  bool ours = SUCCEEDED(wv->get_Source(&src)) && src && narrow(src).rfind("app://localhost/", 0) == 0;
+  if (src) CoTaskMemFree(src);
+  if (!ours) return "{\"err\":\"EACCES\"}";
+  ICoreWebView2Environment12 *env12 = nullptr;
+  ICoreWebView2_17 *wv17 = nullptr;
+  ICoreWebView2SharedBuffer *sb = nullptr;
+  BYTE *p = nullptr;
+  std::string out = "{\"err\":\"ENOSYS\"}"; // an older WebView2 runtime: app:// only
+  if (SUCCEEDED(env->QueryInterface(IID_ICoreWebView2Environment12, (void **)&env12)) && env12 &&
+      SUCCEEDED(wv->QueryInterface(IID_ICoreWebView2_17, (void **)&wv17)) && wv17 &&
+      SUCCEEDED(env12->CreateSharedBuffer(FC_DATA + kChanData, &sb)) && sb &&
+      SUCCEEDED(sb->get_Buffer(&p)) && p) {
+    memset(p, 0, FC_DATA);
+    FilesChan *c = new FilesChan;
+    c->id = tf::rand_hex(8);
+    c->win = win;
+    c->sb = sb;
+    c->p = p;
+    c->size = FC_DATA + kChanData;
+    c->bell = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    c->stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    *fc_i32(c, FC_STATE) = 1; // parked: the first request rings
+    std::string id = c->id;
+    HANDLE th = CreateThread(nullptr, 0, files_chan_thread, c, 0, nullptr);
+    if (!th) {
+      files_chan_free(nullptr, c);
+      out = "{\"err\":\"ENOMEM\"}";
+    } else {
+      CloseHandle(th);
+      {
+        std::lock_guard<std::mutex> lk(g_fchan_mx);
+        g_fchans[id] = c;
+      }
+      std::wstring extra = L"{\"tinyFilesChan\":\"" + widen(id) + L"\"}";
+      if (FAILED(wv17->PostSharedBufferToScript(sb, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_WRITE, extra.c_str()))) {
+        std::lock_guard<std::mutex> lk(g_fchan_mx);
+        g_fchans.erase(id);
+        SetEvent(c->stop); // the thread frees it
+        out = "{\"err\":\"ENOSYS\"}";
+      } else {
+        out = "{\"c\":\"" + id + "\"}";
+      }
+    }
+    sb = nullptr; // the channel owns it now
+  }
+  if (sb) sb->Release();
+  if (wv17) wv17->Release();
+  if (env12) env12->Release();
+  return out;
+}
+// op "bell": wake a parked channel thread
+static std::string files_chan_bell(const std::string &win, const std::string &id) {
+  std::lock_guard<std::mutex> lk(g_fchan_mx);
+  auto it = g_fchans.find(id);
+  if (it == g_fchans.end() || it->second->win != win) return "{\"err\":\"EREVOKED\"}";
+  SetEvent(it->second->bell);
+  return "{}";
+}
+static void files_chan_close_win(const std::string &win) {
+  std::lock_guard<std::mutex> lk(g_fchan_mx);
+  for (auto it = g_fchans.begin(); it != g_fchans.end();) {
+    if (it->second->win == win) {
+      it->second->stopped.store(true, std::memory_order_release);
+      SetEvent(it->second->stop);
+      it = g_fchans.erase(it);
+    } else ++it;
+  }
+}
+
+// A window's document went away (navigation, reload, close): its grants,
+// opens, locks, urls, watches and channels go with it.
+static void files_revoke_win(const std::string &win) {
+  tf::revoke_win(win);
+  files_unwatch_win(win);
+  files_chan_close_win(win);
+}
 
 // UNC media un-tainting: file://server/share/… has a HOST, so it's a
 // different origin from the page's plain file:// and WebAudio taints it
@@ -5266,23 +5880,7 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
     headers += L"\nContent-Length: " + std::to_wstring(size > 0 ? end - start + 1 : 0);
     IStream *body = stream;
     if (partial) {
-      LARGE_INTEGER li;
-      li.QuadPart = start;
-      stream->Seek(li, STREAM_SEEK_SET, nullptr);
-      if (end < size - 1) {
-        // bounded range: hand Chromium exactly the slice it asked for
-        ULONG want = (ULONG)(end - start + 1), got = 0;
-        std::string buf(want, '\0');
-        stream->Read(&buf[0], want, &got);
-        IStream *slice = SHCreateMemStream((const BYTE *)buf.data(), got);
-        if (slice) {
-          stream->Release();
-          body = slice;
-        }
-      } else if (start > 0) {
-        // open-ended: stream the tail, not a copy (see OffsetStream)
-        body = new OffsetStream(stream, (ULONGLONG)start, (ULONGLONG)(size - start));
-      }
+      body = new OffsetStream(stream, (ULONGLONG)start, (ULONGLONG)(end - start + 1));
       headers += L"\nContent-Range: bytes " + std::to_wstring(start) + L"-" +
                  std::to_wstring(end) + L"/" + std::to_wstring(size);
     }
@@ -5318,6 +5916,89 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
         return "";
     }
     return f;
+  }
+  // tiny.files (#128): /__tiny/files/<op> and the url reads u/<token>/<name>
+  // (see the comment above HandleStream). path is decoded, u is the raw url.
+  void serve_files(ICoreWebView2 *sender, ICoreWebView2WebResourceRequest *req,
+                   ICoreWebView2WebResourceRequestedEventArgs *args, const std::string &u,
+                   const std::string &path, const std::string &accept, const std::string &range) {
+    if (accept.find("text/html") != std::string::npos) {
+      respond_status(args, 403, L"Forbidden", "tiny.files: not loadable as a page");
+      return;
+    }
+    auto wi = g_wv_winid.find(sender);
+    if (wi == g_wv_winid.end()) {
+      respond_status(args, 403, L"Forbidden", "tiny.files: no window");
+      return;
+    }
+    FilesJob *j = new FilesJob();
+    j->req.win = wi->second;
+    std::string rest = path.substr(14); // after "/__tiny/files/"
+    if (rest.rfind("u/", 0) == 0) {
+      size_t sl = rest.find('/', 2);
+      j->url = true;
+      j->utok = rest.substr(2, sl == std::string::npos ? std::string::npos : sl - 2);
+      j->name = sl == std::string::npos ? "" : rest.substr(rest.find_last_of('/') + 1);
+      j->range = range;
+    } else {
+      LPWSTR v = nullptr;
+      ICoreWebView2HttpRequestHeaders *hdrs = nullptr;
+      if (SUCCEEDED(req->get_Headers(&hdrs)) && hdrs) {
+        if (SUCCEEDED(hdrs->GetHeader(L"X-Tiny-Files", &v)) && v) { j->req.token = narrow(v); CoTaskMemFree(v); }
+        hdrs->Release();
+      }
+      if (j->req.token.empty()) {
+        delete j;
+        respond_status(args, 403, L"Forbidden", "tiny.files: no grant token");
+        return;
+      }
+      LPWSTR m = nullptr;
+      j->req.method = SUCCEEDED(req->get_Method(&m)) && m ? narrow(m) : "GET";
+      if (m) CoTaskMemFree(m);
+      j->req.op = rest;
+      size_t qs = u.find('?');
+      if (qs != std::string::npos) files_parse_q(u.substr(qs + 1), j->req.q);
+      if (rest == "chan" || rest == "bell") { // the Workers' shared-buffer channel, UI thread
+        std::string out = rest == "chan" ? files_chan_open(sender, env, j->req.win)
+                                         : files_chan_bell(j->req.win, tf::qs(j->req, "c"));
+        delete j;
+        IStream *s = SHCreateMemStream((const BYTE *)out.data(), (UINT)out.size());
+        ICoreWebView2WebResourceResponse *resp = nullptr;
+        if (s && SUCCEEDED(env->CreateWebResourceResponse(
+                     s, 200, L"OK",
+                     L"Content-Type: application/json\nCache-Control: no-store\nX-Content-Type-Options: nosniff",
+                     &resp)) && resp) {
+          args->put_Response(resp);
+          resp->Release();
+        }
+        if (s) s->Release();
+        return;
+      }
+      // the body, only now that the request carries a token
+      IStream *body = nullptr;
+      if (j->req.method != "GET" && SUCCEEDED(req->get_Content(&body)) && body) {
+        STATSTG st = {};
+        if (SUCCEEDED(body->Stat(&st, STATFLAG_NONAME)) && st.cbSize.QuadPart)
+          j->req.body.reserve((size_t)st.cbSize.QuadPart);
+        std::vector<char> buf(256 * 1024);
+        for (;;) {
+          ULONG got = 0;
+          HRESULT hr = body->Read(buf.data(), (ULONG)buf.size(), &got);
+          if (got) j->req.body.append(buf.data(), got);
+          if (FAILED(hr) || !got) break;
+        }
+        body->Release();
+        j->req.has_body = true;
+      }
+    }
+    j->args = args;
+    args->AddRef();
+    j->env = env;
+    env->AddRef();
+    if (FAILED(args->GetDeferral(&j->def)) || !j->def || !TrySubmitThreadpoolCallback(files_pool, j, nullptr)) {
+      if (j->def) { j->def->Release(); j->def = nullptr; }
+      files_pool(nullptr, j); // inline (it still answers via tiny_dispatch: no deferral to wait on)
+    }
   }
   // pageOrigin "app" (#123): app://localhost/ — same rules as the macOS
   // launcher's serveApp. Host "localhost" only; a request with an Origin
@@ -5376,23 +6057,65 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
       respond_status(args, 400, L"Bad Request", "bad path");
       return;
     }
+    if (path.rfind("/__tiny/files/", 0) == 0) { // tiny.files (#128)
+      serve_files(sender, req, args, u, path, accept, range);
+      return;
+    }
+    if (path == "/__tiny/files.js") { // the client as an ES module, for Workers
+      std::string js = std::string(TINY_FILES_JS) +
+                       "\nconst files = __tinyFilesMake(null);\nexport { files };\nexport default files;\n";
+      IStream *s = SHCreateMemStream((const BYTE *)js.data(), (UINT)js.size());
+      ICoreWebView2WebResourceResponse *resp = nullptr;
+      if (s && SUCCEEDED(env->CreateWebResourceResponse(
+                   s, 200, L"OK", L"Content-Type: text/javascript; charset=utf-8\nCache-Control: no-cache",
+                   &resp)) && resp) {
+        args->put_Response(resp);
+        resp->Release();
+      }
+      if (s) s->Release();
+      return;
+    }
     if (path.rfind("/__tiny/file/", 0) == 0) {
-      if (accept.find("text/html") != std::string::npos) {
+      if (accept.find("text/html") != std::string::npos || accept.find("TEXT/HTML") != std::string::npos) {
         respond_status(args, 403, L"Forbidden", "tiny.fileURL: not loadable as a page");
         return;
       }
-      std::string p = path.substr(12);       // "/C:/x" or "//server/share/x"
+      std::string p = path.substr(12);       // "/C:/x"
       if (p.size() > 2 && p[0] == '/' && p[2] == ':') p.erase(0, 1);
       for (auto &c : p) if (c == '/') c = '\\';
-      // Any local file, as a file:// page here could already load
-      // (--allow-file-access-from-files; "readAccess" only widens macOS).
+      bool has_extra_colon = p.find(':', (p.size() >= 2 && p[1] == ':') ? 2 : 0) != std::string::npos;
+      if (p.empty() || p.rfind("\\\\", 0) == 0 || has_extra_colon) {
+        respond_status(args, 403, L"Forbidden", "tiny.fileURL: invalid path");
+        return;
+      }
       std::string f = win_real_path(p);
-      DWORD a = f.empty() ? INVALID_FILE_ATTRIBUTES : GetFileAttributesW(widen(f).c_str());
+      std::string readRoot;
+      {
+        char ra[MAX_PATH * 4];
+        DWORD rn = GetEnvironmentVariableA("TINYJS_READ_ACCESS", ra, sizeof(ra));
+        if (rn > 0 && rn < sizeof(ra)) readRoot = win_real_path(std::string(ra, rn));
+      }
+      std::string sharedRoot;
+      if (!g_app_root.empty()) {
+        std::string base = g_app_root;
+        if (!base.empty() && base.back() == '\\') base.pop_back();
+        size_t sl = base.find_last_of('\\');
+        if (sl != std::string::npos) sharedRoot = win_real_path(base.substr(0, sl) + "\\shared");
+      }
+      bool under = !f.empty() &&
+                   ((!readRoot.empty() && win_path_under(f, readRoot)) ||
+                    (!g_app_root.empty() && win_path_under(f, g_app_root)) ||
+                    (!sharedRoot.empty() && win_path_under(f, sharedRoot)));
+      if (!under) {
+        respond_status(args, 403, L"Forbidden", "tiny.fileURL: file is outside readAccess");
+        return;
+      }
+      DWORD a = GetFileAttributesW(widen(f).c_str());
       if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY)) {
         respond_status(args, 404, L"Not Found", "tiny.fileURL: no such file");
         return;
       }
-      respond_file(args, f, range, L"\nContent-Security-Policy: sandbox");
+      respond_file(args, f, range, L"\nX-Content-Type-Options: nosniff\nContent-Security-Policy: sandbox");
       return;
     }
     std::string f = app_resolve(g_app_root, path);
@@ -5426,13 +6149,22 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
       req->Release();
       return S_OK;
     }
-    // only file URLs WITH a host (UNC); plain file:/// keeps default handling
     if (u.rfind("file://", 0) != 0 || u.size() < 8 || u[7] == '/') {
       req->Release();
       return S_OK;
     }
-    // Range header: media elements seek — without 206 support a seek stalls
-    // the element (the viz twin jumps to the live elapsed position at once).
+    {
+      LPWSTR src = nullptr;
+      std::string pageOrigin = "null";
+      if (sender && SUCCEEDED(sender->get_Source(&src)) && src) {
+        pageOrigin = origin_from_uri(narrow(src));
+        CoTaskMemFree(src);
+      }
+      if (pageOrigin != "file://") {
+        req->Release();
+        return S_OK;
+      }
+    }
     std::string range;
     ICoreWebView2HttpRequestHeaders *hdrs = nullptr;
     if (SUCCEEDED(req->get_Headers(&hdrs)) && hdrs) {
@@ -5444,7 +6176,15 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
       hdrs->Release();
     }
     req->Release();
-    std::string rest = url_decode(u.substr(7)); // server/share/path
+    std::string u_clean = u.substr(7);
+    size_t qh = u_clean.find_first_of("?#");
+    if (qh != std::string::npos) u_clean.resize(qh);
+    std::string rest = url_decode(u_clean); // server/share/path
+    if (rest.empty() || rest.find('\0') != std::string::npos ||
+        rest.find(':') != std::string::npos ||
+        rest.rfind("./", 0) == 0 || rest.rfind("?/", 0) == 0 ||
+        rest == "." || rest == "?")
+      return S_OK;
     for (auto &c : rest)
       if (c == '/') c = '\\';
     std::string path = "\\\\" + rest;
@@ -5468,33 +6208,18 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
         end = atoll(range.c_str() + dash + 1);
       if (start < 0 || start >= size) { start = 0; partial = false; }
       if (end >= size || end < start) end = size - 1;
+      // an ignored Range sends the whole file: Content-Length must say so
+      if (!partial) end = size - 1;
     }
-    std::wstring headers = L"Access-Control-Allow-Origin: *\n"
+    std::wstring headers = L"Access-Control-Allow-Origin: null\n"
+                           L"X-Content-Type-Options: nosniff\n"
+                           L"Content-Security-Policy: sandbox\n"
                            L"Accept-Ranges: bytes\n"
                            L"Content-Length: " +
-                           std::to_wstring(end - start + 1);
+                           std::to_wstring(size > 0 ? end - start + 1 : 0);
     IStream *body = stream;
     if (partial) {
-      LARGE_INTEGER li;
-      li.QuadPart = start;
-      stream->Seek(li, STREAM_SEEK_SET, nullptr);
-      if (end < size - 1) {
-        // bounded range: hand Chromium exactly the slice it asked for
-        HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)(end - start + 1));
-        if (mem) {
-          void *p = GlobalLock(mem);
-          ULONG got = 0;
-          stream->Read(p, (ULONG)(end - start + 1), &got);
-          GlobalUnlock(mem);
-          IStream *slice = nullptr;
-          if (SUCCEEDED(CreateStreamOnHGlobal(mem, TRUE, &slice)) && slice) {
-            stream->Release();
-            body = slice;
-          } else {
-            GlobalFree(mem);
-          }
-        }
-      }
+      body = new OffsetStream(stream, (ULONGLONG)start, (ULONGLONG)(end - start + 1));
       headers += L"\nContent-Range: bytes " + std::to_wstring(start) + L"-" +
                  std::to_wstring(end) + L"/" + std::to_wstring(size);
     }
@@ -5510,6 +6235,79 @@ struct UncHandler : public ICoreWebView2WebResourceRequestedEventHandler {
     return S_OK;
   }
 };
+
+// tiny.files: hand a FilesJob's answer to WebView2 (UI thread) and free it.
+static void files_respond(webview_t, void *a) {
+  FilesJob *j = (FilesJob *)a;
+  const std::wstring safe = L"\nCache-Control: no-store\nX-Content-Type-Options: nosniff"
+                            L"\nContent-Security-Policy: sandbox";
+  IStream *body = nullptr;
+  int code = 200;
+  const wchar_t *reason = L"OK";
+  std::wstring h;
+  if (j->url) {
+    if (j->err) {
+      code = j->err == EACCES ? 403 : 404;
+      reason = code == 403 ? L"Forbidden" : L"Not Found";
+      std::string msg = "tiny.files: no such file, or the url's access ended";
+      body = SHCreateMemStream((const BYTE *)msg.data(), (UINT)msg.size());
+      h = L"Content-Type: text/plain; charset=utf-8" + safe;
+    } else {
+      // one byte range, as respond_file (media seeks, range readers)
+      long long size = j->st.size, start = 0, end = size - 1;
+      bool partial = false;
+      const std::string &range = j->range;
+      if (range.rfind("bytes=", 0) == 0 && range.find(',') == std::string::npos) {
+        size_t dash = range.find('-', 6);
+        if (dash != std::string::npos) {
+          std::string x = range.substr(6, dash - 6), y = range.substr(dash + 1);
+          if (x.empty() && !y.empty()) start = std::max(0LL, size - _atoi64(y.c_str()));
+          else { start = _atoi64(x.c_str()); if (!y.empty()) end = _atoi64(y.c_str()); }
+          if (end >= size) end = size - 1;
+          partial = true;
+        }
+      }
+      h = L"Content-Type: " + widen(UncHandler::app_mime(j->name)) + L"\nAccept-Ranges: bytes" + safe;
+      if (partial && (start > end || start >= size)) {
+        code = 416;
+        reason = L"Range Not Satisfiable";
+        body = SHCreateMemStream(nullptr, 0);
+        h += L"\nContent-Range: bytes */" + std::to_wstring(size);
+      } else {
+        long long len = size > 0 ? end - start + 1 : 0;
+        body = new HandleStream(j->ufd, (ULONGLONG)start, (ULONGLONG)len);
+        h += L"\nContent-Length: " + std::to_wstring(len);
+        if (partial) {
+          code = 206;
+          reason = L"Partial Content";
+          h += L"\nContent-Range: bytes " + std::to_wstring(start) + L"-" + std::to_wstring(end) + L"/" +
+               std::to_wstring(size);
+        }
+      }
+    }
+  } else if (!j->resp.json.empty()) {
+    body = SHCreateMemStream((const BYTE *)j->resp.json.data(), (UINT)j->resp.json.size());
+    h = L"Content-Type: application/json\nContent-Length: " + std::to_wstring(j->resp.json.size()) + safe;
+  } else {
+    long long len = j->resp.fd ? j->resp.len : (long long)j->mem.size();
+    body = j->resp.fd ? (IStream *)new HandleStream(j->resp.fd, (ULONGLONG)j->resp.at, (ULONGLONG)j->resp.len)
+                      : SHCreateMemStream(j->mem.empty() ? nullptr : (const BYTE *)j->mem.data(),
+                                          (UINT)j->mem.size());
+    h = L"Content-Type: application/octet-stream\nContent-Length: " + std::to_wstring(len) +
+        L"\nX-Size: " + std::to_wstring(j->resp.size) + L"\nX-Mtime: " +
+        std::to_wstring((long long)j->resp.mtime) + safe;
+  }
+  ICoreWebView2WebResourceResponse *resp = nullptr;
+  if (body && SUCCEEDED(j->env->CreateWebResourceResponse(body, code, reason, h.c_str(), &resp)) && resp) {
+    j->args->put_Response(resp);
+    resp->Release();
+  }
+  if (body) body->Release();
+  if (j->def) { j->def->Complete(); j->def->Release(); }
+  j->args->Release();
+  j->env->Release();
+  delete j;
+}
 
 // Register the UNC interceptor on ANY webview (main + every secondary —
 // a satellite window playing a network-share track needs it just as much).
@@ -6599,30 +7397,34 @@ static void route_ret(webview_t w, const std::string &composite, int status,
   std::string seq = composite.substr(c + 1);
   if (seq.empty() || seq.find_first_not_of("0123456789") != std::string::npos)
     return;
-  secwin_eval(winid, "window.__tinyResolve(" + seq + "," +
-                         (status == 0 ? "true" : "false") + "," +
-                         json_escape(json) + ")");
+  std::string js = "window.__tinyResolve(" + seq + "," +
+                   (status == 0 ? "true" : "false") + "," +
+                   json_escape(json) + ")";
+  if (winid == "main") {
+    if (g_wv2) g_wv2->ExecuteScript(widen(js).c_str(), nullptr);
+  } else {
+    secwin_eval(winid, js);
+  }
+}
+
+static bool valid_win_id(const std::string &s) {
+  if (s.empty() || s.size() > 64 || s == "main" || s == "*")
+    return false;
+  for (unsigned char c : s) {
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+          c == '.' || c == '_' || c == '-'))
+      return false;
+  }
+  return true;
 }
 
 static std::string sec_shim_js(const std::string &winid, bool frameless) {
-  // A frameless secondary has no reachable resize edge: WM_NCCALCSIZE leaves
-  // no non-client area and WebView2's child HWNDs — another process — cover
-  // the whole window rect, so WindowFromPoint never resolves to us and our
-  // WM_NCHITTEST is never asked. WS_THICKFRAME is inert for grabbing; the
-  // page has to provide the grips. Same story as an undecorated GTK window,
-  // so tell the client the same way (launcher-linux.cc). The main window is
-  // NOT marked: it keeps real left/right/bottom borders (tiny_wndproc's
-  // WM_NCCALCSIZE reclaims only the top), and 5px grips over a ~6px native
-  // border would just make an 11px band with two different latencies.
-  // The value only marks the host — the page is injected before any later
-  // CHROME op, so tiny.js re-asks the window itself via win.getState.
-  return "(() => {"
-         "if (window.__tinyShim) return; window.__tinyShim = true;"
-         "window.__TINY_WIN = '" + winid + "';"
-         "window.__TINY_FRAMELESS = " + (frameless ? "true" : "false") + ";"
-         // capture at document-start: page code can shadow window.chrome
-         // (e.g. a global `function chrome(){}`) and a lazy read would break
-         "const post = window.chrome.webview.postMessage.bind(window.chrome.webview);"
+  std::string out = "(() => {"
+                    "if (window.__tinyShim) return; window.__tinyShim = true;"
+                    "window.__TINY_WIN = " + json_escape(winid) + ";";
+  if (winid != "main")
+    out += "window.__TINY_FRAMELESS = " + std::string(frameless ? "true" : "false") + ";";
+  out += "const post = window.chrome.webview.postMessage.bind(window.chrome.webview);"
          "let seq = 0; const pending = {};"
          "window.__invoke = (payload) => new Promise((res, rej) => {"
          "  const s = ++seq; pending[s] = { res, rej };"
@@ -6634,6 +7436,7 @@ static std::string sec_shim_js(const std::string &winid, bool frameless) {
          "  ok ? p.res(v) : p.rej(v);"
          "};"
          "})();";
+  return out;
 }
 
 // Browser affordances for wrapped sites (defined below do_winclose): NAV
@@ -7020,6 +7823,8 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
       g_windows.erase(id);
       g_last_winstate.erase(id);
       nav_forget_window(id);
+      files_revoke_win(id);
+      if (tw->wv) g_wv_winid.erase(tw->wv);
       pipe_write_line("WINCLOSED " + id);
       if (tw->ctrl) {
         tw->ctrl->Close();
@@ -7374,19 +8179,28 @@ static std::string g_popup_mode;     // "" = external | window | deny (TINYJS_PO
 // bare "file://" for local pages, the literal string "null" when unknown.
 static std::string origin_from_uri(const std::string &uri) {
   size_t p = uri.find("://");
-  if (p == std::string::npos)
+  if (p == std::string::npos || p == 0)
     return "null";
   std::string scheme = uri.substr(0, p);
-  for (auto &c : scheme)
+  for (auto &c : scheme) {
     c = (char)tolower((unsigned char)c);
-  if (scheme == "file")
-    return "file://";
+    if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'))
+      return "null";
+  }
+  if (scheme == "data" || scheme == "javascript" || scheme == "about" || scheme == "blob")
+    return "null";
   size_t hs = p + 3;
   size_t he = uri.find_first_of("/?#", hs);
-  std::string hostport =
+  std::string auth =
       he == std::string::npos ? uri.substr(hs) : uri.substr(hs, he - hs);
+  if (scheme == "file")
+    return auth.empty() ? "file://" : "null";
+  size_t at = auth.rfind('@');
+  std::string hostport = at == std::string::npos ? auth : auth.substr(at + 1);
   if (hostport.empty())
-    return scheme + "://";
+    return "null";
+  for (auto &c : hostport)
+    c = (char)tolower((unsigned char)c);
   size_t cp = hostport.rfind(':');
   if (cp != std::string::npos && hostport.find(']', cp) == std::string::npos) {
     std::string port = hostport.substr(cp + 1);
@@ -7638,6 +8452,8 @@ static void nav_apply_verdict(const std::string &qid, int verdict) {
   nav_reissue(p);
 }
 
+static std::atomic<bool> g_nav_hook{false};
+
 static void CALLBACK nav_timer_proc(HWND, UINT, UINT_PTR id, DWORD) {
   auto it = g_nav_timer_qid.find(id);
   KillTimer(nullptr, id);
@@ -7645,8 +8461,7 @@ static void CALLBACK nav_timer_proc(HWND, UINT, UINT_PTR id, DWORD) {
     return;
   std::string qid = it->second;
   g_nav_timer_qid.erase(it);
-  // unanswered after 400ms = allow, so a wrapper can't deadlock its own load
-  nav_apply_verdict(qid, 0);
+  nav_apply_verdict(qid, g_nav_hook.load() ? 1 : 0);
 }
 
 struct NavrReq {
@@ -7660,13 +8475,15 @@ static void do_navr(webview_t, void *arg) {
 }
 
 #define TINY_COM_BOILERPLATE(IFACE)                                            \
-  ULONG refs = 1;                                                              \
-  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }                 \
+  volatile LONG refs = 1;                                                      \
+  ULONG STDMETHODCALLTYPE AddRef() override {                                  \
+    return (ULONG)InterlockedIncrement(&refs);                                 \
+  }                                                                            \
   ULONG STDMETHODCALLTYPE Release() override {                                 \
-    if (refs > 1)                                                              \
-      return --refs;                                                           \
-    delete this;                                                               \
-    return 0;                                                                  \
+    LONG r = InterlockedDecrement(&refs);                                      \
+    if (r == 0)                                                                \
+      delete this;                                                             \
+    return (ULONG)r;                                                           \
   }                                                                            \
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **ppv) override { \
     if (!ppv)                                                                  \
@@ -7915,7 +8732,8 @@ struct NavStartHandler : public ICoreWebView2NavigationStartingEventHandler {
                           kind == COREWEBVIEW2_NAVIGATION_KIND_RELOAD, false,
                           nav_id};
     g_nav_timer_qid[t] = qid;
-    pipe_write_line("NAVQ " + qid + " " + winid + "\t" + url + "\tmain");
+    pipe_write_line("NAVQ " + qid + " " + wire_escape(winid) + "\t" +
+                    wire_escape(url) + "\tmain");
     return S_OK;
   }
 };
@@ -7951,7 +8769,8 @@ struct ExtSchemeHandler
     p.other = true;
     g_nav_pending[qid] = p;
     g_nav_timer_qid[t] = qid;
-    pipe_write_line("NAVQ " + qid + " " + winid + "\t" + url + "\t");
+    pipe_write_line("NAVQ " + qid + " " + wire_escape(winid) + "\t" +
+                    wire_escape(url) + "\t");
     return S_OK;
   }
 };
@@ -7967,6 +8786,8 @@ struct ContentLoadingHandler : public ICoreWebView2ContentLoadingEventHandler {
       url = narrow(s);
       CoTaskMemFree(s);
     }
+    // a new document: the old one's tiny.files grants die with it
+    files_revoke_win(winid);
     nav_event(winid, "commit", url);
     return S_OK;
   }
@@ -8171,7 +8992,7 @@ static std::string dedup_download_path(const std::string &dir,
     if (GetFileAttributesW(widen(cand).c_str()) == INVALID_FILE_ATTRIBUTES)
       return cand;
   }
-  return dir + "\\" + fname;
+  return dir + "\\" + base + "-" + tf::rand_hex(4) + ext;
 }
 
 // download "ask" mode: a save panel seeded with the suggested name in the
@@ -8381,7 +9202,9 @@ struct DownloadStartHandler
     }
     if (fname.empty())
       fname = "download";
-    std::string mode = g_downloads_mode.empty() ? "auto" : g_downloads_mode;
+    std::string mode = g_downloads_mode.empty()
+                           ? (g_target_is_url ? "ask" : "auto")
+                           : g_downloads_mode;
     args->put_Handled(TRUE); // our events replace the default download UI
     if (mode == "deny") {
       args->put_Cancel(TRUE);
@@ -8497,8 +9320,8 @@ static void popup_ask(const std::string &pid, const std::string &opener,
   UINT_PTR t = SetTimer(nullptr, 0, 400, popup_timer_proc);
   g_popup_pending[qid] = {pid, url, mode, t};
   g_popup_timer_qid[t] = qid;
-  pipe_write_line("POPUPQ " + qid + " " + pid + "\t" + opener + "\t" + url +
-                  "\t" + mode);
+  pipe_write_line("POPUPQ " + qid + " " + wire_escape(pid) + "\t" +
+                  wire_escape(opener) + "\t" + wire_escape(url) + "\t" + mode);
 }
 
 struct PopuprReq {
@@ -8685,6 +9508,7 @@ static void install_browser_affordances(ICoreWebView2 *wv,
                                         const std::string &winid) {
   if (!wv)
     return;
+  g_wv_winid[wv] = winid; // tiny.files: which window a request comes from
   EventRegistrationToken tok;
   {
     NavStartHandler *h = new NavStartHandler();
@@ -8766,6 +9590,8 @@ static void install_browser_affordances(ICoreWebView2 *wv,
 // user would, so dialog paths run headless. MessageBox, the prompt template
 // and the common file dialog all use ctrl IDs IDOK/IDCANCEL.
 static void autodlg_arm() {
+  if (GetEnvironmentVariableA("TINYJS_APP_EXE", nullptr, 0) > 0)
+    return;
   char v[16];
   DWORD n = GetEnvironmentVariableA("TINYJS_TEST_AUTODLG", v, sizeof(v));
   if (!(n > 0 && n < sizeof(v)))
@@ -8833,6 +9659,10 @@ static void do_eval_win(webview_t w, void *arg) {
     secwin_eval(er->win, er->js);
   }
   delete er;
+}
+// tiny.files watch records into one window's page (from any thread)
+static void tiny_files_eval(const std::string &win, const std::string &js) {
+  tiny_dispatch(do_eval_win, new EvalReq{win, js});
 }
 
 // ---------------------------------------------------------------------------
@@ -9750,6 +10580,7 @@ static void pipe_read_loop() {
         std::vector<std::string> p = split_tabs(line.substr(8));
         WinOpenReq *wr = new WinOpenReq;
         wr->id = p.size() > 0 ? p[0] : "";
+        if (!valid_win_id(wr->id)) { delete wr; continue; }
         wr->page = p.size() > 1 ? p[1] : "";
         wr->title = p.size() > 2 ? p[2] : "";
         if (p.size() > 3)
@@ -10182,6 +11013,32 @@ static void pipe_read_loop() {
                          new EvalReq{line.substr(6), "window.print()"});
       } else if (line == "RELOAD") {
         tiny_dispatch(do_reload, nullptr);
+      } else if (line.rfind("FGRANT ", 0) == 0 || line.rfind("FUPGRADE ", 0) == 0) {
+        // tiny.files grants, minted for the backend (pickers, drops,
+        // app.files.grant, a confirmed requestPermission):
+        //   FGRANT <qid> <win>\t<file|directory|any>\t<r|rw>\t<create 0|1>\t<path>
+        //   FUPGRADE <qid> <win>\t<token>\t<commit 0|1>
+        // answered GOT <qid> <json>, off the reader thread (a path on a
+        // network share can stall).
+        bool up = line[1] == 'U';
+        size_t at = up ? 9 : 7, sp = line.find(' ', at);
+        if (sp == std::string::npos) continue;
+        std::string qid = line.substr(at, sp - at);
+        std::vector<std::string> p = split_tabs(line.substr(sp + 1));
+        std::thread([up, qid, p]() {
+          std::string j;
+          // EXACT field counts: a stray tab in a field must never shift
+          // another into place (a dry-run upgrade read as a commit)
+          if (up)
+            j = p.size() == 3 && (p[2] == "0" || p[2] == "1") ? tf::upgrade(p[0], p[1], p[2] == "1")
+                                                               : tf::jerr(EINVAL);
+          else
+            j = p.size() == 5 ? tf::grant(p[0], wire_unescape(p[4]), p[1], p[2] == "rw", p[3] == "1")
+                              : tf::jerr(EINVAL);
+          pipe_write_line("GOT " + qid + " " + j);
+        }).detach();
+      } else if (line.rfind("FAPPDIR ", 0) == 0) {
+        tf::set_appdir(wire_unescape(line.substr(8)));
       } else if (line.rfind("NAVR ", 0) == 0) {
         size_t sp = line.find(' ', 5);
         if (sp == std::string::npos)
@@ -10191,6 +11048,8 @@ static void pipe_read_loop() {
                                      line.substr(sp + 1)});
       } else if (line == "QUITHOOK 1" || line == "QUITHOOK 0") {
         g_quit_hook = line.back() == '1';
+      } else if (line == "NAVHOOK 1" || line == "NAVHOOK 0") {
+        g_nav_hook = line.back() == '1';
       } else if (line.rfind("QUITR ", 0) == 0) {
         // QUITR <qid> 1|0 — answer to a QUITQ.
         size_t sp = line.find(' ', 6);
@@ -10355,13 +11214,14 @@ static void on_invoke(const char *id, const char *req, void *) {
     if (!src.empty())
       origin = origin_from_uri(narrow(src));
   }
-  if (body.size() >= 2 && body.back() == ']') {
+  if (body.size() < 2 || body.front() != '[' || body.back() != ']') {
+    return; // fail closed: never forward unstamped non-array CALLs
+  }
+  {
     bool empty = body.find_first_not_of(" \t\r\n", 1) == body.size() - 1;
     body.pop_back();
     body += (empty ? "" : ",") + json_escape(origin) + "]";
   }
-  if (GetEnvironmentVariableA("TINYJS_LAUNCHER_DEBUG", nullptr, 0))
-    std::fprintf(stderr, "launcher: CALL %s %s\n", id, body.c_str());
   pipe_write_line(std::string("CALL ") + id + " " + body);
 }
 
@@ -10412,6 +11272,173 @@ static bool pipe_server_is_us(HANDLE pipe) {
          EqualSid((PSID)them.data(), (PSID)me.data());
 }
 
+// ── `launcher.exe --private-dir <folder>` ───────────────────────────────────
+// The bridge runs this on a "portable" app's data folder before using it, and
+// keeps %APPDATA% on anything but 0. %APPDATA% is private to its user; a folder
+// beside an exe in C:\\Apps is not, and it's about to hold cookies. The macOS
+// twin is portable_setup: no links, ours, then closed to everyone else.
+enum { PRIV_OK = 0, PRIV_ERROR = 2, PRIV_LINK = 3, PRIV_OWNER = 4, PRIV_NETWORK = 5 };
+
+// On a USB stick or drive, where permissions would be wrong even when the
+// filesystem has them (NTFS): they name this PC's account, so the next PC would
+// refuse the app its own data. A USB hard disk reports DRIVE_FIXED; ask its bus.
+static bool drive_is_external(const wchar_t *root) {
+  if (GetDriveTypeW(root) == DRIVE_REMOVABLE)
+    return true;
+  wchar_t vol[MAX_PATH];
+  if (!GetVolumeNameForVolumeMountPointW(root, vol, MAX_PATH))
+    return false;
+  size_t n = wcslen(vol);
+  if (n && vol[n - 1] == L'\\')
+    vol[n - 1] = 0; // the volume itself, not its root folder
+  HANDLE h = CreateFileW(vol, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, 0, nullptr);
+  if (h == INVALID_HANDLE_VALUE)
+    return false;
+  STORAGE_PROPERTY_QUERY q = {};
+  q.PropertyId = StorageDeviceProperty;
+  q.QueryType = PropertyStandardQuery;
+  alignas(STORAGE_DEVICE_DESCRIPTOR) BYTE out[1024] = {};
+  DWORD got = 0;
+  BOOL ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, &q, sizeof(q), out,
+                            sizeof(out), &got, nullptr);
+  CloseHandle(h);
+  if (!ok || got < offsetof(STORAGE_DEVICE_DESCRIPTOR, RawPropertiesLength))
+    return false;
+  switch (reinterpret_cast<STORAGE_DEVICE_DESCRIPTOR *>(out)->BusType) {
+  case BusTypeUsb:
+  case BusType1394:
+  case BusTypeSd:
+  case BusTypeMmc:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Already closed to everyone but `me`, SYSTEM and Administrators? Then there's
+// nothing to rewrite on every file inside, every launch.
+static bool dacl_is_private(PSECURITY_DESCRIPTOR sd, PACL dacl, PSID me) {
+  SECURITY_DESCRIPTOR_CONTROL ctl = 0;
+  DWORD rev = 0;
+  if (!dacl || !GetSecurityDescriptorControl(sd, &ctl, &rev) ||
+      !(ctl & SE_DACL_PROTECTED))
+    return false;
+  bool mine = false;
+  for (DWORD i = 0; i < dacl->AceCount; i++) {
+    void *p = nullptr;
+    if (!GetAce(dacl, i, &p))
+      return false;
+    auto *ace = static_cast<ACCESS_ALLOWED_ACE *>(p);
+    if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE)
+      return false;
+    PSID who = &ace->SidStart;
+    if (EqualSid(who, me)) {
+      const BYTE inherit = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE;
+      mine |= (ace->Mask & FILE_ALL_ACCESS) == FILE_ALL_ACCESS &&
+              (ace->Header.AceFlags & (inherit | INHERIT_ONLY_ACE)) == inherit;
+    } else if (!IsWellKnownSid(who, WinLocalSystemSid) &&
+               !IsWellKnownSid(who, WinBuiltinAdministratorsSid)) {
+      return false;
+    }
+  }
+  return mine;
+}
+
+static int private_dir(const wchar_t *path) {
+  std::wstring dir = path;
+  for (auto &c : dir)
+    if (c == L'/') c = L'\\';
+  // Held without FILE_SHARE_DELETE to the end, so the folder that was checked
+  // is still the one at this path when its permissions are set.
+  HANDLE h = CreateFileW(dir.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                         nullptr);
+  if (h == INVALID_HANDLE_VALUE)
+    return PRIV_ERROR;
+  std::unique_ptr<void, BOOL(WINAPI *)(HANDLE)> held(h, CloseHandle);
+  FILE_ATTRIBUTE_TAG_INFO tag = {};
+  if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof(tag)) ||
+      !(tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+    return PRIV_ERROR;
+  // Links and junctions only: a OneDrive folder is a reparse point too.
+  if ((tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+      IsReparseTagNameSurrogate(tag.ReparseTag))
+    return PRIV_LINK;
+
+  wchar_t root[MAX_PATH];
+  DWORD fs = 0;
+  if (!GetVolumePathNameW(dir.c_str(), root, MAX_PATH))
+    return PRIV_ERROR;
+  // WebView2 doesn't support a profile on a share, and we can't guard one.
+  if (GetDriveTypeW(root) == DRIVE_REMOTE)
+    return PRIV_NETWORK;
+  if (!GetVolumeInformationW(root, nullptr, 0, nullptr, nullptr, &fs, nullptr, 0))
+    return PRIV_ERROR;
+  if (!(fs & FILE_PERSISTENT_ACLS) || drive_is_external(root))
+    return PRIV_OK; // documented: no protection from others there
+
+  std::vector<BYTE> me = token_user(GetCurrentProcess());
+  PSID owner = nullptr;
+  PACL dacl = nullptr;
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (me.empty() ||
+      GetSecurityInfo(h, SE_FILE_OBJECT,
+                      OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                      &owner, nullptr, &dacl, nullptr, &sd) != ERROR_SUCCESS)
+    return PRIV_ERROR;
+  std::unique_ptr<void, HLOCAL(WINAPI *)(HLOCAL)> sd_free(sd, LocalFree);
+  bool ours = owner && EqualSid(owner, (PSID)me.data());
+  bool take = false;
+  if (!ours && owner) {
+    // Elevated, or an admin with UAC off: what this user creates belongs to
+    // Administrators. Ours while running that way; put it in the user's name
+    // so a normal launch agrees.
+    HANDLE tok = nullptr;
+    BYTE buf[sizeof(TOKEN_OWNER) + SECURITY_MAX_SID_SIZE];
+    DWORD n = 0;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) {
+      if (GetTokenInformation(tok, TokenOwner, buf, sizeof(buf), &n))
+        take = EqualSid(owner, reinterpret_cast<TOKEN_OWNER *>(buf)->Owner);
+      CloseHandle(tok);
+    }
+  }
+  if (!ours && !take)
+    return PRIV_OWNER;
+  if (ours && dacl_is_private(sd, dacl, (PSID)me.data()))
+    return PRIV_OK;
+
+  LPWSTR sid = nullptr;
+  if (!ConvertSidToStringSidW((PSID)me.data(), &sid))
+    return PRIV_ERROR;
+  std::wstring sddl = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" +
+                      std::wstring(sid) + L")";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR want = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &want, nullptr))
+    return PRIV_ERROR;
+  std::unique_ptr<void, HLOCAL(WINAPI *)(HLOCAL)> want_free(want, LocalFree);
+  BOOL present = FALSE, defaulted = FALSE;
+  PACL acl = nullptr;
+  if (!GetSecurityDescriptorDacl(want, &present, &acl, &defaulted) || !present || !acl)
+    return PRIV_ERROR;
+  // The Named call also updates what's already inside.
+  DWORD err = SetNamedSecurityInfoW(
+      &dir[0], SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION |
+          (take ? OWNER_SECURITY_INFORMATION : 0),
+      take ? (PSID)me.data() : nullptr, nullptr, acl, nullptr);
+  return err == ERROR_SUCCESS ? PRIV_OK : PRIV_ERROR;
+}
+
+static int private_dir_mode() {
+  int wargc = 0;
+  LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+  return wargv && wargc == 3 ? private_dir(wargv[2]) : PRIV_ERROR;
+}
+
 static void lock_instance_pipe(const std::string &name) {
   std::vector<BYTE> me = token_user(GetCurrentProcess());
   LPWSTR sid = nullptr;
@@ -10437,7 +11464,8 @@ static void lock_instance_pipe(const std::string &name) {
   // there's no reason to touch it either.
   DWORD err = 0;
   HANDLE h = CreateFileW(widen(name).c_str(), WRITE_DAC | READ_CONTROL, 0,
-                         nullptr, OPEN_EXISTING, 0, nullptr);
+                         nullptr, OPEN_EXISTING,
+                         SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
   if (h == INVALID_HANDLE_VALUE)
     err = GetLastError();
   else {
@@ -10463,7 +11491,7 @@ static int send_to_instance(const std::string &pipe, const std::string &msg) {
   HANDLE h = INVALID_HANDLE_VALUE;
   for (int i = 0; i < 5; i++) { // every instance mid-accept: brief wait
     h = CreateFileW(wpipe.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-                    0, nullptr);
+                    SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS, nullptr);
     if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY)
       break;
     WaitNamedPipeW(wpipe.c_str(), 200);
@@ -10515,15 +11543,17 @@ static int open_mode(int argc, char **argv) {
     return rc;
   // Not running: start the app (no argv — txiki compiled binaries reject
   // any), then deliver once its instance pipe is up.
-  std::wstring cmd = L"\"" + widen(exe) + L"\"";
-  std::wstring dir = widen(exe.substr(0, exe.find_last_of("\\/")));
+  std::wstring wexe = widen(exe);
+  std::wstring cmd = L"\"" + wexe + L"\"";
+  size_t last_sl = exe.find_last_of("\\/");
+  std::wstring dir = last_sl == std::string::npos ? L"" : widen(exe.substr(0, last_sl));
   STARTUPINFOW si = {sizeof(si)};
   PROCESS_INFORMATION pi = {};
   std::vector<wchar_t> buf(cmd.begin(), cmd.end());
   buf.push_back(0);
-  if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE,
-                      CREATE_NEW_PROCESS_GROUP, nullptr, dir.c_str(), &si,
-                      &pi))
+  if (!CreateProcessW(wexe.c_str(), buf.data(), nullptr, nullptr, FALSE,
+                      CREATE_NEW_PROCESS_GROUP, nullptr,
+                      dir.empty() ? nullptr : dir.c_str(), &si, &pi))
     return 1;
   CloseHandle(pi.hThread);
   CloseHandle(pi.hProcess);
@@ -10651,8 +11681,9 @@ static void read_browser_policy_env() {
 // notifications left apps that never notify unpinnable. Dev spawns are
 // skipped: with no TINYJS_APP_EXE there is no app exe worth pointing at, and
 // stamping one anyway is what littered Start with dead launcher shortcuts.
+// Portable copies are skipped too, until a toast can't do without one.
 static void ensure_start_menu_shortcut() {
-  if (!app_exe_env().empty()) {
+  if (!app_exe_env().empty() && !is_portable()) {
     std::wstring aumid = tinyjs_aumid();
     create_start_menu_shortcut(aumid, aumid.substr(7)); // strip "tinyjs."
   }
@@ -10726,6 +11757,8 @@ static int run(int argc, char **argv) {
     return spawn_detached();
   if (argc >= 3 && strcmp(argv[1], "--run") == 0)
     return run_hidden();
+  if (argc == 3 && strcmp(argv[1], "--private-dir") == 0)
+    return private_dir_mode();
   if (argc >= 4 && strcmp(argv[1], "--open") == 0)
     return open_mode(argc, argv);
   if (argc == 4 && strcmp(argv[1], "--handoff") == 0)
@@ -10801,7 +11834,8 @@ static int run(int argc, char **argv) {
   // retry briefly to be safe).
   for (int i = 0; i < 50; i++) {
     g_pipe = CreateFileW(widen(pipe_name).c_str(), GENERIC_READ | GENERIC_WRITE,
-                         0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED,
+                         0, nullptr, OPEN_EXISTING,
+                         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
                          nullptr);
     if (g_pipe != INVALID_HANDLE_VALUE)
       break;
@@ -10812,6 +11846,12 @@ static int run(int argc, char **argv) {
   }
   if (g_pipe == INVALID_HANDLE_VALUE) {
     std::fprintf(stderr, "launcher: cannot connect to %s\n", pipe_name.c_str());
+    return 1;
+  }
+  if (!pipe_server_is_us(g_pipe)) {
+    std::fprintf(stderr, "launcher: refusing session pipe not owned by current user\n");
+    CloseHandle(g_pipe);
+    g_pipe = INVALID_HANDLE_VALUE;
     return 1;
   }
   // First line: the bridge's token, proving this connection is its launcher
@@ -10830,11 +11870,14 @@ static int run(int argc, char **argv) {
   // globals' comment). `tinyjs dev` seeds TINYJS_DEBUG=1 so dev always has
   // devtools; packaged apps get nothing unless the manifest says so.
   {
-    char v[8];
+    char v[16];
     DWORD n = GetEnvironmentVariableA("TINYJS_DEBUG", v, sizeof(v));
     if (n > 0 && n < sizeof(v)) {
-      g_debug = true;
-      g_debug_open = std::string(v) == "open";
+      std::string dv(v, n);
+      if (dv != "0" && dv != "false" && dv != "no" && dv != "off") {
+        g_debug = true;
+        g_debug_open = dv == "open";
+      }
     }
     n = GetEnvironmentVariableA("TINYJS_BROWSERACCEL", v, sizeof(v));
     g_browser_accel = n > 0 && v[0] == '1';
@@ -10872,9 +11915,10 @@ static int run(int argc, char **argv) {
   apply_relaunch_props(g_hwnd);
   ensure_start_menu_shortcut(); // first run, not first toast (see the helper)
 
-  // Page RPC + injected client library (document-start, every navigation).
-  webview_bind(g_w, "__invoke", on_invoke, nullptr);
-  webview_init(g_w, "window.__TINY_WIN = 'main';");
+  // Unified page RPC on the main window via SecMsgHandler (replaces
+  // webview_bind/on_invoke so the launcher always builds CALL [<payload>,<origin>]
+  // directly from WebView2's synchronous args->get_Source() attestation).
+  webview_init(g_w, sec_shim_js("main", false).c_str());
   webview_init(g_w, TINY_CLIENT_JS);
   {
     // Optional user-supplied document-start glue (see launcher-macos.cc).
@@ -10896,6 +11940,13 @@ static int run(int argc, char **argv) {
       g_w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
   if (g_ctrl)
     g_ctrl->get_CoreWebView2(&g_wv2);
+  if (g_wv2) {
+    SecMsgHandler *mh = new SecMsgHandler;
+    mh->winid = "main";
+    EventRegistrationToken mtok;
+    g_wv2->add_WebMessageReceived(mh, &mtok);
+    mh->Release();
+  }
   apply_webview_policy(g_wv2);
   if (g_debug_open && g_wv2)
     g_wv2->OpenDevToolsWindow();
@@ -10936,6 +11987,17 @@ static int run(int argc, char **argv) {
   }
 
   webview_set_title(g_w, title.c_str());
+  // Main opens CENTERED, as on macOS ([mw center]) and Linux
+  // (GTK_WIN_POS_CENTER). The webview library creates it at CW_USEDEFAULT —
+  // the shell's cascade spot, top-left on a fresh session — and its first
+  // set_size SHOWS it there, so an app calling app.center() from init flashed
+  // top-left first (#125). Cloak across size + move so the first frame the
+  // user sees is already in place; a start_cloaked window stays cloaked for
+  // the hide below.
+  if (!start_cloaked) {
+    BOOL on = TRUE;
+    DwmSetWindowAttribute(g_hwnd, DWMWA_CLOAK, &on, sizeof(on));
+  }
   // Size so the PAGE gets exactly the declared size, whatever the frame turns
   // out to be. webview_set_size runs AdjustWindowRect for the window's style,
   // but a frameless main window then has those insets taken straight back off
@@ -10954,6 +12016,24 @@ static int run(int argc, char **argv) {
     if (want_w != o.right - o.left || want_h != o.bottom - o.top)
       SetWindowPos(g_hwnd, nullptr, 0, 0, want_w, want_h,
                    SWP_NOMOVE | SWP_NOZORDER);
+    // Center on the monitor the shell put us on (its work area, so the
+    // taskbar is excluded); a window bigger than that pins to its top-left
+    // so the title bar stays reachable.
+    MONITORINFO mi = {sizeof(mi)};
+    if (GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST),
+                        &mi)) {
+      const RECT &wa = mi.rcWork;
+      LONG x = wa.left + ((wa.right - wa.left) - want_w) / 2;
+      LONG y = wa.top + ((wa.bottom - wa.top) - want_h) / 2;
+      if (x < wa.left) x = wa.left;
+      if (y < wa.top) y = wa.top;
+      SetWindowPos(g_hwnd, nullptr, x, y, 0, 0,
+                   SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
+  if (!start_cloaked) {
+    BOOL off = FALSE;
+    DwmSetWindowAttribute(g_hwnd, DWMWA_CLOAK, &off, sizeof(off));
   }
 
   // Window icon from a png (dev: the project's icon.png via TINYJS_ICON;
@@ -11024,6 +12104,7 @@ static int run(int argc, char **argv) {
 }
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+  SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   int argc = 0;
   LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &argc);
   std::vector<std::string> args;

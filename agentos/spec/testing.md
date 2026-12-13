@@ -8,7 +8,7 @@ serves:
 - spec/goals/private-and-read-only
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T22:15:03Z'
+  at: '2026-12-06T01:41:26Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -40,6 +40,8 @@ verified:
   at: '2026-12-04T19:57:21Z'
 - by: human:owner
   at: '2026-12-04T22:15:42Z'
+- by: human:owner
+  at: '2026-12-06T01:41:53Z'
 ---
 
 # Testing
@@ -68,7 +70,8 @@ Each checkout's UI tests use their own dev-server port, and never reuse a server
 - From v1.3: the `.ts` check (transport stream → video, text → TypeScript, neither → video); text decoding (UTF-8 with and without BOM, UTF-16 LE/BE with BOM, binary → damaged); CSV/TSV parsing (quotes, escaped quotes, separators and line breaks inside quotes, BOM, ragged rows); Markdown and HTML cleaning (scripts, event handlers, `javascript:` links, frames and forms removed; web and out-of-folder pictures skipped; CSS `url()` escaping, comment-wrapped `@import`, and strict CSP); bundled pdf.js offline data loading (standard font, CMap and WASM decoder).
 - Live folder, backend (fake timers and a mocked `tjs.watch`): a burst of events gives one listing and one `folder-changed` after 500 ms of quiet; a steady stream still sends one at least every 2 s; sub-folder names are skipped; a new `watchFolder` closes the old watcher; a folder that can't be watched resolves `false`; a gone folder sends `[]`.
 - Live folder, frontend rules (the pure function): an added file keeps the shown file; a deleted other file keeps it; the shown file deleted moves to the next, wraps to the first when it was last, and gives "can't be found" when none is left; one gone plus one new follows the rename; several deleted including the shown file picks the next survivor.
-- From 1.5.0: the packaging script's platform mapping (Windows x64, Linux x64, macOS arm64, others refused), its expected build output per platform, and that the macOS zip keeps executable modes.
+- From 1.5.0: the packaging script's platform mapping (Windows x64, Linux x64, macOS arm64, others refused), its expected build output per platform, and that the macOS zip keeps executable modes and stores the `.app`'s symlinks (such as a framework's `Versions/Current`) as links, so unzipping recreates them.
+- From 1.5.0: the publish script and the source zip's scrubbing and fail-closed check, through injectable functions and temp folders, and the README and licence hygiene tests (`plan/publishing/publish-script`).
 
 ## UI tests (Playwright, mocked bridge)
 
@@ -94,4 +97,7 @@ A Playwright test steps through 100 fixture files—covering every format family
 
 ## Manual release check
 
-Before each release, on a clean Windows 11 machine, and on Ubuntu with GNOME for any release that ships a Linux zip: unzip and start; open by double-click, Open with (confirming Prysmix appears under Open with and isn't made the default), drop, Open… and Recent; step a mixed folder; with a file shown, copy a batch of files into its folder and delete the shown file, and check the list follows without reopening; one file of each format family (confirming a typical 3D model up to 20 MB shows its first frame within 3 seconds); Snip into another app; Edit; the Help menu's items; check nothing is written outside the Data section's list; check the source zip unzips and holds the source. The results go in the release task's summary. 1.4.0 shipped without it, by the owner's choice (2026-12-04). From 1.5.0 the Linux and macOS zips built by GitHub are offered untested, and their release notes say so, until a Linux or Mac machine is available to check them.
+The check: unzip and start; open by double-click, Open with (confirming Prysmix appears under Open with and isn't made the default), drop, Open… and Recent; step a mixed folder; with a file shown, copy a batch of files into its folder and delete the shown file, and check the list follows without reopening; one file of each format family (confirming a typical 3D model up to 20 MB shows its first frame within 3 seconds); Snip into another app; Edit; the Help menu's items; check nothing is written outside the Data section's list; check the source zip unzips and holds the source. The results go in the release task's summary.
+
+- **Windows 11, and the source zip:** before every release, on a clean Windows 11 machine, unless the owner waives it for that release. A waiver is recorded here and in the release's room minutes. 1.4.0 (2026-12-04) and 1.5.0 (2026-12-05) shipped without it, by the owner's choice.
+- **Linux (Ubuntu with GNOME) and macOS (Apple silicon):** the same check, whenever a machine with that system is available for the release. Until then, that system's zip is offered untested, and the release notes say so, as 1.5.0's do.

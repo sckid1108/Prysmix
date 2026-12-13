@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models and documents, and play videos and songs, all in one
 simple window.
-Built by Tenuvah Designs. Version 1.5.0.
+Built by Tenuvah Designs. Version 1.5.1.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.5.0-windows-x64.zip
-- Linux:   Prysmix-1.5.0-linux-x64.zip
-- Mac:     Prysmix-1.5.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.5.1-windows-x64.zip
+- Linux:   Prysmix-1.5.1-linux-x64.zip
+- Mac:     Prysmix-1.5.1-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -118,7 +118,7 @@ and so do 3D CAD parts: .step, .stp, .iges, .igs, .brep and .brp.
   Prysmix says so.
 
 Documents open as read-only views. Prysmix never runs a document's code, never fetches
-anything from the web, and never changes the file. A file over 50 MB (a PDF, over 200 MB)
+anything from the web, and never changes the file. A file over 50 MB (a PDF, over 1 GB)
 shows a "too large" message instead.
 
 PDF pages (.pdf)
@@ -204,7 +204,10 @@ The Help menu has four items:
 -------------------------------
 Each time Prysmix starts, it adds itself to the Open with list for the file types it can
 show. This is for you only. Prysmix is never made the app that opens a file type unless
-you choose that yourself.
+you choose that yourself. A portable copy (section 8) does not add itself on Windows or Linux.
+
+On a Mac, Prysmix writes nothing for this: its file types are listed inside Prysmix.app, and
+Open With lists Prysmix once you have opened Prysmix.app once.
 
 To use it, right-click a file and choose Open with, then Prysmix.
 
@@ -213,13 +216,15 @@ Pick an app there and it opens that type by default. Prysmix never changes this 
 
 Help, then Make Default, shows these steps. On Windows it also has a button that opens the
 Default apps page for you. You still make the choice yourself. On Linux, right-click a file
-in your file manager, choose Open with, then Set as default, and pick Prysmix.
+in your file manager, choose Open with, then Set as default, and pick Prysmix. On a Mac,
+select a file in Finder and choose File, then Get Info. Under Open with, choose Prysmix,
+then click Change All.
 
 To hide it: Windows has no setting that hides Prysmix from the Open with list while you keep
 using it, because Prysmix adds itself back each time it starts. To get it out of the list
 completely, remove it as shown below.
 
-To remove it for good, delete the Prysmix folder.
+To remove it for good, delete the Prysmix folder. On a Mac, move Prysmix.app to the Trash.
 - Windows: if Prysmix still shows in Open with afterwards, remove its leftover entries
   under HKEY_CURRENT_USER\Software\Classes in Registry Editor.
 - Linux: also delete this file:
@@ -231,13 +236,32 @@ To remove it for good, delete the Prysmix folder.
 Prysmix remembers only two things: your last 10 files (File, Open Recent, then
 Clear Recent forgets them) and the size and place of its window. It keeps them in your own
 app-data folder. It writes nothing else: no caches, no logs, no copies of your files.
+A portable copy keeps them in its own folder instead. (See section 8.)
 
 
-8. LICENCE AND SOURCE CODE
+8. CARRY PRYSMIX WITH YOU (PORTABLE)
+------------------------------------
+Prysmix can keep what it remembers in a folder next to it, so you can carry both on a
+USB stick.
+1. Close Prysmix.
+2. Create the folder:
+   - Windows: a folder called data, next to prysmix.exe.
+   - Linux:   a folder called Prysmix Data, next to the Prysmix folder (not inside it).
+   - Mac:     first drag Prysmix.app once to another folder in Finder. Then create a folder
+              called Prysmix Data next to Prysmix.app (not inside it).
+3. Open Prysmix. It keeps your recent files and the place of its window in that folder.
+   The first time, it starts empty.
+
+- Always quit Prysmix before you move it or unplug the drive.
+- On Windows and Linux, a portable copy does not appear under Open with.
+- To go back to normal, remove the folder.
+
+
+9. LICENCE AND SOURCE CODE
 --------------------------
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.5.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.5.1-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

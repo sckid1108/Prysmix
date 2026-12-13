@@ -2,8 +2,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import type { OcctImport, OcctResult } from 'occt-import-js';
 import * as THREE from 'three';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { CadReader, loadCad, partsToGroup } from '../../src/frontend/three/cad3d';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CAD_SECONDS_PER_MB, CadReader, estimatedPercent, loadCad, partsToGroup, SHOW_AFTER_MS } from '../../src/frontend/three/cad3d';
 import { type CadPart, type CadReply, type CadRequest, cadRequestHandler, convertResult } from '../../src/frontend/three/cad3d-parts';
 import { disposeObject } from '../../src/frontend/three/dispose';
 import { ViewerError } from '../../src/frontend/viewers/types';
@@ -283,5 +283,108 @@ describe('partsToGroup and loadCad', () => {
     expect(read).toHaveBeenCalledWith(expect.any(Uint8Array), 'stp', never);
     expect(model.root.children).toHaveLength(2);
     expect(model.clips).toEqual([]);
+  });
+});
+
+const MB = 1024 * 1024;
+
+describe('estimatedPercent', () => {
+  // 10 MB at 2.5 s a megabyte: the file should take 25 s.
+  const T = 10 * CAD_SECONDS_PER_MB * 1000;
+
+  it('rises steadily to 90 by the time the file should take, then creeps on, never past 99', () => {
+    expect(estimatedPercent(0, 10 * MB)).toBe(0);
+    expect(estimatedPercent(T / 2, 10 * MB)).toBe(45);
+    expect(estimatedPercent(T, 10 * MB)).toBe(90);
+    expect(estimatedPercent(2 * T, 10 * MB)).toBe(95);
+    expect(estimatedPercent(10 * T, 10 * MB)).toBe(98);
+    expect(estimatedPercent(1000 * T, 10 * MB)).toBeLessThanOrEqual(99);
+  });
+
+  it('never goes down', () => {
+    let last = 0;
+    for (let t = 0; t <= 20 * T; t += 97) {
+      const percent = estimatedPercent(t, 10 * MB);
+      expect(percent).toBeGreaterThanOrEqual(last);
+      last = percent;
+    }
+  });
+
+  it('gives a tiny file at least a second', () => {
+    expect(estimatedPercent(500, 10)).toBe(45);
+    expect(estimatedPercent(1000, 10)).toBe(90);
+  });
+});
+
+describe('loadCad progress', () => {
+  /** A reader whose read settles when the test says. */
+  function heldReader(): { reader: CadReader; finish: (parts: CadPart[]) => void; fail: (err: Error) => void } {
+    let finish: (parts: CadPart[]) => void = () => undefined;
+    let fail: (err: Error) => void = () => undefined;
+    const read = (): Promise<CadPart[]> => new Promise((resolve, reject) => { finish = resolve; fail = reject; });
+    return { reader: { read } as unknown as CadReader, finish: (parts) => { finish(parts); }, fail: (err) => { fail(err); } };
+  }
+
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('reports nothing in the first second, then the rising estimate, and stops once the parts arrive', async () => {
+    const { reader, finish } = heldReader();
+    const progress = vi.fn();
+    // 4 MB should take 10 s: 9% a second.
+    const loading = loadCad(new Uint8Array(4 * MB), 'C:\\Parts\\big.step', never, reader, progress);
+    await vi.advanceTimersByTimeAsync(SHOW_AFTER_MS - 1);
+    expect(progress).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(progress.mock.calls).toEqual([[9]]);
+    await vi.advanceTimersByTimeAsync(1000);
+    // A tick every 250 ms, each 2.25% on.
+    expect(progress.mock.calls.map(([p]) => p as number)).toEqual([9, 11, 13, 15, 18]);
+    finish([PART]);
+    await loading;
+    progress.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(progress).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reports each whole percent once, however many ticks it lasts', async () => {
+    const { reader } = heldReader();
+    const progress = vi.fn();
+    // 20 MB should take 50 s: from 1 s to 2 s the five ticks read 1.8, 2.25, 2.7, 3.15 and 3.6.
+    const controller = new AbortController();
+    void loadCad(new Uint8Array(20 * MB), 'C:\\Parts\\huge.step', controller.signal, reader, progress);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(progress.mock.calls.map(([p]) => p as number)).toEqual([1, 2, 3]);
+    controller.abort();
+  });
+
+  it('stops when reading fails', async () => {
+    const { reader, fail } = heldReader();
+    const progress = vi.fn();
+    const loading = loadCad(new Uint8Array(4 * MB), 'C:\\Parts\\big.step', never, reader, progress);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(progress).toHaveBeenCalled();
+    fail(new ViewerError('damaged'));
+    await expect(loading).rejects.toEqual(new ViewerError('damaged'));
+    progress.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(progress).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stops when the file is overtaken, even before the read gives up', async () => {
+    // This reader never settles: only the signal stops the estimate.
+    const { reader } = heldReader();
+    const controller = new AbortController();
+    const progress = vi.fn();
+    void loadCad(new Uint8Array(4 * MB), 'C:\\Parts\\big.step', controller.signal, reader, progress);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(progress).toHaveBeenCalled();
+    controller.abort(new Error('Overtaken'));
+    progress.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(progress).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

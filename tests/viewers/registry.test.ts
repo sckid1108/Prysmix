@@ -157,7 +157,7 @@ describe('viewer registry', () => {
     const viewer = createVideoViewer(host);
     await viewer.load(file, signal);
     expect(createMediaViewer).toHaveBeenCalledWith(host);
-    expect(media.load).toHaveBeenCalledWith(file, signal);
+    expect(media.load).toHaveBeenCalledWith(file, signal, undefined);
     expect(bridge.call).not.toHaveBeenCalled(); // Only a .ts file is looked inside.
     viewer.dispose();
     expect(media.dispose).toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe('viewer registry', () => {
     const signal = new AbortController().signal;
     await viewer.load(file, signal);
     expect(createCad2dViewer).toHaveBeenCalledWith(element);
-    expect(cad.load).toHaveBeenCalledWith(file, signal);
+    expect(cad.load).toHaveBeenCalledWith(file, signal, undefined);
     viewer.fit?.();
     expect(cad.fit).toHaveBeenCalled();
     const rect = { x: 0, y: 0, width: 1, height: 1 };
@@ -218,7 +218,7 @@ describe('viewer registry', () => {
     const signal = new AbortController().signal;
     await viewer.load(file, signal);
     expect(createMeshViewer).toHaveBeenCalledWith(element, createLazySplatViewer);
-    expect(mesh.load).toHaveBeenCalledWith(file, signal);
+    expect(mesh.load).toHaveBeenCalledWith(file, signal, undefined);
     viewer.fit?.();
     expect(mesh.fit).toHaveBeenCalled();
     viewer.dispose();
@@ -234,23 +234,24 @@ describe('viewer registry', () => {
     const signal = new AbortController().signal;
     await viewer.load(file, signal);
     expect(createSplatViewer).toHaveBeenCalledWith(element);
-    expect(splats.load).toHaveBeenCalledWith(file, signal);
+    expect(splats.load).toHaveBeenCalledWith(file, signal, undefined);
     viewer.fit?.();
     expect(splats.fit).toHaveBeenCalled();
     viewer.dispose();
     expect(splats.dispose).toHaveBeenCalled();
   });
 
-  it('gives 3D CAD the CAD part viewer, fetched when a part first opens', async () => {
+  it('gives 3D CAD the CAD part viewer, fetched when a part first opens, and passes on how far it has loaded', async () => {
     expect(viewerFor('cad-3d')).toBe(createLazyCad3dViewer);
     const element = {} as HTMLElement;
     const viewer = createLazyCad3dViewer(element);
     expect(createCad3dViewer).not.toHaveBeenCalled();
     const file = { path: '/p/bracket.step', kind: 'cad-3d' } as const;
     const signal = new AbortController().signal;
-    await viewer.load(file, signal);
+    const progress = vi.fn();
+    await viewer.load(file, signal, progress);
     expect(createCad3dViewer).toHaveBeenCalledWith(element);
-    expect(cad3d.load).toHaveBeenCalledWith(file, signal);
+    expect(cad3d.load).toHaveBeenCalledWith(file, signal, progress);
     viewer.fit?.();
     expect(cad3d.fit).toHaveBeenCalled();
     const rect = { x: 0, y: 0, width: 1, height: 1 };
@@ -270,7 +271,7 @@ describe('viewer registry', () => {
     const signal = new AbortController().signal;
     await viewer.load(file, signal);
     expect(createTextViewer).toHaveBeenCalledWith(element);
-    expect(text.load).toHaveBeenCalledWith(file, signal);
+    expect(text.load).toHaveBeenCalledWith(file, signal, undefined);
     expect(viewer.noSnip).toBe('Select text and press Ctrl+C to copy it');
     viewer.dispose();
     expect(text.dispose).toHaveBeenCalled();
@@ -286,7 +287,7 @@ describe('viewer registry', () => {
     await viewer.load(file, signal);
     expect(createTableViewer).toHaveBeenCalledWith(element);
     expect(createTextViewer).not.toHaveBeenCalled();
-    expect(table.load).toHaveBeenCalledWith(file, signal);
+    expect(table.load).toHaveBeenCalledWith(file, signal, undefined);
     expect(viewer.noSnip).toBe('Select text and press Ctrl+C to copy it');
     viewer.dispose();
     expect(table.dispose).toHaveBeenCalled();
@@ -302,7 +303,7 @@ describe('viewer registry', () => {
     await viewer.load(file, signal);
     expect(createMarkdownViewer).toHaveBeenCalledWith(element);
     expect(createTextViewer).not.toHaveBeenCalled();
-    expect(markdown.load).toHaveBeenCalledWith(file, signal);
+    expect(markdown.load).toHaveBeenCalledWith(file, signal, undefined);
     expect(viewer.noSnip).toBe('Select text and press Ctrl+C to copy it');
     viewer.dispose();
     expect(markdown.dispose).toHaveBeenCalled();
@@ -318,7 +319,7 @@ describe('viewer registry', () => {
     await viewer.load(file, signal);
     expect(createHtmlViewer).toHaveBeenCalledWith(element);
     expect(createMarkdownViewer).not.toHaveBeenCalled();
-    expect(html.load).toHaveBeenCalledWith(file, signal);
+    expect(html.load).toHaveBeenCalledWith(file, signal, undefined);
     expect(viewer.noSnip).toBe('Select text and press Ctrl+C to copy it');
     viewer.dispose();
     expect(html.dispose).toHaveBeenCalled();
@@ -329,14 +330,14 @@ describe('viewer registry', () => {
       fileOf(transportStream());
       const file = { path, kind: 'video' } as const;
       expect(await loadWith(file), path).toBe('shown');
-      expect(media.load).toHaveBeenLastCalledWith(file, expect.anything());
+      expect(media.load).toHaveBeenLastCalledWith(file, expect.anything(), undefined);
     }
   });
 
   it('sends a .ts file that reads as text to the text viewer as code (TypeScript), not to the player', async () => {
     fileOf(new TextEncoder().encode('export const answer: number = 42;\n'));
     expect(await loadWith({ path: '/p/app.ts', kind: 'video' })).toBe('shown');
-    expect(text.load).toHaveBeenCalledWith({ path: '/p/app.ts', kind: 'code' }, expect.anything());
+    expect(text.load).toHaveBeenCalledWith({ path: '/p/app.ts', kind: 'code' }, expect.anything(), undefined);
     expect(createMediaViewer).not.toHaveBeenCalled();
   });
 

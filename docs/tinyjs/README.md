@@ -217,6 +217,8 @@ myapp/
                          #   "open" = every window auto-opens them; default off — `tinyjs dev` always has F12),
                          #   browserAccelerators? (true re-enables the engine's own keys —
                          #   Ctrl+F find, Ctrl+R reload…; default suppressed, Windows only),
+                         #   portable? (true or a folder name: if that folder exists beside a built
+                         #   app, its data lives there, not in the user's profile),
                          #   activation? ("regular" default | "accessory" = menu-bar agent: no Dock, starts hidden),
                          #   mainWindow? (false = no main window/WebView at all — tray agents),
                          #   macos?/windows?/linux? (merged on top for that OS),
@@ -790,6 +792,7 @@ const { language, languages, system, region, timeZone } = await tiny.system.loca
 // an array pages with the arrow keys, no args closes it
 tiny.macos.quickLook('/path/to/photo.heic');
 tiny.macos.quickLook([a, b, c]);   tiny.macos.quickLook();
+tiny.macos.quickLook(path, { maxWidth: 640, maxHeight: 480 });  // cap the panel
 
 // screenshot a display (id from screens(); default primary) — png in the
 // temp dir, you own the file. Needs the 'screen' permission;

@@ -21,24 +21,3 @@ export function joinPath(dir: string, name: string): string {
   const sep = dir.includes('\\') ? '\\' : '/';
   return `${dir}${sep}${name}`;
 }
-
-/**
- * A `file://` URL the WebView can load straight from disk. Each path segment is
- * encoded on its own, so `#`, `?` and `%` in names stay part of the path.
- */
-export function fileUrl(path: string): string {
-  const isWindows = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
-  // On Linux a backslash is a valid file-name character, so only Windows paths get converted.
-  const normalized = isWindows ? path.replace(/\\/g, '/') : path;
-  const encode = (value: string): string =>
-    value
-      .split('/')
-      .map((segment, i) => (i === 0 && DRIVE.test(segment) ? segment : encodeURIComponent(segment)))
-      .join('/');
-  if (normalized.startsWith('//')) {
-    // Network path `\\server\share\a.png` becomes `file://server/share/a.png`.
-    return `file://${encode(normalized.slice(2))}`;
-  }
-  const encoded = encode(normalized);
-  return normalized.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
-}

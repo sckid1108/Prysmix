@@ -47,6 +47,8 @@ function byId<T extends HTMLElement>(id: string, type: new () => T): T {
 const viewport = byId('viewport', HTMLElement);
 const splash = byId('splash', HTMLElement);
 const loadingPill = byId('loading', HTMLDivElement);
+/** The pill's estimated percent, for a file that can tell. Hidden from screen readers, so the pill isn't read out at each change. */
+const loadingPercent = byId('loading-percent', HTMLSpanElement);
 const errorCard = byId('error-card', HTMLElement);
 const errorFile = byId('error-file', HTMLElement);
 const errorReason = byId('error-reason', HTMLParagraphElement);
@@ -108,6 +110,8 @@ function updateSnip(name: ViewportState): void {
 function showState(name: ViewportState): void {
   splash.hidden = name !== 'splash';
   loadingPill.hidden = name !== 'loading';
+  // Each file's pill starts plain: a percent comes only from the file loading now.
+  if (name === 'loading') loadingPercent.textContent = '';
   errorCard.hidden = name !== 'error';
   viewport.dataset.state = name;
   updateSnip(name);
@@ -243,7 +247,7 @@ async function openFile(path: string, fromOutside: boolean, checkExists = false)
       const status = await fileStatus(path);
       if (status !== 'ok') throw new ViewerError(status);
     }
-    : undefined);
+    : undefined, (percent) => { loadingPercent.textContent = ` ${String(percent)}%`; });
   if (outcome.status === 'overtaken') return;
   if (outcome.status === 'shown') {
     hud?.prepend(...(outcome.viewer.hudControls ?? []));
@@ -303,17 +307,19 @@ async function pickAndOpen(): Promise<void> {
 
 // --- Popups: About, Keys and Make Default ---
 renderKeyGroups(keyGroups);
-// Make Default: Windows has its Default apps page and a button to it. Until a Linux release ships, Linux
-// has only the file manager's "Open with", so its popup explains that and has no button.
-const onLinux = tiny().system.os() === 'linux';
-const makeDefaultLinux = byId('make-default-linux', HTMLDivElement);
-byId('make-default-windows', HTMLDivElement).hidden = onLinux;
-makeDefaultLinux.hidden = !onLinux;
-byId('make-default-actions', HTMLDivElement).hidden = onLinux;
+// Make Default: Windows has its Default apps page and a button to it. Linux has the file manager's
+// "Open with" and macOS has Finder's Get Info, so their popups explain those steps and have no button.
+const os = tiny().system.os();
+const onWindows = os === 'windows';
+const makeDefaultSteps = byId(`make-default-${os}`, HTMLDivElement);
+for (const each of ['windows', 'linux', 'macos'] as const) {
+  byId(`make-default-${each}`, HTMLDivElement).hidden = each !== os;
+}
+byId('make-default-actions', HTMLDivElement).hidden = !onWindows;
 const popups = {
   about: new Popup(byId('about', HTMLDivElement), byId('about-dialog', HTMLDialogElement), viewport, btnAboutCoffee),
   keys: new Popup(byId('keys', HTMLDivElement), byId('keys-dialog', HTMLDialogElement), viewport, keyGroups),
-  makeDefault: new Popup(byId('make-default', HTMLDivElement), byId('make-default-dialog', HTMLDialogElement), viewport, onLinux ? makeDefaultLinux : btnDefaultApps),
+  makeDefault: new Popup(byId('make-default', HTMLDivElement), byId('make-default-dialog', HTMLDialogElement), viewport, onWindows ? btnDefaultApps : makeDefaultSteps),
 };
 type PopupName = keyof typeof popups;
 

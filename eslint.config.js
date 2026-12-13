@@ -17,7 +17,7 @@ export default tseslint.config(
       'design',
       'tools',
       '.build',
-      // tinyjs v0.78.0's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
+      // tinyjs v0.82.0's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
       'docs/tinyjs',
     ],
   },

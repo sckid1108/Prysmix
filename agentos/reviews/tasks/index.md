@@ -1,5 +1,17 @@
 # Task reviews
 
+- [Review of Release 1.5.1: version and notes, round 1](2026-12-13-release-1-5-1-version-and-notes-round-1-3f9689b0c3cc.md): Passed, with no findings.
+- [Review of tinyjs v0.82.0: pins, credits and portable, round 1](2026-12-13-tinyjs-v0-82-0-pins-credits-and-portable-round-1-958b0bcde540.md): Passed, with no findings.
+- [Review of tinyjs v0.82.0: vendored docs, round 1](2026-12-13-tinyjs-v0-82-0-vendored-docs-round-1-522996f53667.md): Passed, with no findings.
+- [Review of 3D CAD loading percentage, round 2](2026-12-13-3d-cad-loading-percentage-round-2-17f696d3a5ce.md): Passed, with no findings.
+- [Review of 3D CAD loading percentage, round 1](2026-12-13-3d-cad-loading-percentage-round-1-002377b3f890.md): Changes requested, with 1 finding. Sent back to the agent.
+- [Review of Faster file reads: the page reads files itself, round 1](2026-12-13-faster-file-reads-the-page-reads-files-i-round-1-21d3bf16247f.md): Passed, with no findings.
+- [Review of Faster file reads: serve the window from app://, round 1](2026-12-13-faster-file-reads-serve-the-window-from-round-1-14b30711fdfd.md): Passed, with no findings.
+- [Review of Faster file reads: PDFs read in pieces, round 1](2026-12-13-faster-file-reads-pdfs-read-in-pieces-round-1-782c831bdd99.md): Passed, with no findings.
+- [Review of tinyjs v0.80.0: pins and credits, round 1](2026-12-06-tinyjs-v0-80-0-pins-and-credits-round-1-5c3af0.md): Passed, with no findings.
+- [Review of tinyjs v0.80.0: vendored docs, round 1](2026-12-06-tinyjs-v0-80-0-vendored-docs-round-1-494153.md): Passed, with no findings.
+- [Review of Make Default and Open with on macOS, round 1](2026-12-06-make-default-and-open-with-on-macos-round-1-6c84a3.md): Passed, with no findings.
+- [Review of Publish tests: no git transport between repositories, round 1](2026-12-06-publish-tests-no-git-transport-between-r-round-1-e15542.md): Passed, with no findings.
 - [Review of Release 1.5.0: version and guide, round 1](2026-12-05-release-1-5-0-version-and-guide-round-1-d99f7b.md): Passed, with no findings.
 - [Review of Publish script and hygiene tests, round 1](2026-12-04-publish-script-and-hygiene-tests-round-1-78317f.md): Passed, with no findings.
 - [Review of Release workflow on GitHub, round 2](2026-12-04-release-workflow-on-github-round-2-f61deb.md): Passed, with no findings.

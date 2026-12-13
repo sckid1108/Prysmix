@@ -4,6 +4,166 @@ All notable changes to tinyjs. Versions are git tags (`vX.Y.Z`); a tag push
 builds and publishes the release. The rendered version of this file lives at
 https://tinyjs.app/changelog.
 
+## 0.82.0 — 2026-12-11
+
+- **`"portable"` in tinyjs.json: an app can keep its data in a folder of
+  its own.** If the folder exists when a built app starts, its webview
+  storage, `store.json`, cache and logs all go there instead of the user's
+  profile: `data` in the exe's folder on Windows, `<title> Data` beside the
+  `.app` on macOS or beside the app's folder on Linux, or a name you
+  choose. No folder, no change, so one build works both ways. Existing data
+  isn't moved, and logins and `secrets` may not follow the folder to
+  another computer. On Windows and Linux a portable copy runs alongside an
+  installed one and doesn't register links or file types (nor a Start Menu
+  shortcut on Windows, nor a `.desktop` entry on Linux). Docs:
+  [portable apps](https://tinyjs.app/docs/portable-apps).
+- **Fix: double-clicking a `data-tiny-drag` region selected the page's
+  text.** The double-click zoomed the window as it should, but the
+  webview's own double/triple-click selection still ran, and from a
+  `user-select: none` titlebar it selected the text beside it. Drag
+  regions now cancel it; buttons, inputs and `data-tiny-nodrag` children
+  inside them are unchanged.
+
+## 0.81.1 — 2026-12-07
+
+- **Fix (macOS): built apps with `"pageOrigin": "file"` (the default)
+  opened to a blank window.** 0.81.0 turned on file:// access only once the
+  page path was known, but the main webview was built before it was set, so
+  WebKit refused the page's `crossorigin` module scripts. `tinyjs dev` loads
+  over http and was unaffected. Rebuild and re-release apps built with
+  0.81.0.
+
+## 0.81.0 — 2026-12-06
+
+Security hardening across the runtime, the three launchers, the CLI, the
+installers and the release workflow, from a full review. Verified on macOS,
+Windows and Linux (TODO-verify.md lists every check).
+
+- **Breaking: a slow `onNavigate` now blocks the navigation.** Once a
+  backend exports `onNavigate`, an ask it hasn't answered after about
+  400 ms is denied, for `http(s)` as for every other scheme. Before, a slow
+  answer let an `http(s)` load go ahead. Without an `onNavigate`, `http(s)`
+  loads are unchanged. Docs:
+  [site wrappers](https://tinyjs.app/docs/site-wrappers#navigation).
+- **Breaking (Windows): a project whose path contains `& % ! ^ " < > |`
+  can't build a TypeScript backend.** The CLI refuses to hand such a path
+  to esbuild/npm through `cmd`, where those characters are not safe.
+- **Calls from a page carry the origin the launcher saw, nothing else.**
+  On Windows a page could post a message shaped to look like it came from
+  another origin; every window, main and secondary, now goes through the
+  same check, and a page can't add an origin of its own.
+- **Remote `"url"` wrappers ask before every download** (`TINYJS_DOWNLOADS`
+  defaults to `ask` for them).
+- **`popups: "window"` popups get no `tiny` client.** A third-party page
+  opened that way can't reach `window.tiny` or receive the app's events.
+- **Local files from `app://`:** `/__tiny/file/` refuses anything outside
+  `readAccess`, including UNC, device (`\\?\`, `\\.\`) and alternate-data-
+  stream paths on Windows, and serves what it does allow with `nosniff` and
+  a sandboxing CSP. The same headers go on the Linux media proxy, which now
+  refuses `file://` targets and cross-origin frames.
+- **`tiny.files`:** Windows device names (`CON`, `COM1`, `LPT¹`…) are
+  refused, a window can hold at most 256 open handles, a file can't be moved
+  while it is open for writing, and deep `mkdir` chains are capped.
+- **Windows:** `search:` links are blocked in `shell.open` like
+  `search-ms:`; the clipboard-read permission is granted only to the app's
+  own pages (third-party windows still prompt); `WebView2Loader.dll` is
+  never loaded from the app or working folder; the single-instance pipe
+  refuses a pipe held by another user; `WebView2.h` is checksum-pinned in
+  `setup.ps1`.
+- **Linux:** clipboard images, thumbnails and screen captures are written
+  to a private temp folder (0700, files 0600) that is removed on quit; the
+  IPC socket refuses a socket owned by someone else; hotkeys, `playSound`,
+  `say` and `spotlight` refuse arguments that look like options. One
+  message between backend and launcher is capped at 16 MiB, as on macOS:
+  a bigger backend result now ends the app, so pass large data as a file.
+- **Linux: autostart and URL-scheme entries launch from any folder.** An
+  app whose path contained `"`, `$`, `` ` `` or `\` wrote a `.desktop`
+  entry GLib couldn't read, so login items and `myapp://` links never
+  started it.
+- **macOS updates check the signer.** A Developer ID signed app only
+  accepts an update signed by the same Team ID for the same bundle ID.
+- **`tinyjs build` / `publish`:** `name`, `title` and `backend` can't be
+  options or reach outside the project, symlinks in `src/` are refused,
+  `.env` and `.npmrc` are left out of root-backend builds, and built apps
+  always run with `isDev: false`.
+- **Installers:** `install` and `install.ps1` reject an unsafe
+  `TINYJS_VERSION` or `TINYJS_HOME` (`/`, your home folder, a git repo, or
+  on Windows a relative path) before downloading anything, and
+  `install.ps1` no longer reads `TINYJS_INSTALL_ZIP`.
+- **Fix: `install` and `setup.sh` on Ubuntu 22.04 and Debian 12.** Their
+  default awk (mawk) made every genuine download fail the checksum check;
+  `setup.sh` then died instead of building tjs from source.
+- **Release builds:** the workflow runs with read-only permissions except
+  for the publish step, and tagged builds compile tjs fresh instead of
+  using a cache.
+
+## 0.80.0 — 2026-12-04
+
+- **`tiny.files`: the browser's File System API, on real files** (#128).
+  Pages get `FileSystemFileHandle`, `FileSystemDirectoryHandle`,
+  `createWritable()`, `createSyncAccessHandle()` in Workers,
+  `showOpenFilePicker` / `showSaveFilePicker` / `showDirectoryPicker` and
+  `FileSystemObserver`, but the files are ordinary files on disk, and reads
+  and writes go straight through the app, not through the backend. The page
+  reaches only what it was given: the app's own folder
+  (`tiny.files.getDirectory()`), what the user picks or drops, and what the
+  backend grants with `app.files.grant(win, path, opts)`. Access belongs to
+  one window and ends when its page reloads, navigates or closes. Symlinks
+  are never followed out of a granted folder, and a read-only grant asks
+  the user before it becomes read-write. Needs
+  [`"pageOrigin": "app"`](https://tinyjs.app/docs/config#pageOrigin); on
+  Linux, writes need WebKitGTK 2.40 or newer. Docs:
+  [files](https://tinyjs.app/docs/files). What it makes possible:
+  - **Databases in the page:** the official SQLite WASM build, unmodified
+    on its `opfs-sahpool` storage after `tiny.files.install()`, and PGlite
+    (Postgres, with pgvector) through a
+    [140-line adapter](https://tinyjs.app/docs/files#pglite). Both keep
+    every committed row when the app is killed mid-write.
+  - **Save in place:** "Save" writes back to the file the user opened
+    (`showSaveFilePicker` + `createWritable()`, as browser-fs-access does),
+    replacing it atomically.
+  - **Big files without loading them:** `getFile({ lazy: true })` reads
+    only the ranges asked for, for log and hex viewers, archive readers or
+    Parquet/CSV queried in DuckDB-WASM; `fileHandle.url()` gives `<video>`
+    and `<audio>` a URL they can seek in.
+  - **Writing straight to disk:** a download through
+    `response.body.pipeTo(await h.createWritable())`, a WebCodecs recording,
+    a long audio capture appended from a Worker.
+  - **AI models and other big assets** (transformers.js, WebLLM, ONNX
+    weights) kept as files in the app's folder instead of IndexedDB.
+  - **Folders of files:** notes vaults, editors, photo and media managers.
+    `list({ recursive: true, stat: true })` gets a whole tree with sizes and
+    dates in one call, and `FileSystemObserver` reports what changes outside
+    the app while it's open.
+  - **Games:** save files, mod folders and asset packs.
+
+  The new example, [Lookalike](https://github.com/tarwin/tinyjsapp-examples/tree/main/lookalike),
+  puts several of these together: a photo library with "more like this",
+  colour search and a near-duplicate finder on Postgres + pgvector in the
+  page.
+- **`tinyjs dev` warns when a backend `api` function can never be called**
+  because a built-in call has the same name (`log`, `fetch`,
+  `dialog.openFile`, …). The built-in always won, silently; now each clash
+  is printed at startup.
+
+## 0.79.1 — 2026-12-03
+
+- **Windows: the main window opens centred** (#125), as on macOS and Linux.
+  It used to open wherever Windows cascades new windows, often the top-left
+  corner, and calling `app.center()` at startup made it visibly jump. It now
+  appears in place on the screen Windows opens it on, and nothing is drawn
+  until it's there. `rememberWindows` still restores the saved spot instead.
+
+## 0.79.0 — 2026-12-03
+
+- **`tiny.macos.quickLook(paths, { maxWidth, maxHeight })` caps the Quick
+  Look panel** (#127). The panel sizes itself to each file, so a large image
+  could fill most of the screen. With a cap, in points, it is scaled down to
+  fit and keeps its shape, including when the arrow keys move to the next
+  file. Each option is optional and lasts until the next `quickLook()` call.
+  Full screen is never capped. Same options on `app.macos.quickLook` in the
+  backend.
+
 ## 0.78.0 — 2026-11-30
 
 - **`"pageOrigin": "app"` serves the app's pages from `app://localhost/`**

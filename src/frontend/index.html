@@ -14,7 +14,7 @@
       <p>Drop a file here or press <kbd>Ctrl+O</kbd> to open.</p>
     </section>
 
-    <div id="loading" class="glass pill" role="status" hidden>Loading…</div>
+    <div id="loading" class="glass pill" role="status" hidden>Loading…<span id="loading-percent" aria-hidden="true"></span></div>
 
     <section id="error-card" class="card glass" role="alert" hidden>
       <small id="error-file" class="eyebrow"></small>
@@ -47,7 +47,7 @@
       <div class="brand">
         <img src="./assets/Icon.jpg" alt="" />
         <div>
-          <small class="eyebrow">VERSION 1.5.0</small>
+          <small class="eyebrow">VERSION 1.5.1</small>
           <h1 id="about-name">Prysmix</h1>
           <p>Built by Tenuvah Designs</p>
         </div>
@@ -119,6 +119,10 @@
         <div id="make-default-linux" tabindex="0" role="region" aria-label="Make Prysmix the default" hidden>
           <h2>Start from a file</h2>
           <p>In your file manager, right-click the file and select Open with, then Set as default. Select Prysmix.</p>
+        </div>
+        <div id="make-default-macos" tabindex="0" role="region" aria-label="Make Prysmix the default" hidden>
+          <h2>Start from a file</h2>
+          <p>In Finder, select a file of that kind and choose File, then Get Info. Under Open with, choose Prysmix, then click Change All.</p>
         </div>
       </section>
       <div id="make-default-actions" class="actions" hidden>

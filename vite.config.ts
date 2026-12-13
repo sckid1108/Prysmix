@@ -23,7 +23,8 @@ export default defineConfig(({ mode }) =>
       }
     : {
         root: fromRoot('./src/frontend'),
-        base: './',
+        // tinyjs serves the built app at app://localhost/ (tinyjs.json "pageOrigin": "app"), so assets are found from its root.
+        base: '/',
         publicDir: false,
         build: {
           outDir: fromRoot('./dist'),

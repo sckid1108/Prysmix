@@ -14,6 +14,18 @@ import { decodeBase64 } from './bytes';
 /** Why `readFileBytes` rejects, as its error's message. Any other failure keeps the runtime's own error. */
 export type ReadFileError = 'not-found' | 'no-permission';
 
+/**
+ * System error codes, as txiki.js puts them on `error.code` and tiny.files on
+ * `error.errno`, and the `ReadFileError` each means.
+ */
+export const READ_ERROR_CODES: Readonly<Record<string, ReadFileError>> = {
+  ENOENT: 'not-found',
+  ENOTDIR: 'not-found',
+  EISDIR: 'not-found',
+  EACCES: 'no-permission',
+  EPERM: 'no-permission',
+};
+
 /** Whether a file can be opened: 'ok', or why not. */
 export type FileStatus = 'ok' | ReadFileError;
 
@@ -40,6 +52,18 @@ export interface BackendApi {
    * frontend calls `readFileBytes` below, which decodes them.
    */
   readFileBytes(args: { path: string }): Promise<string>;
+  /**
+   * Up to `length` of the file's bytes from `offset`, base64-encoded as `readFileBytes`
+   * has them: fewer near the end of the file, none past it. Only that range is read.
+   * Rejects as `readFileBytes` does.
+   */
+  readFileRange(args: { path: string; offset: number; length: number }): Promise<string>;
+  /**
+   * Lets the calling window read the file at `path` itself, read-only: a token the
+   * page opens with `tiny.files.fromGrant`. Rejects as `readFileBytes` does. tinyjs
+   * passes its app handle and the call's meta after the page's params.
+   */
+  grantFileRead(args: { path: string }, app: { files: TinyAppFiles }, meta: TinyApiMeta): Promise<string>;
   /** The files the running release can show in the file's folder, as full paths, in natural order. */
   listSiblingFiles(args: { path: string }): Promise<string[]>;
   /**
@@ -144,10 +168,56 @@ export interface TinyFrontend {
     /** The OS the app runs on. Synchronous. */
     os(): 'macos' | 'windows' | 'linux';
   };
+  /**
+   * A URL the page can load the file at `path` from, escaped for every OS. With
+   * "pageOrigin": "app", it's `app://localhost/__tiny/file/…`, served by tinyjs with byte ranges.
+   */
+  fileURL(path: string): string;
+  /**
+   * The browser's File System API on real files, read straight through tinyjs's
+   * launcher. Missing where tinyjs doesn't give it (the browser tests' mock), and
+   * throws NotSupportedError on a page not served from app://localhost/ (tinyjs dev).
+   */
+  files?: TinyFiles;
   /** Closes every window and ends the app. */
   quit(): void;
   /** Writes one line to the app's log. tinyjs sends only `msg` (docs/tinyjs/runtime/tiny.js): other arguments are lost. */
   log(msg: string): Promise<unknown>;
+}
+
+/**
+ * The part of `tiny.files` Prysmix uses. Its failures are DOMExceptions with the
+ * system's code on `.errno`, such as a NotFoundError with errno 'ENOENT'.
+ */
+export interface TinyFiles {
+  /** A token from the backend's `app.files.grant`, opened as a handle. */
+  fromGrant(token: string): Promise<TinyFileHandle | { readonly kind: 'directory' }>;
+}
+
+export interface TinyFileHandle {
+  readonly kind: 'file';
+  /** A File-shaped view of the file that reads only the ranges asked for. */
+  getFile(opts: { lazy: true }): Promise<TinyLazyFile>;
+}
+
+export interface TinyLazyFile {
+  /** In bytes, when the file was opened. */
+  readonly size: number;
+  /** Bytes [start, end), clamped to the file: past the end is empty. Reads nothing yet. */
+  slice(start: number, end: number): TinyLazyFile;
+  arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+/** The part of tinyjs's backend `app.files` Prysmix uses. */
+export interface TinyAppFiles {
+  /** A token the window opens the file with. Rejects with "files: can't grant <path>: <code>". */
+  grant(win: string, path: string, opts: { kind: 'file'; mode: 'read' }): Promise<string>;
+}
+
+/** What tinyjs passes a backend call after its app handle. */
+export interface TinyApiMeta {
+  /** The window the call came from. */
+  window: string;
 }
 
 export interface TjsDirEntry {
@@ -164,6 +234,8 @@ export interface TjsStat {
 }
 
 export interface TjsFileHandle {
+  /** Reads into `buffer` from `position` in the file: the bytes read, or null at the end of the file. */
+  read(buffer: Uint8Array, position: number): Promise<number | null>;
   close(): Promise<void>;
 }
 
@@ -204,14 +276,92 @@ export function tiny(): TinyFrontend {
   return bridge;
 }
 
-/** A file's bytes, read by the backend and carried across the bridge as base64. */
+/** The URL a picture or media element loads the file at `path` from, as tinyjs gives it. */
+export function fileUrl(path: string): string {
+  return tiny().fileURL(path);
+}
+
+/**
+ * Whether this page reads files itself through `tiny.files`: unknown until the first
+ * try, then false for the rest of the page once tinyjs says it can't (under tinyjs
+ * dev), so later reads go straight to the backend.
+ */
+let directReads: boolean | undefined;
+
+/** A failure of `tiny.files` as callers know it: a `ReadFileError` where its code means one. */
+function asReadFailure(err: unknown): unknown {
+  const code = (err as { errno?: unknown } | null)?.errno;
+  const reason = typeof code === 'string' && Object.hasOwn(READ_ERROR_CODES, code) ? READ_ERROR_CODES[code] : undefined;
+  return reason ? new Error(reason) : err;
+}
+
+/** The bytes of a lazy file, or of a slice of it, failing as `readFileBytes` does. */
+async function readLazy(file: TinyLazyFile): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await file.arrayBuffer());
+  } catch (err) {
+    throw asReadFailure(err);
+  }
+}
+
+/**
+ * The file at `path`, opened for the page to read itself (read-only, through a grant
+ * from the backend), reading none of it yet. Null where tinyjs can't give the page
+ * its files, for the caller to ask the backend instead.
+ */
+async function openDirect(path: string): Promise<TinyLazyFile | null> {
+  const files = tiny().files;
+  if (!files || directReads === false) return null;
+  try {
+    const handle = await files.fromGrant(await tiny().api.call('grantFileRead', { path }));
+    if (handle.kind !== 'file') throw new Error('not-found');
+    const file = await handle.getFile({ lazy: true });
+    directReads = true;
+    return file;
+  } catch (err) {
+    if ((err as { name?: unknown } | null)?.name === 'NotSupportedError') {
+      directReads = false;
+      return null;
+    }
+    throw asReadFailure(err);
+  }
+}
+
+/**
+ * A file's bytes. The page reads them itself where tinyjs lets it, else the backend
+ * reads them and carries them across the bridge as base64.
+ */
 export async function readFileBytes(path: string): Promise<Uint8Array> {
+  const file = await openDirect(path);
+  if (file) return readLazy(file);
   return decodeBase64(await tiny().api.call('readFileBytes', { path }));
 }
 
 /** A file's size in bytes, without reading it. Rejects as `readFileBytes` does. */
 export function fileSize(path: string): Promise<number> {
   return tiny().api.call('fileSize', { path });
+}
+
+/** A file read a piece at a time, as large documents are, rather than whole. */
+export interface FileSource {
+  /** In bytes, when the file was opened. */
+  readonly size: number;
+  /** Up to `length` bytes from `offset`: fewer near the end, none past it. Rejects as `readFileBytes` does. */
+  read(offset: number, length: number): Promise<Uint8Array>;
+}
+
+/**
+ * Opens a file to be read in pieces, reading none of it yet: by the page itself where
+ * tinyjs lets it, else by the backend. Rejects as `readFileBytes` does.
+ */
+export async function openFileSource(path: string): Promise<FileSource> {
+  const file = await openDirect(path);
+  if (file) return { size: file.size, read: (offset, length) => readLazy(file.slice(offset, offset + length)) };
+  const size = await fileSize(path);
+  return {
+    size,
+    read: async (offset, length) => decodeBase64(await tiny().api.call('readFileRange', { path, offset, length })),
+  };
 }
 
 /** The backend runtime. Throws if Prysmix isn't running inside txiki.js (or a mock). */

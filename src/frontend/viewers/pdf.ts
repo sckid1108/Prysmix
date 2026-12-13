@@ -1,11 +1,11 @@
 import './pdf.css';
-import { fileSize, readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { type FileSource, openFileSource, readFileErrorOf } from '../../shared/bridge';
 import { type Cancellable, openPdf, type PdfDocument, type PdfLoading, type PdfPage } from '../documents/pdfjs';
 import { type SnapRect, type Viewer, ViewerError } from './types';
 import { wheelFactor } from './zoom';
 
-/** PDFs over 200 MB get the "too large" card (spec/requirements/documents). */
-export const MAX_PDF_BYTES = 200 * 1024 * 1024;
+/** PDFs over 1 GB get the "too large" card (spec/requirements/documents). They're read in pieces, so needn't fit in memory whole. */
+export const MAX_PDF_BYTES = 1024 * 1024 * 1024;
 
 /** The zoom levels zoom in and out step through, as scales where 1 is 100%. */
 export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4] as const;
@@ -20,12 +20,12 @@ export const MAX_CANVAS_PIXELS = 4096 * 4096;
 
 /** Where the viewer gets the file and opens it. Unit tests pass their own. */
 export interface PdfDeps {
-  fileSize(path: string): Promise<number>;
-  readBytes(path: string): Promise<Uint8Array>;
-  open(bytes: Uint8Array): PdfLoading;
+  /** The file, to be read in pieces: opening it reads none of it. */
+  openSource(path: string): Promise<FileSource>;
+  open(source: FileSource): PdfLoading;
 }
 
-const DEFAULT_DEPS: PdfDeps = { fileSize, readBytes: readFileBytes, open: (bytes) => openPdf(bytes) };
+const DEFAULT_DEPS: PdfDeps = { openSource: openFileSource, open: (source) => openPdf(source) };
 
 /** The PDF viewer, with the zoom and pages its toolbar and keys drive. */
 export interface PdfViewer extends Viewer {
@@ -367,18 +367,14 @@ export function createPdfViewer(host: HTMLElement, deps: PdfDeps = DEFAULT_DEPS)
     get pageCount() { return slots.length; },
 
     async load(file, signal) {
-      const bytes = await (async () => {
-        const total = await deps.fileSize(file.path);
-        signal.throwIfAborted();
-        if (total > MAX_PDF_BYTES) throw new ViewerError('too-large');
-        return deps.readBytes(file.path);
-      })().catch((err: unknown) => {
+      const source = await deps.openSource(file.path).catch((err: unknown) => {
         signal.throwIfAborted();
         throw asViewerError(err);
       });
       signal.throwIfAborted();
+      if (source.size > MAX_PDF_BYTES) throw new ViewerError('too-large');
 
-      loading = deps.open(bytes);
+      loading = deps.open(source);
       const stop = (): void => { destroyDocument(); };
       signal.addEventListener('abort', stop, { once: true });
       try {

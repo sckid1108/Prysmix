@@ -8,7 +8,7 @@ serves:
 - spec/goals/simple-for-anyone
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T11:34:12Z'
+  at: '2026-12-13T21:43:49Z'
 verified:
 - by: human:owner
   at: '2026-12-02T20:28:05Z'
@@ -20,6 +20,8 @@ verified:
   at: '2026-12-04T00:56:24Z'
 - by: human:owner
   at: '2026-12-04T11:34:19Z'
+- by: human:owner
+  at: '2026-12-13T21:45:18Z'
 ---
 
 # Opening files and navigation
@@ -61,7 +63,7 @@ While a file is shown, Prysmix watches its folder (that folder only, not sub-fol
 
 ## While a file loads
 
-- The title becomes `Prysmix — <file name>` at once, and the loading pill shows until the file is on screen.
+- The title becomes `Prysmix — <file name>` at once, and the loading pill shows until the file is on screen. For a 3D CAD file, the pill adds an estimated percentage after the first second (`spec/requirements/models-3d`).
 - The previous file's view is closed and its memory freed before the next one loads.
 - If the user opens or steps to another file before the first has finished loading, the first is abandoned: only the newest request ever reaches the screen.
 

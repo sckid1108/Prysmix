@@ -17,7 +17,7 @@
   };
   // tiny.clipboard.onChange starts a watch only if this page hasn't one.
   let clipWatching = false;
-  const handlers = {};
+  const handlers = Object.create(null);
   // tiny.app.onBeforeQuit handlers, and the answer to the bridge's ask:
   // ack at once (the bridge counts an unacked ask as "page gone" after 2s),
   // then run them in order; the first false cancels the quit. A handler
@@ -776,7 +776,8 @@
       // rejects with the script error. Uses the 'automation' permission.
       applescript: (source) => call('macos.applescript', { source }),
       // Quick Look panel for path(s); quickLook() closes it.
-      quickLook: (paths) => call('macos.quickLook', { paths }),
+      // opts: { maxWidth, maxHeight } caps the panel, in points.
+      quickLook: (paths, opts) => call('macos.quickLook', { paths, opts }),
       // On-device OCR -> { text, blocks: [{ text, confidence, box }] }
       // (box normalized 0..1, top-left origin).
       ocr: (path) => call('macos.ocr', { path }),
@@ -833,6 +834,12 @@
       confirm: async (message, opts) => call('dialog.confirm', { message, ...dialogOpts('confirm', opts, 'detail') }), // true | false
       prompt: async (message, opts) => call('dialog.prompt', { message, ...dialogOpts('prompt', opts) }),   // string | null
     },
+
+    // The browser's File System API on real files (#128): the app's own
+    // folder, pickers, drops, backend grants; sync handles in Workers. The
+    // code is runtime/tiny-files.js, which gen-client puts in front of this
+    // file (the launcher also serves it to Workers as /__tiny/files.js).
+    files: typeof __tinyFilesMake === 'function' ? __tinyFilesMake(call) : undefined,
 
     // System theme; also 'sleep'/'wake' events via tiny.api.on.
     theme: {
@@ -1080,7 +1087,7 @@
     // must not make forEach skip the next one. And one handler's mistake must
     // not silence the rest (the backend's fire() works the same way): report
     // it as an uncaught error — it still shows in the console — and go on.
-    (handlers[msg.event] || []).slice().forEach((fn) => {
+    (Object.hasOwn(handlers, msg.event) ? handlers[msg.event] : []).slice().forEach((fn) => {
       try { fn(msg.data); }
       catch (e) {
         if (typeof reportError === 'function') reportError(e);
@@ -1294,6 +1301,10 @@
     if (e.button !== 0) return;
     if (!e.target.closest('[data-tiny-drag]')) return;
     if (e.target.closest('button, a, input, textarea, select, [contenteditable], [data-tiny-nodrag]')) return;
+    // A titlebar click selects nothing: without this the webview's own
+    // double/triple click still runs, and from a user-select:none bar it
+    // selects the page's text next to it.
+    if (e.detail >= 2) e.preventDefault();
     if (e.detail === 2) call('win.zoom');
     else call('win.startDrag');
   });
@@ -1370,7 +1381,12 @@
   // so Web Audio can tap them (the server answers ACAO app://localhost).
   (() => {
     let base = null;
-    try { if (location.protocol === 'app:') base = window.__TINY_MEDIA_BASE || null; } catch {}
+    try {
+      if (location.protocol === 'app:') {
+        base = window.__TINY_MEDIA_BASE || null;
+        try { delete window.__TINY_MEDIA_BASE; } catch {}
+      }
+    } catch {}
     if (!base) return;
     const isMedia = (el) => el instanceof HTMLMediaElement || el instanceof HTMLSourceElement;
     const toLoopback = (v) => {

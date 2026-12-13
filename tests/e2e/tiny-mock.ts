@@ -7,6 +7,27 @@ import type { BackendEvents, Menu } from '../../src/shared/bridge';
  */
 export const FIRST_RUN_VIEWPORT = { width: 1024, height: 768 } as const;
 
+/**
+ * What the mock's `tiny.fileURL` returns: the `file://` URL tinyjs gives a page served
+ * from file://. Each path segment is encoded on its own, so `#`, `?` and `%` in names
+ * stay part of the path. The page runs this very function, so it uses nothing outside it.
+ */
+export function fileUrl(path: string): string {
+  const drive = /^[A-Za-z]:$/;
+  const isWindows = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\');
+  // On Linux a backslash is a valid file-name character, so only Windows paths get converted.
+  const normalized = isWindows ? path.replace(/\\/g, '/') : path;
+  const encode = (value: string): string =>
+    value
+      .split('/')
+      .map((segment, i) => (i === 0 && drive.test(segment) ? segment : encodeURIComponent(segment)))
+      .join('/');
+  // Network path `\\server\share\a.png` becomes `file://server/share/a.png`.
+  if (normalized.startsWith('//')) return `file://${encode(normalized.slice(2))}`;
+  const encoded = encode(normalized);
+  return normalized.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
+}
+
 /** Where the mock keeps its store, so it lasts across a reload as tinyjs's store lasts across launches. */
 const STORE_KEY = '__tinyStore';
 
@@ -42,7 +63,7 @@ export interface TinyMockOptions {
   siblings?: string[] | Record<string, string[]>;
   /** What `listFolder` returns for each folder. Any other path rejects, as a file does. */
   folders?: Record<string, string[]>;
-  /** Paths that are gone: `fileStatus` says 'not-found', and `readFileBytes` rejects with it. */
+  /** Paths that are gone: `fileStatus` says 'not-found', and `readFileBytes` and `readFileRange` reject with it. */
   missing?: string[];
   /** Paths that are there but can't be read: 'no-permission', as for `missing`. */
   unreadable?: string[];
@@ -67,6 +88,8 @@ interface MockControls {
   __tinyOpenFiles: (paths: string[]) => void;
   __tinyReleaseRecent: () => void;
   __tinyFolderChanged: (change: BackendEvents['folder-changed']) => void;
+  /** `fileUrl`, put on the page for the mock's `tiny.fileURL`. */
+  __tinyFileUrl: typeof fileUrl;
 }
 
 /**
@@ -75,6 +98,7 @@ interface MockControls {
  * from `options` and is kept across reloads of the page, like a second launch.
  */
 export async function installTinyMock(page: Page, options: TinyMockOptions = {}): Promise<void> {
+  await page.addInitScript({ content: `window.__tinyFileUrl = ${fileUrl.toString()};` });
   await page.addInitScript(({ opts, storeKey }: { opts: TinyMockOptions; storeKey: string }) => {
     const calls: TinyCalls = {
       menus: [], titles: [], opened: [], logs: [], sizes: [], minSizes: [], storeWrites: [], centred: 0, quits: 0, backend: [],
@@ -99,6 +123,10 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
     };
     // tinyjs rejects a page's api.call with the backend error's message, a plain string.
     const fail = (reason: string): Promise<never> => Promise.reject(reason); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+    const noBytes = (args: unknown): string | Promise<never> => {
+      const status = statusOf(pathOf(args));
+      return status === 'ok' ? '' : fail(status);
+    };
     // The backend's launch queue: handed out once, as src/backend/main.ts does.
     let launchQueue = [...(opts.launchFiles ?? [])];
     let releaseRecent: () => void = () => undefined;
@@ -127,11 +155,9 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
         const status = statusOf(pathOf(args));
         return status === 'ok' ? (opts.sizes?.[pathOf(args)] ?? 0) : fail(status);
       },
-      // The bytes as base64, as the backend sends them: none here.
-      readFileBytes: (args) => {
-        const status = statusOf(pathOf(args));
-        return status === 'ok' ? '' : fail(status);
-      },
+      // The bytes as base64, as the backend sends them: none here, so any range of them is none too.
+      readFileBytes: noBytes,
+      readFileRange: noBytes,
       // Every folder can be watched here: a test sends its changes with pushFolderChange.
       watchFolder: () => true,
     };
@@ -144,7 +170,7 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
       (eventHandlers.get(event) ?? []).forEach((handler) => { handler(data); });
     };
 
-    const controls: MockControls = {
+    const controls: Omit<MockControls, '__tinyFileUrl'> = {
       __tinyCalls: calls,
       __tinyMenu: (id) => { onMenu(id); },
       __tinyDrop: (paths) => { onDrop(paths); },
@@ -204,6 +230,7 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
         clipboard: { write: () => Promise.resolve() },
         app: { shell: { open: (target: string) => { calls.opened.push(target); } } },
         system: { os: () => opts.os ?? 'windows' },
+        fileURL: (path: string) => (window as unknown as MockControls).__tinyFileUrl(path),
         quit: () => { calls.quits += 1; },
         log: (msg: string) => {
           calls.logs.push(msg);

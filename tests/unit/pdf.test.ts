@@ -1,13 +1,16 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { GlobalWorkerOptions } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { GlobalWorkerOptions, PDFDataRangeTransport } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { BundledData, type Cancellable, openPdf, type PdfDocument, type PdfLoading, type PdfPage } from '../../src/frontend/documents/pdfjs';
-import { createPdfViewer, fitWidthScale, MAX_PDF_BYTES, pageInView, type PdfDeps, stepZoom, ZOOM_STEPS } from '../../src/frontend/viewers/pdf';
+import { createPdfViewer, fitWidthScale, pageInView, type PdfDeps, stepZoom, ZOOM_STEPS } from '../../src/frontend/viewers/pdf';
 import { ViewerError } from '../../src/frontend/viewers/types';
+import type { FileSource } from '../../src/shared/bridge';
 
 const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(`../fixtures/documents/${name}`, import.meta.url)));
 const FILE = { path: 'C:\\Docs\\manual.pdf', kind: 'pdf' } as const;
+const MB = 1024 * 1024;
+const GB = 1024 * MB;
 /** A Letter page at 100%: 612 x 792 points, at 4/3 CSS pixels each. */
 const PAGE = { width: 816, height: 1056 };
 
@@ -225,15 +228,15 @@ function setUp(opened: Promise<PdfDocument>, size = 1000) {
   const doc = new FakeDocument();
   const host = doc.createElement('div');
   const destroy = vi.fn(() => Promise.resolve());
+  const read = vi.fn<FileSource['read']>(() => Promise.resolve(new Uint8Array(0)));
   const deps = {
-    fileSize: vi.fn<PdfDeps['fileSize']>(() => Promise.resolve(size)),
-    readBytes: vi.fn<PdfDeps['readBytes']>(() => Promise.resolve(new Uint8Array(size))),
+    openSource: vi.fn<PdfDeps['openSource']>(() => Promise.resolve({ size, read })),
     open: vi.fn<PdfDeps['open']>((): PdfLoading => ({ promise: opened, destroy })),
   } satisfies PdfDeps;
   const viewer = createPdfViewer(host as unknown as HTMLElement, deps);
   const column = (): FakeElement | undefined => host.children.find((c) => c.className === 'pdf-pages');
   const pageElements = (): FakeElement[] => column()?.children ?? [];
-  return { doc, host, deps, destroy, viewer, column, pageElements };
+  return { doc, host, deps, read, destroy, viewer, column, pageElements };
 }
 
 const never = (): AbortSignal => new AbortController().signal;
@@ -241,14 +244,13 @@ const never = (): AbortSignal => new AbortController().signal;
 const settle = async (): Promise<void> => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
 describe('the PDF viewer opening a file', () => {
-  it('checks the size, reads the file, and lays out every page in a column, fitted to the width', async () => {
+  it('opens the file to be read in pieces, hands it to pdf.js, and lays out every page in a column, fitted to the width', async () => {
     const { pdf } = fakeDocument(3);
     const { host, deps, viewer, column, pageElements } = setUp(Promise.resolve(pdf));
     await viewer.load(FILE, never());
 
-    expect(deps.fileSize).toHaveBeenCalledWith(FILE.path);
-    expect(deps.readBytes).toHaveBeenCalledWith(FILE.path);
-    expect(deps.open).toHaveBeenCalledWith(await deps.readBytes.mock.results[0]?.value);
+    expect(deps.openSource).toHaveBeenCalledWith(FILE.path);
+    expect(deps.open).toHaveBeenCalledWith(await deps.openSource.mock.results[0]?.value);
     expect(host.classes.has('pdf')).toBe(true);
     expect(column()?.attrs.get('aria-label')).toBe('PDF pages');
     expect(viewer.pageCount).toBe(3);
@@ -539,17 +541,29 @@ describe('the PDF viewer refusing a file', () => {
     await expect(noPages.load(FILE, never())).rejects.toMatchObject({ reason: 'damaged' });
   });
 
-  it('gives the too-large card past 200 MB, without reading the file', async () => {
-    const { viewer, deps } = setUp(Promise.resolve(fakeDocument(1).pdf), MAX_PDF_BYTES + 1);
+  it('gives the too-large card past 1 GB, without reading the file', async () => {
+    const { viewer, deps, read } = setUp(Promise.resolve(fakeDocument(1).pdf), GB + 1);
     await expect(viewer.load(FILE, never())).rejects.toMatchObject({ reason: 'too-large' });
-    expect(deps.readBytes).not.toHaveBeenCalled();
     expect(deps.open).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  // 300 MB is past the old 200 MB limit: the owner's test book is 305.7 MB.
+  it.each([['300 MB', 300 * MB], ['exactly 1 GB', GB]])('opens a PDF of %s', async (_, size) => {
+    const { viewer, deps } = setUp(Promise.resolve(fakeDocument(1).pdf), size);
+    await viewer.load(FILE, never());
+    expect(deps.open).toHaveBeenCalledOnce();
   });
 
   it('says a file that has gone is missing', async () => {
     const { viewer, deps } = setUp(Promise.resolve(fakeDocument(1).pdf));
-    deps.readBytes.mockRejectedValue(new Error('not-found'));
+    deps.openSource.mockRejectedValue('not-found');
     await expect(viewer.load(FILE, never())).rejects.toMatchObject({ reason: 'not-found' });
+  });
+
+  it('says a file that can no longer be read, part-way through opening, can\'t be opened', async () => {
+    const { viewer } = setUp(Promise.reject('no-permission')); // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+    await expect(viewer.load(FILE, never())).rejects.toMatchObject({ reason: 'no-permission' });
   });
 });
 
@@ -600,12 +614,13 @@ describe('the PDF viewer letting go', () => {
   it('doesn\'t read or open a file overtaken while its size was checked', async () => {
     const controller = new AbortController();
     const { viewer, deps } = setUp(Promise.resolve(fakeDocument(1).pdf));
-    deps.fileSize.mockImplementation(() => {
+    const read = vi.fn<FileSource['read']>();
+    deps.openSource.mockImplementation(() => {
       controller.abort();
-      return Promise.resolve(1000);
+      return Promise.resolve({ size: 1000, read });
     });
     await expect(viewer.load(FILE, controller.signal)).rejects.toHaveProperty('name', 'AbortError');
-    expect(deps.readBytes).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
     expect(deps.open).not.toHaveBeenCalled();
   });
 });
@@ -616,8 +631,47 @@ describe('opening PDFs with pdf.js', () => {
     GlobalWorkerOptions.workerSrc = pathToFileURL('node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs').href;
   });
 
+  /**
+   * multipage.pdf grown past 64 KiB, as a large PDF is: an incremental update adds an object of
+   * `padding` bytes that no page uses, after the four pages, and a new cross-reference section
+   * that points back to the fixture's own.
+   */
+  function largeMultipage(padding = 64 * 1024): Uint8Array {
+    const original = fixture('multipage.pdf');
+    const text = new TextDecoder('latin1').decode(original);
+    const previous = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(text)?.[1];
+    const root = /\/Root (\d+ \d+ R)/.exec(text)?.[1];
+    if (!previous || !root) throw new Error('multipage.pdf has no classic trailer to update');
+    const object = `\n12 0 obj\n<< /Length ${String(padding)} >>\nstream\n${'%'.repeat(padding)}\nendstream\nendobj\n`;
+    const xrefAt = original.length + object.length;
+    const update = `${object}xref\n12 1\n${String(original.length + 1).padStart(10, '0')} 00000 n \n`
+      + `trailer\n<< /Size 13 /Root ${root} /Prev ${previous} >>\nstartxref\n${String(xrefAt)}\n%%EOF\n`;
+    const bytes = new Uint8Array(original.length + update.length);
+    bytes.set(original);
+    bytes.set(new TextEncoder().encode(update), original.length);
+    return bytes;
+  }
+
+  /** A PDF as a file source, counting the bytes its reads give. After `hold`, reads wait until `release`. */
+  function countingSource(name: string, bytes = fixture(name)) {
+    const reads: [offset: number, length: number][] = [];
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    const source: FileSource = {
+      size: bytes.length,
+      read: async (offset, length) => {
+        reads.push([offset, length]);
+        await held;
+        return bytes.slice(offset, offset + length);
+      },
+    };
+    const bytesRead = (): number => reads.reduce((sum, [offset, length]) => sum + Math.max(0, Math.min(length, bytes.length - offset)), 0);
+    const hold = (): void => { held = new Promise((resolve) => { release = resolve; }); };
+    return { bytes, source, reads, bytesRead, hold, release: () => { release(); } };
+  }
+
   it('opens the multi-page fixture with its four Letter pages', async () => {
-    const loading = openPdf(fixture('multipage.pdf'), () => undefined);
+    const loading = openPdf(countingSource('multipage.pdf').source, () => undefined);
     const pdf = await loading.promise;
     expect(pdf.pageCount).toBe(4);
     const page = await pdf.page(4);
@@ -626,16 +680,55 @@ describe('opening PDFs with pdf.js', () => {
     await loading.destroy();
   });
 
+  it('reads only the pieces the first page needs, not the whole file, a chunk at a time', async () => {
+    const { bytes, source, reads, bytesRead } = countingSource('multipage.pdf', largeMultipage());
+    const loading = openPdf(source, () => undefined, 1024);
+    const pdf = await loading.promise;
+    expect(pdf.pageCount).toBe(4);
+    const first = await pdf.page(1);
+    expect(first.width).toBeCloseTo(PAGE.width);
+    // Nor does it go on to read the rest of the file meanwhile.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(reads[0]).toEqual([0, 1024]);
+    expect(reads.length).toBeGreaterThan(1);
+    expect(bytesRead()).toBeLessThan(bytes.length / 4);
+    await loading.destroy();
+  });
+
   it('rejects the password-protected fixture with the password card', async () => {
-    const loading = openPdf(fixture('password.pdf'), () => undefined);
+    const loading = openPdf(countingSource('password.pdf').source, () => undefined);
     await expect(loading.promise).rejects.toEqual(new ViewerError('password'));
     await loading.destroy();
   });
 
   it('rejects the damaged fixture with the damaged card', async () => {
-    const loading = openPdf(fixture('damaged.pdf'), () => undefined);
+    const loading = openPdf(countingSource('damaged.pdf').source, () => undefined, 16);
     await expect(loading.promise).rejects.toEqual(new ViewerError('damaged'));
     await loading.destroy();
+  });
+
+  it('rejects with the read\'s own failure where the file can\'t be read part-way through', async () => {
+    const { source } = countingSource('multipage.pdf');
+    const failing: FileSource = { size: source.size, read: (offset, length) => (offset === 0 ? source.read(offset, length) : Promise.reject('no-permission')) }; // eslint-disable-line @typescript-eslint/prefer-promise-reject-errors
+    const loading = openPdf(failing, () => undefined, 128);
+    await expect(loading.promise).rejects.toBe('no-permission');
+    await loading.destroy();
+  });
+
+  it('drops pieces that arrive after the document is destroyed, and stops opening it', async () => {
+    const onDataRange = vi.spyOn(PDFDataRangeTransport.prototype, 'onDataRange');
+    const { source, reads, hold, release } = countingSource('multipage.pdf', largeMultipage());
+    const loading = openPdf(source, () => undefined, 1024);
+    const opened = loading.promise.catch((err: unknown) => err);
+    // The first piece is on its way: the next, which pdf.js asks for, waits.
+    hold();
+    await vi.waitFor(() => { expect(reads.length).toBeGreaterThan(1); });
+    await loading.destroy();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Handed to pdf.js, it would fail an assertion: nothing waits for it any more.
+    expect(onDataRange).not.toHaveBeenCalled();
+    expect(await opened).toEqual(new Error('The PDF was let go before it opened.'));
   });
 
 });

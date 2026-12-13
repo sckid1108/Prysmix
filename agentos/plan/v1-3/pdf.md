@@ -7,10 +7,12 @@ delivers:
 - spec/libraries
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T00:55:50Z'
+  at: '2026-12-13T20:36:21Z'
 verified:
 - by: human:owner
   at: '2026-12-04T00:56:24Z'
+- by: human:owner
+  at: '2026-12-13T20:44:21Z'
 ---
 
 # PDF viewer
@@ -22,7 +24,7 @@ The `pdf` viewer with pdfjs-dist, pinned. Its worker, standard fonts and charact
 - `PageUp`, `PageDown`, `Home` and `End` move between pages.
 - The text layer, for selection and `Ctrl+C`.
 - Annotations and forms shown read-only. Web links open in the default browser on click.
-- The password card, the 200 MB limit, Snip on pages, and `destroy` on dispose.
+- The password card, the size limit (200 MB here; Faster file reads, in Maintenance, raised it to 1 GB once PDFs were read in pieces), Snip on pages, and `destroy` on dispose.
 
 This can be cut as two tasks: setup and rendering first, then the toolbar, keys and tests.
 

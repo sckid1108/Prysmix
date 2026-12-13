@@ -11,7 +11,7 @@ Libraries that Prysmix only builds or tests with are not shipped and are not lis
 ==============================================================================
 tinyjs
 ==============================================================================
-Version: 0.78.0
+Version: 0.82.0
 Licence: MIT
 Copyright: Copyright (c) 2026 Tarwin Stroh-Spijer
 Source: https://github.com/tarwin/tinyjsapp
@@ -41,7 +41,7 @@ SOFTWARE.
 ==============================================================================
 txiki.js
 ==============================================================================
-Version: 26.11.0 (the release bundled inside tinyjs 0.78.0)
+Version: 26.11.0 (the release bundled inside tinyjs 0.82.0)
 Licence: MIT
 Copyright: Copyright (c) Saúl Ibarra Corretgé and txiki.js contributors
 Source: https://github.com/saghul/txiki.js

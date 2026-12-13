@@ -5,8 +5,8 @@ status: draft
 serves:
 - spec/goals/simple-for-anyone
 generated:
-  by: the Evaluator
-  at: '2026-12-04T07:18:23Z'
+  by: agent:claude-opus-5-5
+  at: '2026-12-06T01:39:09Z'
 verified:
 - by: human:owner
   at: '2026-12-02T18:07:56Z'
@@ -22,6 +22,8 @@ verified:
   at: '2026-12-03T23:36:28Z'
 - by: human:owner
   at: '2026-12-04T07:19:11Z'
+- by: human:owner
+  at: '2026-12-06T01:40:38Z'
 ---
 
 # User interface and look
@@ -65,12 +67,13 @@ There's no Close button. A click **outside** the dialog, on the dimmed backdrop,
 
 ## Make Default popup (v1.2)
 
-**Help → Make Default** opens a card in the same style that explains, in plain words, how to make Prysmix the app that opens each kind of file:
+**Help → Make Default** opens a card in the same style that explains, in plain words, how to make Prysmix the app that opens each kind of file, for the system it's running on (`tiny.system.os()`), and only that system's steps:
 
 - **On Windows:** in Windows Settings, Apps → Default apps → choose a file type → Prysmix; or right-click a file → Open with → Choose another app → Prysmix → Always. Its button **Open Default apps settings** opens `ms-settings:defaultapps` through the OS.
-- **On Linux (until a Linux release ships):** explains the file manager's "Open with → Set as default" and shows no button.
+- **On Linux:** explains the file manager's "Open with → Set as default" and shows no button.
+- **On macOS:** in Finder, select a file of that kind and choose File → Get Info; under Open with, choose Prysmix, then click Change All…. It shows no button.
 
-Windows doesn't let apps make themselves the default, so Prysmix only shows the way: see `spec/requirements/open-with`. It closes like the About box.
+No system lets Prysmix quietly make itself the default, so Prysmix only shows the way: see `spec/requirements/open-with`. Where there's no button, the steps' text takes the focus, so keyboard and screen-reader users land on them. It closes like the About box, and fits at the 640 × 480 minimum on every system.
 
 ## Error card
 

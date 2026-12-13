@@ -28,9 +28,9 @@ const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: s
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
 describe('release versions', () => {
-  it('keeps package.json and tinyjs.json at the same version, 1.5.0 for the first GitHub release', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.5.1', () => {
     expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
-    expect(readJson('package.json').version).toBe('1.5.0');
+    expect(readJson('package.json').version).toBe('1.5.1');
   });
 
   it('has the same version in package-lock.json, and in the README that ships', () => {

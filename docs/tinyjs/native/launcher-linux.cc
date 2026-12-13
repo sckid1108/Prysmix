@@ -50,6 +50,9 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <sys/random.h>
+#include <sys/inotify.h>
+#include <dirent.h>
+#include <dlfcn.h>
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -69,6 +72,7 @@
 #include <functional>
 
 #include "tiny_client.h"  // TINY_CLIENT_JS, generated from runtime/tiny.js
+#include "tiny_files.h"   // tiny.files: grants + ops behind app://localhost/__tiny/files/ (shared with macOS)
 #include "combo.h"        // hotkey / keystroke combo parsing, shared by the three launchers
 
 // ---------------------------------------------------------------- globals ---
@@ -85,6 +89,7 @@ static std::mutex g_write_mutex;
 
 static GtkWindow* g_win = nullptr;    // main window
 static WebKitWebView* g_wv = nullptr; // main webview
+static WebKitWebContext* web_ctx();    // the app's one context (portable or default)
 static GtkWidget* g_vbox = nullptr;
 static GtkWidget* g_menubar = nullptr;   // main's bar (== g_main_menu.bar)
 static GtkAccelGroup* g_accel = nullptr; // main's accelerators
@@ -215,17 +220,70 @@ static std::string json_escape(const std::string& in) {
   }
   std::string out = "\"";
   char buf[8];
-  for (unsigned char c : s) {
+  for (size_t i = 0; i < s.size(); i++) {
+    unsigned char c = (unsigned char)s[i];
     if (c == '"') out += "\\\"";
     else if (c == '\\') out += "\\\\";
+    else if (c == '<') out += "\\u003c";
     else if (c == '\n') out += "\\n";
     else if (c == '\r') out += "\\r";
     else if (c == '\t') out += "\\t";
-    else if (c < 0x20) { snprintf(buf, sizeof buf, "\\u%04x", c); out += buf; }
+    else if (c == 0xE2 && i + 2 < s.size() && (unsigned char)s[i + 1] == 0x80 &&
+             ((unsigned char)s[i + 2] == 0xA8 || (unsigned char)s[i + 2] == 0xA9)) {
+      out += (unsigned char)s[i + 2] == 0xA8 ? "\\u2028" : "\\u2029";
+      i += 2;
+    } else if (c < 0x20) { snprintf(buf, sizeof buf, "\\u%04x", c); out += buf; }
     else out += (char)c;
   }
   out += "\"";
   return out;
+}
+
+static bool valid_win_id(const std::string& id) {
+  if (id.empty() || id.size() > 64 || id == "main" || id == "*") return false;
+  for (unsigned char c : id) {
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-')) return false;
+  }
+  return true;
+}
+
+static bool contains_ci(const std::string& hay, const char* needle) {
+  if (!needle || !*needle) return true;
+  size_t nlen = strlen(needle);
+  if (hay.size() < nlen) return false;
+  for (size_t i = 0; i + nlen <= hay.size(); i++) {
+    if (g_ascii_strncasecmp(hay.c_str() + i, needle, nlen) == 0) return true;
+  }
+  return false;
+}
+
+static std::string g_private_tmp_dir;
+static std::string private_tmp_dir() {
+  if (!g_private_tmp_dir.empty()) return g_private_tmp_dir;
+  const char* base = g_get_user_runtime_dir();
+  if (!base || !*base) base = g_get_tmp_dir();
+  std::string tmpl = std::string(base) + "/tinyjs-" + std::to_string(getpid()) + "-XXXXXX";
+  std::vector<char> buf(tmpl.begin(), tmpl.end());
+  buf.push_back('\0');
+  if (char* d = mkdtemp(buf.data())) {
+    chmod(d, 0700);
+    g_private_tmp_dir = d;
+  }
+  return g_private_tmp_dir;
+}
+
+static void cleanup_private_tmp_dir() {
+  if (g_private_tmp_dir.empty()) return;
+  if (DIR* d = opendir(g_private_tmp_dir.c_str())) {
+    while (struct dirent* de = readdir(d)) {
+      if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+      unlink((g_private_tmp_dir + "/" + de->d_name).c_str());
+    }
+    closedir(d);
+  }
+  rmdir(g_private_tmp_dir.c_str());
+  g_private_tmp_dir.clear();
 }
 
 static std::vector<std::string> split_tabs(const std::string& s) {
@@ -260,6 +318,7 @@ static void pipe_write_line(const std::string& line) {
   size_t left = data.size();
   while (left > 0) {
     ssize_t n = write(g_sock, p, left);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) return;
     p += n;
     left -= (size_t)n;
@@ -528,7 +587,7 @@ static std::string tiny_shim_js(const std::string& winid) {
     // Don't clobber a label the launcher already planted: assign_call_token
     // runs just before this document's scripts, and in a popup its winid is
     // the right one while the baked value below is the opener's.
-    "  window.__TINY_WIN = window.__TINY_WIN || '" + winid + "';\n"
+    "  window.__TINY_WIN = window.__TINY_WIN || " + json_escape(winid) + ";\n"
     "  window.__TINY_FRAMELESS = " + frameless + ";\n"
     "  let seq = 0, giveUp = false, q = []; const pending = {};\n"
     "  const post = (s, payload) => window.webkit.messageHandlers.tiny.postMessage(\n"
@@ -932,12 +991,12 @@ static gboolean on_drag_drop(GtkWidget*, GdkDragContext* ctx, gint, gint, guint,
 // GDK_CURRENT_TIME can't get a valid grab serial from the compositor (windows
 // silently refuse to move on Wayland). Capture the live press here (device +
 // timestamp) and hand it to begin_move_drag when DRAGWIN arrives.
-static GdkDevice* g_last_press_device = nullptr;
+static GWeakRef g_last_press_device;
 static guint32 g_last_press_time = 0;
 
 static gboolean on_button_press(GtkWidget*, GdkEventButton* ev, gpointer) {
   if (ev->button == 1) {
-    g_last_press_device = ev->device;
+    g_weak_ref_set(&g_last_press_device, ev->device);
     g_last_press_time = ev->time;
   }
   return FALSE;  // let the WebView handle the click too
@@ -1034,7 +1093,12 @@ static int debug_mode() {  // 0 off, 1 on, 2 on + auto-open per window
   static int mode = -1;
   if (mode < 0) {
     const char* d = getenv("TINYJS_DEBUG");
-    mode = (!d || !*d) ? 0 : (!strcmp(d, "open") ? 2 : 1);
+    if (!d || !*d || !strcmp(d, "0") || !g_ascii_strcasecmp(d, "false") ||
+        !g_ascii_strcasecmp(d, "no") || !g_ascii_strcasecmp(d, "off")) {
+      mode = 0;
+    } else {
+      mode = !strcmp(d, "open") ? 2 : 1;
+    }
   }
   return mode;
 }
@@ -1043,17 +1107,13 @@ static WebKitSettings* make_settings() {
   WebKitSettings* s = webkit_settings_new();
   webkit_settings_set_enable_developer_extras(s, debug_mode() ? TRUE : FALSE);
   webkit_settings_set_enable_webgl(s, TRUE);
-  webkit_settings_set_javascript_can_access_clipboard(s, TRUE);
-  // file:// pages are opaque origins, so Vite's `crossorigin` module scripts
-  // fail CORS without these (macOS sets the same two). On every webview, but
-  // WebKit applies them to file:// DOCUMENTS only, and the only file://
-  // documents are the app's own pages: an http(s) page can't navigate,
-  // frame or fetch file:// (test/file-access), win.open from a page is
-  // confined to the frontend dir (#29.3), and built apps ignore TINYJS_HTML
-  // (#29.4). Those pages already hold the whole backend via tiny.api, so
-  // universal access adds nothing an attacker could reach (#30.7).
-  webkit_settings_set_allow_file_access_from_file_urls(s, TRUE);
-  webkit_settings_set_allow_universal_access_from_file_urls(s, TRUE);
+  webkit_settings_set_javascript_can_access_clipboard(s, FALSE);
+  // Only grant file:// universal access to local file:// apps (never app://
+  // or remote http(s) site wrappers).
+  if (!g_app_origin && !g_target_is_url) {
+    webkit_settings_set_allow_file_access_from_file_urls(s, TRUE);
+    webkit_settings_set_allow_universal_access_from_file_urls(s, TRUE);
+  }
   webkit_settings_set_enable_media_stream(s, TRUE);
   webkit_settings_set_enable_mediasource(s, TRUE);
   // macOS parity: WKPreferences defaults javaScriptCanOpenWindowsAutomatically
@@ -1099,18 +1159,20 @@ static void enable_features(WebKitSettings* s) {
 static SoupSession* g_media_session = nullptr;
 
 static bool media_proxy_allowed(WebKitURISchemeRequest* req) {
-  std::string who, accept;
+  std::string who, ref, accept;
 #if WEBKIT_CHECK_VERSION(2, 36, 0)
   if (SoupMessageHeaders* rh = webkit_uri_scheme_request_get_http_headers(req)) {
     if (const char* o = soup_message_headers_get_one(rh, "Origin")) who = o;
+    if (const char* rf = soup_message_headers_get_one(rh, "Referer")) ref = rf;
     if (const char* a = soup_message_headers_get_one(rh, "Accept")) accept = a;
   }
 #endif
+  if (who.empty() && !ref.empty()) who = origin_from_uri(ref.c_str());
   if (who.empty()) {
     WebKitWebView* wv = webkit_uri_scheme_request_get_web_view(req);
     who = origin_from_uri(wv ? webkit_web_view_get_uri(wv) : nullptr);
   }
-  bool doc = accept.find("text/html") != std::string::npos;
+  bool doc = contains_ci(accept, "text/html");
   if (doc || !media_trusted("proxy", who)) {
     fprintf(stderr, "tinyjs: tiny-media proxy refused for %s%s\n", who.c_str(),
             doc ? " (document load)"
@@ -1130,14 +1192,17 @@ static void media_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
   }
   const char* uri = webkit_uri_scheme_request_get_uri(req);
   std::string upstream;
-  if (uri) {
-    const char* q = strstr(uri, "u=");
-    if (q) {
-      char* dec = g_uri_unescape_string(q + 2, nullptr);
-      if (dec) { upstream = dec; g_free(dec); }
+  if (GUri* parsed = uri ? g_uri_parse(uri, G_URI_FLAGS_ENCODED_QUERY, nullptr) : nullptr) {
+    if (const char* qs = g_uri_get_query(parsed)) {
+      if (GHashTable* t = g_uri_parse_params(qs, -1, "&", G_URI_PARAMS_NONE, nullptr)) {
+        if (const char* uv = (const char*)g_hash_table_lookup(t, "u")) upstream = uv;
+        g_hash_table_unref(t);
+      }
     }
+    g_uri_unref(parsed);
   }
-  if (upstream.rfind("http://", 0) != 0 && upstream.rfind("https://", 0) != 0) {
+  if (g_ascii_strncasecmp(upstream.c_str(), "http://", 7) != 0 &&
+      g_ascii_strncasecmp(upstream.c_str(), "https://", 8) != 0) {
     GError* err = g_error_new_literal(WEBKIT_NETWORK_ERROR, 1, "bad tiny-media url");
     webkit_uri_scheme_request_finish_error(req, err);
     g_error_free(err);
@@ -1151,8 +1216,19 @@ static void media_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
     g_error_free(err);
     return;
   }
+  GCancellable* cancel = g_cancellable_new();
+  g_signal_connect_data(msg, "restarted",
+      G_CALLBACK(+[](SoupMessage* m, gpointer d) {
+        GUri* u = soup_message_get_uri(m);
+        const char* sch = u ? g_uri_get_scheme(u) : nullptr;
+        if (!sch || (g_ascii_strcasecmp(sch, "http") != 0 &&
+                     g_ascii_strcasecmp(sch, "https") != 0)) {
+          g_cancellable_cancel(G_CANCELLABLE(d));
+        }
+      }),
+      g_object_ref(cancel), [](gpointer d, GClosure*) { g_object_unref(d); }, (GConnectFlags)0);
   g_object_ref(req);
-  soup_session_send_async(g_media_session, msg, G_PRIORITY_DEFAULT, nullptr,
+  soup_session_send_async(g_media_session, msg, G_PRIORITY_DEFAULT, cancel,
     [](GObject* src, GAsyncResult* res, gpointer data) {
       WebKitURISchemeRequest* req = (WebKitURISchemeRequest*)data;
       GError* error = nullptr;
@@ -1176,6 +1252,7 @@ static void media_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
           ctype && *ctype ? ctype : "application/octet-stream");
       SoupMessageHeaders* rh = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
       soup_message_headers_append(rh, "Access-Control-Allow-Origin", "*");
+      soup_message_headers_append(rh, "X-Content-Type-Options", "nosniff");
       soup_message_headers_append(rh, "Content-Security-Policy", "sandbox");
       webkit_uri_scheme_response_set_http_headers(resp, rh);
       webkit_uri_scheme_request_finish_with_response(req, resp);
@@ -1183,6 +1260,7 @@ static void media_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
       g_object_unref(stream);
       g_object_unref(req);
     }, req);
+  g_object_unref(cancel);
   g_object_unref(msg);
 }
 
@@ -1286,6 +1364,21 @@ static std::string app_lookup(const std::string& path, struct stat* st, bool spa
   if (path.rfind("/__tiny/file/", 0) == 0) {
     std::string f = real_path(path.substr(12));
     if (f.empty() || stat(f.c_str(), st) != 0 || !S_ISREG(st->st_mode)) return "";
+    std::string read_root;
+    if (const char* ra = getenv("TINYJS_READ_ACCESS"); ra && *ra) {
+      std::string r = ra;
+      if (r == "~") r = home_dir();
+      else if (r.rfind("~/", 0) == 0) r = home_dir() + r.substr(1);
+      read_root = real_path(r);
+    }
+    std::string sib_shared;
+    if (!g_app_root.empty() && g_app_root != "/") {
+      sib_shared = real_path(g_app_root.substr(0, g_app_root.rfind('/')) + "/shared");
+    }
+    bool allowed = (!read_root.empty() && path_under(f, read_root)) ||
+                   (!g_app_root.empty() && path_under(f, g_app_root)) ||
+                   (!sib_shared.empty() && path_under(f, sib_shared));
+    if (!allowed) return "";
     return f;
   }
   std::string f = app_resolve(g_app_root, path, st);
@@ -1317,6 +1410,17 @@ struct ByteRange {
   bool unsatisfiable = false;   // answer 416 "bytes */size"
 };
 
+static bool parse_nonneg_i64(const std::string& s, gint64& out) {
+  if (s.empty()) return false;
+  for (unsigned char c : s) if (c < '0' || c > '9') return false;
+  errno = 0;
+  char* end = nullptr;
+  gint64 v = g_ascii_strtoll(s.c_str(), &end, 10);
+  if (errno == ERANGE || !end || *end != '\0' || v < 0) return false;
+  out = v;
+  return true;
+}
+
 static ByteRange parse_range(const std::string& range, gint64 size) {
   ByteRange r;
   r.end = size - 1;
@@ -1325,26 +1429,50 @@ static ByteRange parse_range(const std::string& range, gint64 size) {
   size_t dash = spec.find('-');
   if (dash == std::string::npos) return r;
   std::string a = spec.substr(0, dash), b = spec.substr(dash + 1);
-  if (a.empty() && !b.empty()) {
-    r.start = std::max<gint64>(0, size - g_ascii_strtoll(b.c_str(), nullptr, 10));
+  if (a.empty() && b.empty()) return r;
+  if (a.empty()) {
+    gint64 n = 0;
+    if (!parse_nonneg_i64(b, n)) return r;
+    if (n == 0 || size <= 0) { r.partial = true; r.unsatisfiable = true; return r; }
+    r.start = n >= size ? 0 : size - n;
   } else {
-    r.start = g_ascii_strtoll(a.c_str(), nullptr, 10);
-    if (!b.empty()) r.end = std::min<gint64>(g_ascii_strtoll(b.c_str(), nullptr, 10), size - 1);
+    gint64 s0 = 0;
+    if (!parse_nonneg_i64(a, s0)) return r;
+    r.start = s0;
+    if (!b.empty()) {
+      gint64 e0 = 0;
+      if (!parse_nonneg_i64(b, e0)) return r;
+      r.end = std::min<gint64>(e0, size - 1);
+    }
   }
   r.partial = true;
   r.unsatisfiable = r.start > r.end || r.start >= size || r.start < 0;
   return r;
 }
 
+static GInputStream* tf_pread_stream_new(tf::FdP fd, long long at, long long len);
+
 static void app_stream(WebKitURISchemeRequest* req, const std::string& file,
                        gint64 size, const std::string& range, bool sandbox) {
+  int raw_fd = open(file.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  struct stat st {};
+  if (raw_fd < 0 || fstat(raw_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    if (raw_fd >= 0) close(raw_fd);
+    app_finish_status(req, 404, "Not found");
+    return;
+  }
+  size = (gint64)st.st_size;
+  tf::FdP fd(new tf::Fd(raw_fd));
   ByteRange br = parse_range(range, size);
   gint64 start = br.start, end = br.end;
   bool partial = br.partial;
   SoupMessageHeaders* h = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
   soup_message_headers_append(h, "Accept-Ranges", "bytes");
   soup_message_headers_append(h, "Cache-Control", "no-cache");
-  if (sandbox) soup_message_headers_append(h, "Content-Security-Policy", "sandbox");
+  if (sandbox) {
+    soup_message_headers_append(h, "X-Content-Type-Options", "nosniff");
+    soup_message_headers_append(h, "Content-Security-Policy", "sandbox");
+  }
   if (br.unsatisfiable) {
     std::string cr = "bytes */" + std::to_string(size);
     soup_message_headers_append(h, "Content-Range", cr.c_str());
@@ -1358,27 +1486,7 @@ static void app_stream(WebKitURISchemeRequest* req, const std::string& file,
     return;
   }
   gint64 len = size > 0 ? end - start + 1 : 0;
-  GFile* gf = g_file_new_for_path(file.c_str());
-  GError* err = nullptr;
-  GFileInputStream* in = g_file_read(gf, nullptr, &err);
-  g_object_unref(gf);
-  if (!in) {
-    soup_message_headers_unref(h);
-    webkit_uri_scheme_request_finish_error(req, err);
-    g_clear_error(&err);
-    return;
-  }
-  GInputStream* body = G_INPUT_STREAM(in);
-  if (start > 0) g_seekable_seek(G_SEEKABLE(in), start, G_SEEK_SET, nullptr, nullptr);
-  if (partial && end < size - 1) {
-    // A bounded range ends before EOF: hand WebKit exactly those bytes.
-    gchar* buf = (gchar*)g_malloc(len > 0 ? (gsize)len : 1);
-    gsize got = 0;
-    g_input_stream_read_all(body, buf, (gsize)len, &got, nullptr, nullptr);
-    g_object_unref(in);
-    body = g_memory_input_stream_new_from_data(buf, (gssize)got, g_free);
-    len = (gint64)got;
-  }
+  GInputStream* body = tf_pread_stream_new(fd, start, len);
   if (partial) {
     std::string cr = "bytes " + std::to_string(start) + "-" + std::to_string(start + len - 1) +
                      "/" + std::to_string(size);
@@ -1395,15 +1503,568 @@ static void app_stream(WebKitURISchemeRequest* req, const std::string& file,
   g_object_unref(body);
 }
 
+// --- tiny.files (#128): app://localhost/__tiny/files/<op> ------------------
+// The transport of the page's File System API: runtime/tiny-files.js is the
+// client, native/tiny_files.h the ops and the grant table (shared with
+// macOS), TODO-file-handles.md the spec. app_scheme_cb has already checked
+// that the request comes from the app's own pages. Every op carries a grant
+// token in X-Tiny-Files (checked in tf::handle against the window it
+// belongs to). A request without that header is refused BEFORE its body is
+// read: webkit_uri_scheme_request_get_http_body() segfaults on a Blob body
+// (WebKitGTK 2.52, TODO-file-handles.md), and our client never sends one.
+// url reads (u/<token>/<name>) carry their own read-only token instead,
+// since a media element can't send headers (and on Linux they arrive over
+// the loopback media server, see media_srv_cb). Responses are never
+// documents. Disk work runs on a GThreadPool; WebKit is answered on main.
+//
+// get_http_body is WebKitGTK 2.40+, but 22.04 GA shipped 2.36: linking it
+// directly would make the launcher refuse to LOAD there. So it is looked
+// up at run time; without it, ops that carry a body answer ENOTSUP.
+typedef GInputStream* (*GetHttpBodyFn)(WebKitURISchemeRequest*);
+static GetHttpBodyFn files_get_body_fn() {
+  static GetHttpBodyFn fn =
+      (GetHttpBodyFn)dlsym(RTLD_DEFAULT, "webkit_uri_scheme_request_get_http_body");
+  return fn;
+}
+
+// A GInputStream over [pos, pos+left) of a held fd, read with pread: the
+// fd's own offset is never touched, so streams on one open file (a sync
+// handle the page is also writing through) can't disturb each other.
+typedef struct { GInputStream parent; } TfPreadStream;
+typedef struct { GInputStreamClass parent; } TfPreadStreamClass;
+struct TfPreadState { tf::FdP fd; long long pos = 0, left = 0; };
+static GType tf_pread_stream_get_type();
+G_DEFINE_TYPE(TfPreadStream, tf_pread_stream, G_TYPE_INPUT_STREAM)
+static TfPreadState* tf_pread_state(gpointer s) {
+  return (TfPreadState*)g_object_get_data(G_OBJECT(s), "tf-state");
+}
+static gssize tf_pread_read(GInputStream* s, void* buf, gsize count, GCancellable*, GError** err) {
+  TfPreadState* st = tf_pread_state(s);
+  if (!st || st->left <= 0 || !count) return 0;
+  size_t want = (size_t)std::min<long long>((long long)count, st->left);
+  ssize_t n;
+  do n = pread(st->fd->fd, buf, want, (off_t)st->pos); while (n < 0 && errno == EINTR);
+  if (n < 0) {
+    g_set_error(err, G_IO_ERROR, g_io_error_from_errno(errno), "%s", strerror(errno));
+    return -1;
+  }
+  st->pos += n;
+  st->left = n == 0 ? 0 : st->left - n; // a file that shrank ends early
+  return n;
+}
+static gboolean tf_pread_close(GInputStream*, GCancellable*, GError**) { return TRUE; }
+static void tf_pread_stream_class_init(TfPreadStreamClass* k) {
+  G_INPUT_STREAM_CLASS(k)->read_fn = tf_pread_read;
+  G_INPUT_STREAM_CLASS(k)->close_fn = tf_pread_close;
+}
+static void tf_pread_stream_init(TfPreadStream*) {}
+static GInputStream* tf_pread_stream_new(tf::FdP fd, long long at, long long len) {
+  GInputStream* s = (GInputStream*)g_object_new(tf_pread_stream_get_type(), nullptr);
+  TfPreadState* st = new TfPreadState{fd, at, len};
+  g_object_set_data_full(G_OBJECT(s), "tf-state", st,
+                         [](gpointer p) { delete (TfPreadState*)p; });
+  return s;
+}
+
+static void files_safe_headers(SoupMessageHeaders* h) {
+  soup_message_headers_replace(h, "Cache-Control", "no-store");
+  soup_message_headers_replace(h, "X-Content-Type-Options", "nosniff");
+  soup_message_headers_replace(h, "Content-Security-Policy", "sandbox");
+}
+
+// Answer with [at, at+len) of an open file: status 200 + X-Size/X-Mtime
+// (an op read), or (range != nullptr: a url read) the Range rules media
+// elements expect.
+static void files_send_fd(WebKitURISchemeRequest* req, tf::FdP fd, long long at, long long len,
+                          long long size, double mtime, const std::string& mime,
+                          const std::string* range) {
+  SoupMessageHeaders* h = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+  files_safe_headers(h);
+  int code = 200;
+  if (range) {
+    ByteRange br = parse_range(*range, size);
+    soup_message_headers_append(h, "Accept-Ranges", "bytes");
+    if (br.unsatisfiable) {
+      std::string cr = "bytes */" + std::to_string(size);
+      soup_message_headers_append(h, "Content-Range", cr.c_str());
+      GInputStream* s = g_memory_input_stream_new();
+      WebKitURISchemeResponse* r = webkit_uri_scheme_response_new(s, 0);
+      webkit_uri_scheme_response_set_status(r, 416, nullptr);
+      webkit_uri_scheme_response_set_http_headers(r, h);
+      webkit_uri_scheme_request_finish_with_response(req, r);
+      g_object_unref(r);
+      g_object_unref(s);
+      return;
+    }
+    at = br.start;
+    len = size > 0 ? br.end - br.start + 1 : 0;
+    if (br.partial) {
+      code = 206;
+      std::string cr = "bytes " + std::to_string(br.start) + "-" + std::to_string(br.end) + "/" +
+                       std::to_string(size);
+      soup_message_headers_append(h, "Content-Range", cr.c_str());
+    }
+  } else {
+    soup_message_headers_append(h, "X-Size", std::to_string(size).c_str());
+    soup_message_headers_append(h, "X-Mtime", std::to_string((long long)mtime).c_str());
+  }
+  soup_message_headers_append(h, "Content-Type", mime.c_str());
+  GInputStream* s = tf_pread_stream_new(fd, at, len);
+  WebKitURISchemeResponse* r = webkit_uri_scheme_response_new(s, (gint64)len);
+  webkit_uri_scheme_response_set_status(r, code, nullptr);
+  webkit_uri_scheme_response_set_content_type(r, mime.c_str());
+  webkit_uri_scheme_response_set_http_headers(r, h);  // takes ownership
+  webkit_uri_scheme_request_finish_with_response(req, r);
+  g_object_unref(r);
+  g_object_unref(s);
+}
+
+static void files_send_json(WebKitURISchemeRequest* req, const std::string& j) {
+  GBytes* b = g_bytes_new(j.data(), j.size());
+  GInputStream* s = g_memory_input_stream_new_from_bytes(b);
+  g_bytes_unref(b);
+  WebKitURISchemeResponse* r = webkit_uri_scheme_response_new(s, (gint64)j.size());
+  webkit_uri_scheme_response_set_status(r, 200, nullptr);
+  webkit_uri_scheme_response_set_content_type(r, "application/json");
+  SoupMessageHeaders* h = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+  files_safe_headers(h);
+  soup_message_headers_append(h, "Content-Type", "application/json");
+  webkit_uri_scheme_response_set_http_headers(r, h);
+  webkit_uri_scheme_request_finish_with_response(req, r);
+  g_object_unref(r);
+  g_object_unref(s);
+}
+
+static std::string files_winid_strict(WebKitWebView* wv);  // after g_secwins
+static std::string files_watch_op(const tf::Req& r);        // the inotify watcher, below
+
+struct FilesJob {
+  WebKitURISchemeRequest* req = nullptr;  // ref'd; finished on the main thread
+  GInputStream* body_in = nullptr;        // ref'd, drained on the pool
+  tf::Req r;
+  tf::Resp out;
+  std::string utok, name, range;          // a url read
+  bool url = false, nobody = false;
+  int err = 0;
+  struct stat st {};
+};
+static gboolean files_finish(gpointer a) {
+  FilesJob* j = (FilesJob*)a;
+  if (j->url) {
+    if (j->err) app_finish_status(j->req, j->err == EACCES ? 403 : 404,
+                                  "tiny.files: no such file, or the url's access ended");
+    else files_send_fd(j->req, j->out.fd, 0, j->st.st_size, j->st.st_size, 0, app_mime(j->name), &j->range);
+  } else if (j->out.fd) {
+    files_send_fd(j->req, j->out.fd, j->out.at, j->out.len, j->out.size, j->out.mtime,
+                  "application/octet-stream", nullptr);
+  } else {
+    files_send_json(j->req, j->out.json);
+  }
+  g_object_unref(j->req);
+  delete j;
+  return G_SOURCE_REMOVE;
+}
+static void files_pool_fn(gpointer a, gpointer) {
+  FilesJob* j = (FilesJob*)a;
+  if (j->url) {
+    std::string real_name;
+    j->err = tf::url_open(j->r.win, j->utok, j->out.fd, &j->st, &real_name);
+    if (!j->err && !real_name.empty()) j->name = real_name;
+  } else {
+    bool too_big = false;
+    if (j->body_in) {  // drain the request body (a GInputStream over WebKit's form data)
+      constexpr size_t kMaxFilesBody = 64 * 1024 * 1024;
+      std::vector<char> buf(256 * 1024);
+      for (;;) {
+        gssize n = g_input_stream_read(j->body_in, buf.data(), buf.size(), nullptr, nullptr);
+        if (n <= 0) break;
+        if (j->r.body.size() + (size_t)n > kMaxFilesBody) { too_big = true; break; }
+        j->r.body.append(buf.data(), (size_t)n);
+      }
+      g_input_stream_close(j->body_in, nullptr, nullptr);
+      g_object_unref(j->body_in);
+      j->body_in = nullptr;
+    }
+    if (too_big) j->out.json = "{\"err\":\"EFBIG\"}";
+    else if (j->nobody) j->out.json = "{\"err\":\"ENOTSUP\"}";
+    else if (j->r.op == "watch" || j->r.op == "unwatch") j->out.json = files_watch_op(j->r);
+    else tf::handle(j->r, j->out);
+  }
+  g_idle_add_full(G_PRIORITY_HIGH_IDLE, files_finish, a, nullptr);
+}
+static void files_push(FilesJob* j) {
+  static GThreadPool* pool = g_thread_pool_new(files_pool_fn, nullptr, 4, FALSE, nullptr);
+  g_thread_pool_push(pool, j, nullptr);
+}
+
+static void files_serve(WebKitURISchemeRequest* req, const std::string& uri,
+                        const std::string& path, const std::string& range,
+                        const std::string& accept) {
+  if (contains_ci(accept, "text/html")) {
+    app_finish_status(req, 403, "tiny.files: not loadable as a page");
+    return;
+  }
+  // Worker requests come through the same webview's handler; a request we
+  // can't tie to one of our windows gets nothing (never "main" by default).
+  std::string win = files_winid_strict(webkit_uri_scheme_request_get_web_view(req));
+  if (win.empty()) {
+    app_finish_status(req, 403, "tiny.files: no window");
+    return;
+  }
+  std::string rest = path.substr(strlen("/__tiny/files/"));
+  FilesJob* j = new FilesJob();
+  j->r.win = win;
+  if (rest.rfind("u/", 0) == 0) {
+    size_t sl = rest.find('/', 2);
+    j->url = true;
+    j->utok = rest.substr(2, sl == std::string::npos ? std::string::npos : sl - 2);
+    j->name = sl == std::string::npos ? "" : rest.substr(rest.rfind('/') + 1);
+    j->range = range;
+    j->req = (WebKitURISchemeRequest*)g_object_ref(req);
+    files_push(j);
+    return;
+  }
+  std::string tok;
+#if WEBKIT_CHECK_VERSION(2, 36, 0)
+  if (SoupMessageHeaders* rh = webkit_uri_scheme_request_get_http_headers(req))
+    if (const char* v = soup_message_headers_get_one(rh, "X-Tiny-Files")) tok = v;
+  if (const char* m = webkit_uri_scheme_request_get_http_method(req)) j->r.method = m;
+#endif
+  if (tok.empty()) {
+    delete j;
+    app_finish_status(req, 403, "tiny.files: no grant token");
+    return;
+  }
+  if (j->r.method.empty()) j->r.method = "GET";
+  j->r.token = tok;
+  j->r.op = rest;
+  if (GUri* u = g_uri_parse(uri.c_str(), G_URI_FLAGS_ENCODED_QUERY, nullptr)) {
+    if (const char* qs = g_uri_get_query(u)) {
+      if (GHashTable* t = g_uri_parse_params(qs, -1, "&", G_URI_PARAMS_NONE, nullptr)) {
+        GHashTableIter it;
+        gpointer k, v;
+        g_hash_table_iter_init(&it, t);
+        while (g_hash_table_iter_next(&it, &k, &v)) j->r.q[(const char*)k] = (const char*)v;
+        g_hash_table_unref(t);
+      }
+    }
+    g_uri_unref(u);
+  }
+  if (j->r.method != "GET" && j->r.op != "appdir") {  // appdir: no grant yet, no body
+    // Only now is the body asked for, and only for a live grant of this
+    // window: a Blob body crashes get_http_body, so a guessed or stale
+    // token must never get that far.
+    if (!tf::grant_for(j->r)) {
+      delete j;
+      files_send_json(req, "{\"err\":\"EREVOKED\"}");
+      return;
+    }
+    if (GetHttpBodyFn fn = files_get_body_fn()) j->body_in = fn(req);  // transfer full, or NULL
+    else if (j->r.op == "write") j->nobody = true;
+    j->r.has_body = j->body_in != nullptr;
+  }
+  j->req = (WebKitURISchemeRequest*)g_object_ref(req);
+  files_push(j);
+}
+
+// /__tiny/files.js: the client as an ES module, for Workers
+//   import { files } from '/__tiny/files.js'
+static void files_module(WebKitURISchemeRequest* req) {
+  std::string js = std::string(TINY_FILES_JS) +
+      "\nconst files = __tinyFilesMake(null);\nexport { files };\nexport default files;\n";
+  GBytes* b = g_bytes_new(js.data(), js.size());
+  GInputStream* s = g_memory_input_stream_new_from_bytes(b);
+  g_bytes_unref(b);
+  WebKitURISchemeResponse* r = webkit_uri_scheme_response_new(s, (gint64)js.size());
+  webkit_uri_scheme_response_set_status(r, 200, nullptr);
+  webkit_uri_scheme_response_set_content_type(r, "text/javascript; charset=utf-8");
+  SoupMessageHeaders* h = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+  soup_message_headers_append(h, "Cache-Control", "no-cache");
+  soup_message_headers_append(h, "Content-Type", "text/javascript; charset=utf-8");
+  webkit_uri_scheme_response_set_http_headers(r, h);
+  webkit_uri_scheme_request_finish_with_response(req, r);
+  g_object_unref(r);
+  g_object_unref(s);
+}
+
+// --- tiny.files watching: FileSystemObserver on inotify -------------------
+// observe() → op "watch": the grant is checked (tf::watch_target), then
+// inotify watches on the real path push change records into the window's
+// page (window.__tinyFilesWatch, set up by tiny-files.js). inotify is not
+// recursive: a recursive watch adds one per directory, and more as
+// directories appear inside it. A file is watched through its folder.
+// One inotify fd for the app, read on the main loop; records are batched
+// for 50 ms (renames pair MOVED_FROM/MOVED_TO by cookie inside a batch → one
+// `moved`; an unpaired half is `disappeared`/`appeared`; repeated
+// `modified`s fold). IN_Q_OVERFLOW → `unknown`; the root going away →
+// `errored`. A watch belongs to its window and stops with its grants
+// (navigation, close) or on unobserve.
+struct TinyWatch {
+  std::string id, win, root, file;  // root: watched dir; file: name in it, or ""
+  bool recursive = false;
+  std::map<int, std::string> wds;   // inotify wd -> dir relative to root ("" = root)
+  std::string recs;                 // the batch waiting to go
+  std::set<std::string> batchSeen;  // "type\npath" already in the batch
+  struct Half { std::string rel; bool dir; };
+  std::map<uint32_t, Half> moves;   // MOVED_FROM waiting for its MOVED_TO, by cookie
+};
+static std::mutex g_watch_mx;
+static std::map<std::string, TinyWatch*> g_watches;
+static std::multimap<int, TinyWatch*> g_watch_wd_all;
+static int g_inotify = -1;
+static guint g_watch_flush = 0;
+
+static std::string watch_path_json(const std::string& rel) {
+  std::string out = "[";
+  size_t i = 0;
+  bool first = true;
+  while (i < rel.size()) {
+    size_t j = rel.find('/', i);
+    if (j == std::string::npos) j = rel.size();
+    if (j > i) { out += (first ? "" : ",") + tf::jstr(rel.substr(i, j - i)); first = false; }
+    i = j + 1;
+  }
+  return out + "]";
+}
+static const uint32_t kWatchMask = IN_CREATE | IN_DELETE | IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB |
+                                   IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF |
+                                   IN_ONLYDIR | IN_EXCL_UNLINK;
+// with g_watch_mx held; takes ownership of dirfd (opened with O_DIRECTORY|O_NOFOLLOW)
+static void watch_add_dir_fd(TinyWatch* w, int dirfd, const std::string& rel, int depth) {
+  if (dirfd < 0) return;
+  std::string fdpath = "/proc/self/fd/" + std::to_string(dirfd);
+  int wd = inotify_add_watch(g_inotify, fdpath.c_str(), kWatchMask);
+  if (wd < 0) { close(dirfd); return; }
+  // already watched (a folder moved inside the tree: same inode, same wd):
+  // its path changes, its entry doesn't
+  if (!w->wds.count(wd)) g_watch_wd_all.insert({wd, w});
+  w->wds[wd] = rel;
+  if (!w->recursive || depth >= 64) { close(dirfd); return; }
+  int dupfd = fcntl(dirfd, F_DUPFD_CLOEXEC, 0);
+  if (dupfd < 0) { close(dirfd); return; }
+  DIR* d = fdopendir(dupfd);
+  if (!d) { close(dupfd); close(dirfd); return; }
+  std::vector<std::string> subs;
+  while (struct dirent* de = readdir(d)) {
+    if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+    struct stat st;
+    if (fstatat(dirfd, de->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode))
+      subs.push_back(de->d_name);
+  }
+  closedir(d);
+  for (auto& s : subs) {
+    int subfd = openat(dirfd, s.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (subfd >= 0) watch_add_dir_fd(w, subfd, rel.empty() ? s : rel + "/" + s, depth + 1);
+  }
+  close(dirfd);
+}
+
+static void watch_add_dir(TinyWatch* w, const std::string& abs, const std::string& rel, int depth) {
+  int fd = -1;
+  if (rel.empty()) {
+    fd = open(abs.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  } else {
+    fd = open(w->root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    size_t i = 0;
+    while (fd >= 0 && i < rel.size()) {
+      size_t j = rel.find('/', i);
+      if (j == std::string::npos) j = rel.size();
+      std::string seg = rel.substr(i, j - i);
+      i = j + 1;
+      if (seg.empty() || seg == "." || seg == "..") { close(fd); fd = -1; break; }
+      int next = openat(fd, seg.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      close(fd);
+      fd = next;
+    }
+  }
+  if (fd >= 0) watch_add_dir_fd(w, fd, rel, depth);
+}
+// with g_watch_mx held
+static void watch_drop_wds(TinyWatch* w) {
+  for (auto& kv : w->wds) {
+    bool shared = false;
+    auto range = g_watch_wd_all.equal_range(kv.first);
+    for (auto it = range.first; it != range.second;) {
+      if (it->second == w) it = g_watch_wd_all.erase(it);
+      else { shared = true; ++it; }
+    }
+    // inotify hands the same wd to every watch on one inode: remove it only
+    // when no other watch still uses it
+    if (!shared) inotify_rm_watch(g_inotify, kv.first);
+  }
+  w->wds.clear();
+}
+static void watch_add_rec(TinyWatch* w, const std::string& type, const std::string& rel, bool dir,
+                          const std::string* from) {
+  std::string key = type + "\n" + rel;
+  if (type == "modified" && (w->batchSeen.count(key) || w->batchSeen.count("appeared\n" + rel))) return;
+  w->batchSeen.insert(key);
+  w->recs += w->recs.empty() ? "" : ",";
+  w->recs += "{\"type\":\"" + type + "\",\"path\":" + watch_path_json(rel) + ",\"kind\":\"" +
+             (dir ? "directory" : "file") + "\"" +
+             (from ? ",\"from\":" + watch_path_json(*from) : std::string()) + "}";
+}
+static bool watch_is_swap(const std::string& rel) {
+  return rel.size() > 7 && rel.compare(rel.size() - 7, 7, ".crswap") == 0;
+}
+static gboolean watch_flush_cb(gpointer) {
+  g_watch_flush = 0;
+  std::vector<std::pair<std::string, std::string>> out;  // win, js
+  {
+    std::lock_guard<std::mutex> lk(g_watch_mx);
+    for (auto& kv : g_watches) {
+      TinyWatch* w = kv.second;
+      for (auto& m : w->moves) {  // renamed out of the watched tree
+        if (watch_is_swap(m.second.rel)) continue;
+        if (w->file.empty()) watch_add_rec(w, "disappeared", m.second.rel, m.second.dir, nullptr);
+        else if (m.second.rel == w->file) watch_add_rec(w, "disappeared", "", m.second.dir, nullptr);
+      }
+      w->moves.clear();
+      w->batchSeen.clear();
+      if (w->recs.empty()) continue;
+      out.push_back({w->win, "if(location.origin==='app://localhost'&&window.__tinyFilesWatch)window.__tinyFilesWatch(" +
+                                 tf::jstr(w->id) + ",[" + w->recs + "])"});
+      w->recs.clear();
+    }
+  }
+  for (auto& o : out) eval_in(o.first, o.second);
+  return G_SOURCE_REMOVE;
+}
+static gboolean watch_read_cb(gint fd, GIOCondition, gpointer) {
+  alignas(struct inotify_event) char buf[64 * 1024];
+  ssize_t n = read(fd, buf, sizeof buf);
+  if (n <= 0) return G_SOURCE_CONTINUE;
+  std::lock_guard<std::mutex> lk(g_watch_mx);
+  for (char* p = buf; p < buf + n;) {
+    struct inotify_event* ev = (struct inotify_event*)p;
+    p += sizeof(struct inotify_event) + ev->len;
+    if (ev->mask & IN_Q_OVERFLOW) {
+      for (auto& kv : g_watches) watch_add_rec(kv.second, "unknown", "", true, nullptr);
+      continue;
+    }
+    auto range = g_watch_wd_all.equal_range(ev->wd);
+    std::vector<TinyWatch*> ws;
+    for (auto it = range.first; it != range.second; ++it) ws.push_back(it->second);
+    for (TinyWatch* w : ws) {
+      auto wi = w->wds.find(ev->wd);
+      if (wi == w->wds.end()) continue;
+      const std::string dirRel = wi->second;
+      if (ev->mask & (IN_DELETE_SELF | IN_MOVE_SELF)) {
+        if (dirRel.empty()) watch_add_rec(w, "errored", "", true, nullptr);
+        continue;
+      }
+      if (ev->mask & IN_IGNORED) { w->wds.erase(wi); continue; }
+      if (!ev->len) continue;
+      std::string name = ev->name;
+      std::string rel = dirRel.empty() ? name : dirRel + "/" + name;
+      bool dir = ev->mask & IN_ISDIR;
+      const std::string raw = rel;  // relative to the watched folder
+      // a file watch: only that name, reported as the root
+      bool ours = w->file.empty() || rel == w->file;
+      if (!w->file.empty() && ours) rel.clear();
+      if (ev->mask & IN_MOVED_FROM) {  // paired with its MOVED_TO, or flushed as gone
+        w->moves[ev->cookie] = {raw, dir};
+        continue;
+      }
+      if (ev->mask & IN_MOVED_TO) {
+        auto mi = w->moves.find(ev->cookie);
+        bool paired = mi != w->moves.end();
+        std::string from = paired ? mi->second.rel : "";
+        if (paired) w->moves.erase(mi);
+        bool fromOurs = paired && (w->file.empty() || from == w->file);
+        if (!ours) {  // a file watch: its file renamed away
+          if (fromOurs) watch_add_rec(w, "disappeared", "", dir, nullptr);
+          continue;
+        }
+        if (watch_is_swap(raw)) continue;
+        // a swap file (ours, or an editor's temp) replacing the file: a rewrite
+        if (paired && (watch_is_swap(from) || !w->file.empty())) watch_add_rec(w, "modified", rel, dir, nullptr);
+        else if (fromOurs) watch_add_rec(w, "moved", rel, dir, &from);
+        else watch_add_rec(w, "appeared", rel, dir, nullptr);
+        if (dir && w->recursive)
+          watch_add_dir(w, w->root + "/" + rel, rel, (int)std::count(rel.begin(), rel.end(), '/') + 1);
+        continue;
+      }
+      if (!ours || watch_is_swap(rel)) continue;
+      if (ev->mask & IN_CREATE) {
+        watch_add_rec(w, "appeared", rel, dir, nullptr);
+        if (dir && w->recursive) {
+          watch_add_dir(w, w->root + "/" + rel, rel, (int)std::count(rel.begin(), rel.end(), '/') + 1);
+        }
+      } else if (ev->mask & IN_DELETE) {
+        watch_add_rec(w, "disappeared", rel, dir, nullptr);
+      } else if (ev->mask & (IN_MODIFY | IN_CLOSE_WRITE | IN_ATTRIB)) {
+        if (!dir) watch_add_rec(w, "modified", rel, dir, nullptr);
+      }
+    }
+  }
+  if (!g_watch_flush) g_watch_flush = g_timeout_add(50, watch_flush_cb, nullptr);
+  return G_SOURCE_CONTINUE;
+}
+static void files_unwatch_win(const std::string& win) {
+  std::lock_guard<std::mutex> lk(g_watch_mx);
+  for (auto it = g_watches.begin(); it != g_watches.end();) {
+    if (it->second->win == win) { watch_drop_wds(it->second); delete it->second; it = g_watches.erase(it); }
+    else ++it;
+  }
+}
+// ops "watch" (p, recursive) → {w} and "unwatch" (w) → {}. Runs on the pool;
+// inotify_add_watch is synchronous, so a change right after observe()
+// resolves is already seen.
+static std::string files_watch_op(const tf::Req& r) {
+  if (r.op == "unwatch") {
+    std::lock_guard<std::mutex> lk(g_watch_mx);
+    auto it = g_watches.find(tf::qs(r, "w"));
+    if (it != g_watches.end() && it->second->win == r.win) {
+      watch_drop_wds(it->second);
+      delete it->second;
+      g_watches.erase(it);
+    }
+    return "{}";
+  }
+  std::string abs;
+  bool isdir = false;
+  int e = tf::watch_target(r, abs, isdir);
+  if (e) return e < 0 ? "{\"err\":\"EREVOKED\"}" : tf::jerr(e);
+  std::lock_guard<std::mutex> lk(g_watch_mx);
+  if (g_inotify < 0) {
+    g_inotify = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (g_inotify < 0) return tf::jerr(errno);
+    // the main loop reads it; g_unix_fd_add is thread-safe (default context)
+    g_unix_fd_add(g_inotify, G_IO_IN, watch_read_cb, nullptr);
+  }
+  TinyWatch* w = new TinyWatch;
+  w->win = r.win;
+  w->recursive = tf::qs(r, "recursive") == "1";
+  if (isdir) w->root = abs;
+  else {
+    w->root = abs.substr(0, abs.rfind('/'));
+    w->file = abs.substr(abs.rfind('/') + 1);
+    w->recursive = false;
+  }
+  if (w->root.empty()) w->root = "/";
+  watch_add_dir(w, w->root, "", 0);
+  if (w->wds.empty()) {
+    int err = errno;
+    delete w;
+    return tf::jerr(err ? err : EINVAL);
+  }
+  w->id = tf::rand_hex(8);
+  g_watches[w->id] = w;
+  return "{\"w\":" + tf::jstr(w->id) + "}";
+}
+
 static void app_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
-  std::string who, accept, range;
+  std::string who, ref, accept, range;
 #if WEBKIT_CHECK_VERSION(2, 36, 0)
   if (SoupMessageHeaders* rh = webkit_uri_scheme_request_get_http_headers(req)) {
     if (const char* o = soup_message_headers_get_one(rh, "Origin")) who = o;
+    if (const char* rf = soup_message_headers_get_one(rh, "Referer")) ref = rf;
     if (const char* a = soup_message_headers_get_one(rh, "Accept")) accept = a;
     if (const char* g = soup_message_headers_get_one(rh, "Range")) range = g;
   }
 #endif
+  if (who.empty() && !ref.empty()) who = origin_from_uri(ref.c_str());
   if (who.empty()) {
     WebKitWebView* wv = webkit_uri_scheme_request_get_web_view(req);
     who = origin_from_uri(wv ? webkit_web_view_get_uri(wv) : nullptr);
@@ -1431,8 +2092,16 @@ static void app_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
   }
   std::string path = dec;
   g_free(dec);
+  if (path.rfind("/__tiny/files/", 0) == 0) {
+    files_serve(req, uri ? uri : "", path, range, accept);
+    return;
+  }
+  if (path == "/__tiny/files.js") {
+    files_module(req);
+    return;
+  }
   bool tiny_file = path.rfind("/__tiny/file/", 0) == 0;
-  if (tiny_file && accept.find("text/html") != std::string::npos) {
+  if (tiny_file && contains_ci(accept, "text/html")) {
     app_finish_status(req, 403, "tiny.fileURL: not loadable as a page");
     return;
   }
@@ -1458,8 +2127,8 @@ static void app_scheme_cb(WebKitURISchemeRequest* req, gpointer) {
 //  - Host must be our own 127.0.0.1:<port> (DNS rebinding); an Origin
 //    header must be app://localhost (crossorigin media, for Web Audio); a
 //    document load (Accept: text/html) is refused;
-//  - only what a media element plays: audio/*, video/*, application/ogg,
-//    application/octet-stream. Never anything a browser would render or run;
+//  - only what a media element plays: audio/*, video/*, application/ogg
+//    (not octet-stream). Never anything a browser would render or run;
 //  - GET/HEAD, one byte range, streamed from the file in chunks (no copy of
 //    the whole file, no mmap a truncated file could SIGBUS);
 //    ACAO app://localhost, nosniff, CSP sandbox.
@@ -1473,10 +2142,11 @@ static void media_srv_status(SoupServerMessage* msg, guint code, const char* tex
 
 static bool media_playable_mime(const std::string& m) {
   return m.rfind("audio/", 0) == 0 || m.rfind("video/", 0) == 0 ||
-         m == "application/ogg" || m == "application/octet-stream";
+         m == "application/ogg";
 }
 
 // One response body, fed to libsoup a chunk at a time as each is written.
+static int g_media_active_sends = 0;
 struct MediaSend {
   int fd = -1;
   gint64 pos = 0, left = 0;
@@ -1530,7 +2200,7 @@ static void media_srv_cb(SoupServer*, SoupServerMessage* msg, const char*, GHash
   if (!host || g_media_host != host) why = "wrong Host";
   else if (diff) why = "wrong secret";
   else if (origin && strcmp(origin, TINY_APP_ORIGIN) != 0) why = "foreign Origin";
-  else if (accept && strstr(accept, "text/html")) why = "document load";
+  else if (accept && contains_ci(accept, "text/html")) why = "document load";
   if (why) {
     fprintf(stderr, "tinyjs: app:// media server refused a request (%s%s%s)\n", why,
             origin ? ", Origin " : "", origin ? origin : "");
@@ -1546,9 +2216,37 @@ static void media_srv_cb(SoupServer*, SoupServerMessage* msg, const char*, GHash
   }
   std::string path = dec;
   g_free(dec);
+  if (path.rfind("/__tiny/file/", 0) == 0) {
+    media_srv_status(msg, 403, "forbidden");
+    return;
+  }
   struct stat st;
-  std::string f = app_lookup(path, &st, false);
-  if (f.empty()) {
+  // tiny.files url() (handle.url() as a media src): /__tiny/files/u/<utok>/<name>.
+  // The url token (128 bits, read-only, one file, revoked with its grant)
+  // names its window; the secret above already limits this to app pages.
+  int held = -1;
+  std::string f;
+  if (path.rfind("/__tiny/files/u/", 0) == 0) {
+    std::string rest = path.substr(16);
+    size_t sl = rest.find('/');
+    std::string utok = rest.substr(0, sl);
+    tf::FdP fd;
+    std::string real_name;
+    std::string win = tf::url_win(utok);
+    if (win.empty() || tf::url_open(win, utok, fd, &st, &real_name) != 0) {
+      media_srv_status(msg, 404, "Not found");
+      return;
+    }
+    held = fcntl(fd->fd, F_DUPFD_CLOEXEC, 0);
+    if (held < 0) {
+      media_srv_status(msg, 503, "too many open files");
+      return;
+    }
+    f = real_name;
+  } else {
+    f = app_lookup(path, &st, false);
+  }
+  if (f.empty() && held < 0) {
     media_srv_status(msg, 404, "Not found");
     return;
   }
@@ -1556,11 +2254,17 @@ static void media_srv_cb(SoupServer*, SoupServerMessage* msg, const char*, GHash
   if (!media_playable_mime(mime)) {
     fprintf(stderr, "tinyjs: app:// media server refused %s (%s is not a media type)\n",
             path.c_str(), mime.c_str());
+    if (held >= 0) close(held);
     media_srv_status(msg, 403, "not a media type");
     return;
   }
-  int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
-  if (fd < 0 || fstat(fd, &st) != 0) {
+  if (g_media_active_sends >= 64) {
+    if (held >= 0) close(held);
+    media_srv_status(msg, 503, "too many streams");
+    return;
+  }
+  int fd = held >= 0 ? held : open(f.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
     if (fd >= 0) close(fd);
     media_srv_status(msg, 404, "Not found");
     return;
@@ -1602,11 +2306,13 @@ static void media_srv_cb(SoupServer*, SoupServerMessage* msg, const char*, GHash
   s->fd = fd;
   s->pos = br.start;
   s->left = len;
+  g_media_active_sends++;
   g_signal_connect(msg, "wrote-chunk", G_CALLBACK(media_send_next), s);
   g_signal_connect(msg, "finished", G_CALLBACK(+[](SoupServerMessage*, gpointer d) {
     MediaSend* s = (MediaSend*)d;
     close(s->fd);
     delete s;
+    if (g_media_active_sends > 0) g_media_active_sends--;
   }), s);
   media_send_next(msg, s);
 }
@@ -2882,6 +3588,7 @@ static gboolean present_file_chooser_x11(gpointer) {
   return G_SOURCE_REMOVE;
 }
 
+static void test_autodlg_arm();  // the TINYJS_TEST_AUTODLG hook, below
 static void do_dialog(const std::string& callid, const std::string& body) {
   auto f = split_tabs(body);
   std::string op = tab_field(f, 0);
@@ -2956,6 +3663,8 @@ static void do_dialog(const std::string& callid, const std::string& body) {
       }
     }
     g_idle_add(present_file_chooser_x11, nullptr);
+    // reaches the in-process chooser only (not the portal's, out of process)
+    test_autodlg_arm();
     gint res = gtk_native_dialog_run(GTK_NATIVE_DIALOG(dlg));
     if (res != GTK_RESPONSE_ACCEPT) {
       reply_to_call(callid, 0, "null");
@@ -3016,6 +3725,7 @@ static void do_dialog(const std::string& callid, const std::string& body) {
     gtk_dialog_add_button(GTK_DIALOG(dlg), ok.c_str(), GTK_RESPONSE_OK);
     gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_OK);
     present_dialog_x11(GTK_WINDOW(dlg));
+    test_autodlg_arm();
     gint res = gtk_dialog_run(GTK_DIALOG(dlg));
     gtk_widget_destroy(dlg);
     if (op == "alert") reply_to_call(callid, 0, "true");
@@ -3044,6 +3754,7 @@ static void do_dialog(const std::string& callid, const std::string& body) {
     gtk_box_pack_start(GTK_BOX(content), entry, FALSE, FALSE, 0);
     gtk_widget_show_all(dlg);
     present_dialog_x11(GTK_WINDOW(dlg));
+    test_autodlg_arm();
     gint res = gtk_dialog_run(GTK_DIALOG(dlg));
     std::string text = gtk_entry_get_text(GTK_ENTRY(entry));
     gtk_widget_destroy(dlg);
@@ -3196,10 +3907,12 @@ static std::string clipboard_json(bool count_only) {
     if (pix) {
       kind = "image";
       if (g_clip_image_tmp.empty()) {
-        g_clip_image_tmp = std::string(g_get_tmp_dir()) + "/tinyjs-clip-" +
-                           std::to_string(getpid()) + ".png";
+        std::string td = private_tmp_dir();
+        if (!td.empty()) g_clip_image_tmp = td + "/clip.png";
       }
-      if (gdk_pixbuf_save(pix, g_clip_image_tmp.c_str(), "png", nullptr, NULL)) {
+      if (!g_clip_image_tmp.empty() &&
+          gdk_pixbuf_save(pix, g_clip_image_tmp.c_str(), "png", nullptr, NULL)) {
+        chmod(g_clip_image_tmp.c_str(), 0600);
         image_json = json_escape(g_clip_image_tmp);
         size_json = "{\"width\":" + std::to_string(gdk_pixbuf_get_width(pix)) +
                     ",\"height\":" + std::to_string(gdk_pixbuf_get_height(pix)) + "}";
@@ -3662,9 +4375,9 @@ static void wire_notification_signals() {
         auto it = g_notif_ids.find(nid);
         if (it == g_notif_ids.end() || !action) return;
         if (!strcmp(action, "default")) {
-          pipe_write_line("NOTIFYCLICK " + it->second);
+          pipe_write_line("NOTIFYCLICK " + wire_escape(it->second));
         } else {
-          pipe_write_line("NOTIFYACTION " + it->second + "\t" + action + "\t");
+          pipe_write_line("NOTIFYACTION " + wire_escape(it->second) + "\t" + wire_escape(action) + "\t");
         }
       }, nullptr, nullptr);
   g_dbus_connection_signal_subscribe(bus, "org.freedesktop.Notifications",
@@ -3905,14 +4618,14 @@ static void do_secret(const std::string& qid, const std::string& rest) {
   send_got(qid, "{\"ok\":false,\"error\":\"bad secret op\"}");
 }
 
-// --- app.cookies (#46): the default WebKitWebContext's cookie manager ---------
-// Every window uses the default context, so this is the whole app's jar,
+// --- app.cookies (#46): the app's WebKitWebContext's cookie manager ----------
+// Every window uses that one context (web_ctx), so this is the whole app's jar,
 // HttpOnly included. The bridge filters; get answers what WebKit gives it.
 // COOKIES <qid> get\t<url>   ('' = whole jar, WebKitGTK 2.42+)
 // COOKIES <qid> set\t<name>\t<value>\t<domain>\t<path>\t<expiresMs>\t<secure01>\t<httpOnly01>\t<samesite>
 // COOKIES <qid> delete\t<name>\t<domain>\t<path>     GOT {ok, removed}
 static WebKitCookieManager* cookie_manager() {
-  return webkit_web_context_get_cookie_manager(webkit_web_context_get_default());
+  return webkit_web_context_get_cookie_manager(web_ctx());
 }
 
 static std::string soup_cookie_json(SoupCookie* c) {
@@ -4007,8 +4720,10 @@ static void do_cookies(const std::string& qid, const std::string& rest) {
                                     field(3).c_str(), field(4).c_str(), -1);
     if (!expires.empty()) {
       GDateTime* dt = g_date_time_new_from_unix_utc(std::atoll(expires.c_str()) / 1000);
-      soup_cookie_set_expires(c, dt);
-      g_date_time_unref(dt);
+      if (dt) {
+        soup_cookie_set_expires(c, dt);
+        g_date_time_unref(dt);
+      }
     }
     soup_cookie_set_secure(c, field(6) == "1");
     soup_cookie_set_http_only(c, field(7) == "1");
@@ -4491,41 +5206,83 @@ static gboolean tap_link_tick(gpointer) {
 // grep -B20) swept up neighbouring nodes' ids and destroyed OTHER
 // applications' streams: stopping a tap silenced Firefox until it was
 // reloaded. Only ever destroy the id that our own uniquely-named node owns.
-static void tap_destroy_sink() {
-  if (g_tap_sink.empty()) return;
-  std::string script =
-      "pw-cli ls Node 2>/dev/null | awk '/^[[:space:]]*id [0-9]+/{id=$2; "
-      "gsub(/[^0-9]/,\"\",id)} /node\\.name = \"" + g_tap_sink +
-      "\"/{print id}' | while read n; do pw-cli destroy \"$n\" >/dev/null 2>&1; done";
-  const gchar* argv[] = {"sh", "-c", script.c_str(), nullptr};
-  g_spawn_async(nullptr, (gchar**)argv, nullptr,
-                (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                              G_SPAWN_STDERR_TO_DEV_NULL),
-                nullptr, nullptr, nullptr, nullptr);
-  g_tap_sink.clear();
+// Run `pw-cli ls Node` without a shell and return (node_id, node_name) pairs.
+static std::vector<std::pair<std::string, std::string>> pw_list_nodes() {
+  std::vector<std::pair<std::string, std::string>> out;
+  const gchar* argv[] = {"pw-cli", "ls", "Node", nullptr};
+  gchar* stdout_buf = nullptr;
+  gint status = 0;
+  if (!g_spawn_sync(nullptr, (gchar**)argv, nullptr,
+                    (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDERR_TO_DEV_NULL),
+                    nullptr, nullptr, &stdout_buf, nullptr, &status, nullptr) || !stdout_buf) {
+    if (stdout_buf) g_free(stdout_buf);
+    return out;
+  }
+  std::string text(stdout_buf);
+  g_free(stdout_buf);
+  std::string cur_id;
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t nl = text.find('\n', pos);
+    std::string line = text.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos);
+    pos = nl == std::string::npos ? text.size() : nl + 1;
+    size_t s = line.find_first_not_of(" \t");
+    if (s == std::string::npos) continue;
+    std::string trimmed = line.substr(s);
+    if (trimmed.rfind("id ", 0) == 0) {
+      size_t i = 3;
+      std::string id;
+      while (i < trimmed.size() && trimmed[i] >= '0' && trimmed[i] <= '9') id += trimmed[i++];
+      if (!id.empty()) cur_id = id;
+    } else if (!cur_id.empty()) {
+      size_t k = trimmed.find("node.name = \"");
+      if (k != std::string::npos) {
+        size_t vs = k + 13;
+        size_t ve = trimmed.find('"', vs);
+        if (ve != std::string::npos) out.push_back({cur_id, trimmed.substr(vs, ve - vs)});
+      }
+    }
+  }
+  return out;
 }
 
-// Reap tap sinks orphaned by an app that died without reaching its teardown —
-// SIGKILL, a crash, a `kill` from a script. object.linger is what makes the
-// sink outlive the pw-cli that created it, so nothing in the session will ever
-// collect one: they pile up in the sink list, and in WirePlumber's saved state,
-// for as long as the machine is up. Each is named with its owner's pid, so a
-// dead pid means a dead sink. A pid the kernel HAS recycled onto some unrelated
-// process just leaves the sink alone — leaking one is recoverable, destroying a
-// live app's sink is not.
+static void pw_run_sync(const std::vector<std::string>& args) {
+  std::vector<const gchar*> argv;
+  for (const auto& a : args) argv.push_back(a.c_str());
+  argv.push_back(nullptr);
+  g_spawn_sync(nullptr, (gchar**)argv.data(), nullptr,
+               (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
+                             G_SPAWN_STDERR_TO_DEV_NULL),
+               nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+}
+
+static void tap_destroy_sink() {
+  if (g_tap_sink.empty()) return;
+  std::string target = g_tap_sink;
+  g_tap_sink.clear();
+  std::thread([target]() {
+    for (const auto& kv : pw_list_nodes()) {
+      if (kv.second == target) pw_run_sync({"pw-cli", "destroy", kv.first});
+    }
+  }).detach();
+}
+
 static void tap_sweep_stale() {
-  static const char* script =
-      "pw-cli ls Node 2>/dev/null | awk '"
-      "/^[[:space:]]*id [0-9]+/{id=$2; gsub(/[^0-9]/,\"\",id)} "
-      "/node\\.name = \"tinyjs-tap-/{p=$0; sub(/.*tinyjs-tap-/,\"\",p); "
-      "sub(/\".*/,\"\",p); print id, p}' "
-      "| while read n p; do kill -0 \"$p\" 2>/dev/null || "
-      "pw-cli destroy \"$n\" >/dev/null 2>&1; done";
-  const gchar* argv[] = {"sh", "-c", script, nullptr};
-  g_spawn_async(nullptr, (gchar**)argv, nullptr,
-                (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                              G_SPAWN_STDERR_TO_DEV_NULL),
-                nullptr, nullptr, nullptr, nullptr);
+  std::thread([]() {
+    const std::string prefix = "tinyjs-tap-";
+    for (const auto& kv : pw_list_nodes()) {
+      if (kv.second.rfind(prefix, 0) != 0) continue;
+      std::string pstr = kv.second.substr(prefix.size());
+      if (pstr.empty()) continue;
+      bool digits = true;
+      for (unsigned char c : pstr) if (c < '0' || c > '9') { digits = false; break; }
+      if (!digits) continue;
+      pid_t pid = (pid_t)strtol(pstr.c_str(), nullptr, 10);
+      if (pid > 0 && kill(pid, 0) != 0 && errno == ESRCH) {
+        pw_run_sync({"pw-cli", "destroy", kv.first});
+      }
+    }
+  }).detach();
 }
 
 // ---------------------------------------------------------- audio filters ---
@@ -4574,21 +5331,17 @@ static std::string eq_num(double v) {
 // later — a second window, a page reload — must be routed too.
 static void eq_route(const std::string& sink) {
   if (g_app_id.empty() && g_smp_node.empty()) return;
-  std::string val = sink.empty() ? "" : sink;
-  // Everything this app plays: the WebKit streams (node.name == app id) and
-  // the sampler's own stream, when it exists — awk alternation matches both.
-  std::string names = g_app_id.empty() ? g_smp_node
-      : g_smp_node.empty() ? g_app_id : g_app_id + "|" + g_smp_node;
-  std::string script =
-      "pw-cli ls Node 2>/dev/null | awk '/^[[:space:]]*id [0-9]+/{id=$2; "
-      "gsub(/[^0-9]/,\"\",id)} /node\\.name = \"(" + names +
-      ")\"/{print id}' | while read n; do pw-metadata \"$n\" target.object \"" +
-      val + "\" >/dev/null 2>&1; done";
-  const gchar* argv[] = {"sh", "-c", script.c_str(), nullptr};
-  g_spawn_async(nullptr, (gchar**)argv, nullptr,
-                (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                              G_SPAWN_STDERR_TO_DEV_NULL),
-                nullptr, nullptr, nullptr, nullptr);
+  std::string app_id = g_app_id;
+  std::string smp_node = g_smp_node;
+  std::string val = sink;
+  std::thread([app_id, smp_node, val]() {
+    for (const auto& kv : pw_list_nodes()) {
+      if ((!app_id.empty() && kv.second == app_id) ||
+          (!smp_node.empty() && kv.second == smp_node)) {
+        pw_run_sync({"pw-metadata", kv.first, "target.object", val});
+      }
+    }
+  }).detach();
 }
 
 static gboolean eq_route_tick(gpointer) {
@@ -4656,19 +5409,20 @@ static std::string eq_config(const std::string& sink) {
 // yields a 0.1 R/L ratio at the sink.)
 static void eq_apply_balance() {
   if (g_eq_sink.empty()) return;
-  double bal = g_eq_balance < -1 ? -1 : g_eq_balance > 1 ? 1 : g_eq_balance;
+  double bal = std::isfinite(g_eq_balance) ? g_eq_balance : 0.0;
+  bal = bal < -1 ? -1 : bal > 1 ? 1 : bal;
   double l = bal > 0 ? 1.0 - bal : 1.0;
   double r = bal < 0 ? 1.0 + bal : 1.0;
-  std::string script =
-      "id=$(pw-cli ls Node 2>/dev/null | awk '/^[[:space:]]*id [0-9]+/{i=$2; "
-      "gsub(/[^0-9]/,\"\",i)} /node\\.name = \"" + g_eq_sink + "-out\"/"
-      "{print i; exit}'); [ -n \"$id\" ] && pw-cli set-param \"$id\" Props "
-      "'{ channelVolumes = [ " + eq_num(l) + ", " + eq_num(r) + " ] }' >/dev/null 2>&1";
-  const gchar* argv[] = {"sh", "-c", script.c_str(), nullptr};
-  g_spawn_async(nullptr, (gchar**)argv, nullptr,
-                (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                              G_SPAWN_STDERR_TO_DEV_NULL),
-                nullptr, nullptr, nullptr, nullptr);
+  std::string out_node = g_eq_sink + "-out";
+  std::string props = "{ channelVolumes = [ " + eq_num(l) + ", " + eq_num(r) + " ] }";
+  std::thread([out_node, props]() {
+    for (const auto& kv : pw_list_nodes()) {
+      if (kv.second == out_node) {
+        pw_run_sync({"pw-cli", "set-param", kv.first, "Props", props});
+        break;
+      }
+    }
+  }).detach();
 }
 
 static void eq_push_params(int only);   // defined below; eq_start needs it
@@ -4711,10 +5465,12 @@ static bool eq_start() {
                      (GSpawnFlags)(G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL |
                                    G_SPAWN_STDERR_TO_DEV_NULL),
                      nullptr, nullptr, &g_eq_pid, &err)) {
+    g_free(pwcli);
     if (err) g_error_free(err);
     g_eq_sink.clear();
     return false;
   }
+  g_free(pwcli);
   // The sink takes a moment to appear. Route our streams once it has, and
   // re-push the control values: anything that arrived between the spawn and
   // the sink existing (a balance change right after the chain is built) would
@@ -4758,21 +5514,23 @@ static void eq_push_params(int only) {
   }
   if (pairs.empty()) return;
   const size_t CHUNK = 18;   // comfortably under the ~20-pair ceiling
-  std::string script =
-      "id=$(pw-cli ls Node 2>/dev/null | awk '/^[[:space:]]*id [0-9]+/{i=$2; "
-      "gsub(/[^0-9]/,\"\",i)} /node\\.name = \"" + g_eq_sink +
-      "\"/{print i; exit}'); [ -n \"$id\" ] || exit 0; ";
+  std::vector<std::string> props_list;
   for (size_t at = 0; at < pairs.size(); at += CHUNK) {
     std::string chunk;
     for (size_t j = at; j < pairs.size() && j < at + CHUNK; j++) chunk += pairs[j] + " ";
-    script += "pw-cli set-param \"$id\" Props '{ params = [ " + chunk +
-              "] }' >/dev/null 2>&1; ";
+    props_list.push_back("{ params = [ " + chunk + "] }");
   }
-  const gchar* argv[] = {"sh", "-c", script.c_str(), nullptr};
-  g_spawn_async(nullptr, (gchar**)argv, nullptr,
-                (GSpawnFlags)(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL |
-                              G_SPAWN_STDERR_TO_DEV_NULL),
-                nullptr, nullptr, nullptr, nullptr);
+  std::string sink = g_eq_sink;
+  std::thread([sink, props_list]() {
+    std::string id;
+    for (const auto& kv : pw_list_nodes()) {
+      if (kv.second == sink) { id = kv.first; break; }
+    }
+    if (id.empty()) return;
+    for (const auto& p : props_list) {
+      pw_run_sync({"pw-cli", "set-param", id, "Props", p});
+    }
+  }).detach();
 }
 
 // Dragging a slider fires input events far faster than a process can be
@@ -4855,8 +5613,8 @@ static pw_stream* g_smp_stream = nullptr;
 static spa_hook g_smp_listener;
 
 static void smp_voice_targets(SmpVoice& v) {
-  float pan = v.pan < -1 ? -1.0f : v.pan > 1 ? 1.0f : v.pan;
-  float vol = v.vol < 0 ? 0.0f : v.vol;
+  float pan = std::isfinite(v.pan) ? (v.pan < -1 ? -1.0f : v.pan > 1 ? 1.0f : v.pan) : 0.0f;
+  float vol = std::isfinite(v.vol) ? (v.vol < 0 ? 0.0f : v.vol > 8.0f ? 8.0f : v.vol) : 1.0f;
   const float H = (float)M_PI / 2;
   if (v.snd && v.snd->channels == 1) {
     float x = (pan + 1) * 0.5f;
@@ -4901,11 +5659,14 @@ static void smp_on_process(void*) {
       if (!s.frames) { v.active = false; continue; }
       const float* pcm = s.pcm.data();
       for (uint32_t f = 0; f < frames; f++) {
+        if (!std::isfinite(v.pos) || v.pos < 0.0) { v.active = false; break; }
         if (v.pos >= (double)s.frames) {
           if (!v.loop) { v.active = false; break; }
           v.pos = fmod(v.pos, (double)s.frames);
+          if (!std::isfinite(v.pos) || v.pos < 0.0) { v.active = false; break; }
         }
         size_t i0 = (size_t)v.pos;
+        if (i0 >= s.frames) { v.active = false; break; }
         float frac = (float)(v.pos - (double)i0);
         size_t i1 = i0 + 1;
         if (i1 >= s.frames) i1 = v.loop ? 0 : i0;
@@ -5043,15 +5804,27 @@ static void do_sampler_load(const std::string& qid, const std::string& body) {
       }
     }
     snd->channels = (int)dec.outputChannels;
+    if (snd->channels < 1 || snd->channels > 2) {
+      ma_decoder_uninit(&dec);
+      smp_err(qid, "sampler: unsupported channel count");
+      return;
+    }
     const ma_uint64 CHUNK = 4096;
+    constexpr size_t kMaxSmpSamples = 64 * 1024 * 1024;  // ~256 MiB f32 cap
     std::vector<float> buf(CHUNK * snd->channels);
+    bool too_big = false;
     for (;;) {
       ma_uint64 got = 0;
       ma_result r = ma_decoder_read_pcm_frames(&dec, buf.data(), CHUNK, &got);
-      if (got > 0) snd->pcm.insert(snd->pcm.end(), buf.data(), buf.data() + got * snd->channels);
+      if (got > 0) {
+        size_t add = (size_t)got * (size_t)snd->channels;
+        if (snd->pcm.size() + add > kMaxSmpSamples) { too_big = true; break; }
+        snd->pcm.insert(snd->pcm.end(), buf.data(), buf.data() + add);
+      }
       if (r != MA_SUCCESS || got < CHUNK) break;
     }
     ma_decoder_uninit(&dec);
+    if (too_big) { smp_err(qid, "sampler: decoded audio exceeds limit"); return; }
     snd->frames = snd->pcm.size() / snd->channels;
     if (!snd->frames) { smp_err(qid, "sampler: " + path + " decoded to no audio"); return; }
     {
@@ -5081,7 +5854,10 @@ static void smp_play(const std::string& rest) {
   double pan = atof(tab_field(f, 3).c_str());
   double rate = atof(tab_field(f, 4).c_str());
   bool loop = tab_field(f, 5) == "1";
-  if (rate <= 0) rate = 1;
+  if (!std::isfinite(vol)) vol = 1.0;
+  if (!std::isfinite(pan)) pan = 0.0;
+  if (!std::isfinite(rate) || rate <= 0.0) rate = 1.0;
+  if (rate > 64.0) rate = 64.0;
   std::lock_guard<std::mutex> lock(g_smp_mutex);
   // Voice cap with oldest-first stealing: play() never fails for "too many".
   // The stolen voice fades (~5ms) in its slot; the new one takes a free slot.
@@ -5126,11 +5902,17 @@ static void smp_set(const std::string& rest) {
   std::lock_guard<std::mutex> lock(g_smp_mutex);
   for (SmpVoice& v : g_smp_voices) {
     if (!v.active || v.vid != vid || v.fading) continue;
-    if (tab_field(f, 1) != "_") v.vol = (float)atof(tab_field(f, 1).c_str());
-    if (tab_field(f, 2) != "_") v.pan = (float)atof(tab_field(f, 2).c_str());
+    if (tab_field(f, 1) != "_") {
+      double nv = atof(tab_field(f, 1).c_str());
+      if (std::isfinite(nv)) v.vol = (float)nv;
+    }
+    if (tab_field(f, 2) != "_") {
+      double np = atof(tab_field(f, 2).c_str());
+      if (std::isfinite(np)) v.pan = (float)np;
+    }
     if (tab_field(f, 3) != "_") {
       double r = atof(tab_field(f, 3).c_str());
-      if (r > 0) v.rate = r;
+      if (std::isfinite(r) && r > 0.0) v.rate = r > 64.0 ? 64.0 : r;
     }
     smp_voice_targets(v);
     return;
@@ -5157,6 +5939,7 @@ static void smp_stop_all() {
 }
 
 static void smp_master(double val) {
+  if (!std::isfinite(val)) return;
   std::lock_guard<std::mutex> lock(g_smp_mutex);
   g_smp_master_target = val < 0 ? 0.0f : val > 8 ? 8.0f : (float)val;
 }
@@ -5444,14 +6227,19 @@ static bool do_keystroke(const std::string& combo) {
     return 0;
   };
   unsigned masks[] = {ControlMask, Mod1Mask, ShiftMask, Mod4Mask};
+  std::vector<KeyCode> mod_codes;
   for (unsigned m : masks) {
-    if (c.mods & m) XTestFakeKeyEvent(dpy, mod_key(m), True, 0);
+    if (c.mods & m) {
+      KeyCode mk = mod_key(m);
+      if (!mk) return false;
+      mod_codes.push_back(mk);
+    }
   }
+  for (KeyCode mk : mod_codes) XTestFakeKeyEvent(dpy, mk, True, 0);
   XTestFakeKeyEvent(dpy, key, True, 0);
   XTestFakeKeyEvent(dpy, key, False, 0);
-  for (unsigned m : masks) {
-    if (c.mods & m) XTestFakeKeyEvent(dpy, mod_key(m), False, 0);
-  }
+  for (auto it = mod_codes.rbegin(); it != mod_codes.rend(); ++it)
+    XTestFakeKeyEvent(dpy, *it, False, 0);
   XFlush(dpy);
   return true;
 }
@@ -5505,6 +6293,8 @@ static std::string x11_hotkey_register(const std::string& id, const std::string&
   KeyCombo c = parse_combo(combo);
   KeyCode code = c.ok ? XKeysymToKeycode(dpy, c.keysym) : 0;
   if (!code) return "unknown key";
+  bool is_fn = c.keysym >= XK_F1 && c.keysym <= XK_F20;
+  if (!c.mods && !is_fn) return "global hotkey requires at least one modifier";
   Window root = DefaultRootWindow(dpy);
   auto it = g_hotkeys.find(id);
   if (it != g_hotkeys.end()) {
@@ -6090,6 +6880,16 @@ static void do_shell(const std::string& qid, const std::string& rest) {
       if (!u) { fail("bad path"); return; }
       uri = u;
       g_free(u);
+    } else {
+      size_t col = uri.find(':');
+      if (col != std::string::npos) {
+        std::string sch = uri.substr(0, col);
+        for (auto& c : sch) c = (char)g_ascii_tolower(c);
+        if (sch == "javascript" || sch == "vbscript" || sch == "data") {
+          fail("blocked URL scheme");
+          return;
+        }
+      }
     }
     GError* err = nullptr;
     if (g_app_info_launch_default_for_uri(uri.c_str(), nullptr, &err)) ok();
@@ -6157,15 +6957,54 @@ static std::string parent_exe() {
   return buf;
 }
 
+static std::string desktop_clean_line(const std::string& s) {
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char c : s) {
+    if (c == '\r' || c == '\n' || c == 0) continue;
+    out += (char)c;
+  }
+  return out;
+}
+
+// Two layers (Desktop Entry spec, "The Exec key"): Exec quoting escapes
+// \ " $ ` with a backslash, then the key-file string layer escapes every
+// backslash again. Without the second layer GLib refuses the whole value
+// (`\"`, `\$` are not key-file escapes) and the entry never launches.
+static std::string desktop_exec_quote(const std::string& arg) {
+  std::string out = "\"";
+  for (unsigned char c : arg) {
+    if (c == '\r' || c == '\n' || c == 0) continue;
+    if (c == '\\') out += "\\\\\\\\";
+    else if (c == '"' || c == '$' || c == '`') { out += "\\\\"; out += (char)c; }
+    else if (c == '%') out += "%%";
+    else out += (char)c;
+  }
+  out += "\"";
+  return out;
+}
+
 static std::string autostart_path() {
   const char* cfg = getenv("XDG_CONFIG_HOME");
   std::string base = cfg && *cfg ? cfg : home_dir() + "/.config";
-  return base + "/autostart/" + (g_app_id.empty() ? "tinyjs-app" : g_app_id) + ".desktop";
+  std::string safe_id;
+  for (unsigned char c : g_app_id) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') safe_id += (char)c;
+  }
+  while (!safe_id.empty() && safe_id[0] == '.') safe_id.erase(0, 1);
+  if (safe_id.empty() || safe_id.find("..") != std::string::npos) safe_id = "tinyjs-app";
+  return base + "/autostart/" + safe_id + ".desktop";
 }
 
 static void do_login(const std::string& qid, const std::string& rest) {
   std::string op = rest.substr(0, rest.find('\t'));
   std::string exe = parent_exe();
+  const std::string del_sfx = " (deleted)";
+  if (exe.size() > del_sfx.size() &&
+      exe.compare(exe.size() - del_sfx.size(), del_sfx.size(), del_sfx) == 0) {
+    exe.erase(exe.size() - del_sfx.size());
+  }
   std::string base = exe.substr(exe.rfind('/') + 1);
   if (exe.empty() || base == "tjs") {
     send_got(qid, "{\"status\":\"unsupported\",\"ok\":false,\"error\":null}");
@@ -6187,8 +7026,10 @@ static void do_login(const std::string& qid, const std::string& rest) {
     char* dir = g_path_get_dirname(path.c_str());
     g_mkdir_with_parents(dir, 0755);
     g_free(dir);
-    std::string desktop = "[Desktop Entry]\nType=Application\nName=" + g_app_name +
-        "\nExec=\"" + exe + "\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n";
+    std::string desktop = "[Desktop Entry]\nType=Application\nName=" +
+        desktop_clean_line(g_app_name) +
+        "\nExec=" + desktop_exec_quote(exe) +
+        "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n";
     bool ok = g_file_set_contents(path.c_str(), desktop.c_str(), desktop.size(), nullptr);
     send_got(qid, ok ? "{\"status\":\"enabled\",\"ok\":true,\"error\":null}"
                      : "{\"status\":\"disabled\",\"ok\":false,\"error\":\"write failed\"}");
@@ -6206,10 +7047,15 @@ static void do_sound(const std::string& qid, const std::string& rest) {
   }
   std::string path = target;
   if (!file_exists(path)) {
-    // a system sound name — try the freedesktop sound theme
-    for (const char* ext : {".oga", ".ogg", ".wav"}) {
-      std::string cand = "/usr/share/sounds/freedesktop/stereo/" + target + ext;
-      if (file_exists(cand)) { path = cand; break; }
+    bool safe_theme = !target.empty() && target[0] != '-' &&
+                      target.find('/') == std::string::npos &&
+                      target.find("..") == std::string::npos;
+    if (safe_theme) {
+      // a system sound name — try the freedesktop sound theme
+      for (const char* ext : {".oga", ".ogg", ".wav"}) {
+        std::string cand = "/usr/share/sounds/freedesktop/stereo/" + target + ext;
+        if (file_exists(cand)) { path = cand; break; }
+      }
     }
   }
   if (!file_exists(path)) { send_got(qid, "{\"ok\":false}"); return; }
@@ -6218,7 +7064,7 @@ static void do_sound(const std::string& qid, const std::string& rest) {
     if (!exe_path) continue;
     std::string cmd = std::string(exe_path);
     g_free(exe_path);
-    const gchar* argv[] = {cmd.c_str(), path.c_str(), nullptr};
+    const gchar* argv[] = {cmd.c_str(), "--", path.c_str(), nullptr};
     GError* err = nullptr;
     if (g_spawn_async(nullptr, (gchar**)argv, nullptr,
                       (GSpawnFlags)(G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL),
@@ -6242,10 +7088,11 @@ static void do_capture(const std::string& qid, const std::string&) {
     send_got(qid, "{\"ok\":false,\"error\":\"screen capture needs an X11 session (Wayland: unsupported)\"}");
     return;
   }
-  std::string path = std::string(g_get_tmp_dir()) + "/tinyjs-capture-" +
-                     std::to_string(getpid()) + "-" +
-                     std::to_string(g_get_monotonic_time()) + ".png";
+  std::string td = private_tmp_dir();
+  if (td.empty()) { g_object_unref(pix); send_got(qid, "{\"ok\":false,\"error\":\"could not save capture\"}"); return; }
+  std::string path = td + "/capture-" + std::to_string(g_get_monotonic_time()) + "-" + tf::rand_hex(4) + ".png";
   bool ok = gdk_pixbuf_save(pix, path.c_str(), "png", nullptr, NULL);
+  if (ok) chmod(path.c_str(), 0600);
   int pw = gdk_pixbuf_get_width(pix), ph = gdk_pixbuf_get_height(pix);
   g_object_unref(pix);
   if (!ok) { send_got(qid, "{\"ok\":false,\"error\":\"could not save capture\"}"); return; }
@@ -6305,10 +7152,11 @@ static void do_thumb(const std::string& qid, const std::string& rest) {
   GdkPixbuf* scaled = gdk_pixbuf_scale_simple(pix, tw > 0 ? tw : 1,
                                               th > 0 ? th : 1, GDK_INTERP_BILINEAR);
   g_object_unref(pix);
-  std::string out = std::string(g_get_tmp_dir()) + "/tinyjs-thumb-" +
-                    std::to_string(getpid()) + "-" +
-                    std::to_string(g_get_monotonic_time()) + ".png";
+  std::string td = private_tmp_dir();
+  if (td.empty()) { if (scaled) g_object_unref(scaled); send_got(qid, "{\"ok\":false,\"error\":\"no thumbnail\"}"); return; }
+  std::string out = td + "/thumb-" + std::to_string(g_get_monotonic_time()) + "-" + tf::rand_hex(4) + ".png";
   bool ok = scaled && gdk_pixbuf_save(scaled, out.c_str(), "png", nullptr, NULL);
+  if (ok) chmod(out.c_str(), 0600);
   if (scaled) g_object_unref(scaled);
   if (!ok) { send_got(qid, "{\"ok\":false,\"error\":\"no thumbnail\"}"); return; }
   send_got(qid, "{\"ok\":true,\"path\":" + json_escape(out) +
@@ -6324,13 +7172,15 @@ static void do_say(const std::string& qid, const std::string& rest) {
   std::string text = wire_unescape(tab_field(f, 0));
   std::string voice = wire_unescape(tab_field(f, 1));
   double rate = atof(tab_field(f, 2).c_str());
+  if (!std::isfinite(rate) || rate <= 0.0) rate = 0.5;
+  if (rate > 1.0) rate = 1.0;
   char* exe = g_find_program_in_path("spd-say");
   if (!exe) { send_got(qid, "{\"ok\":false}"); return; }
   // spd-say rate: -100..100; tinyjs rate: 0..1 with ~0.5 normal
-  int spd_rate = (int)((rate <= 0 ? 0.5 : rate) * 200 - 100);
+  int spd_rate = (int)(rate * 200.0 - 100.0);
   std::string rate_s = std::to_string(spd_rate);
   std::vector<const gchar*> argv = {exe, "-w", "-r", rate_s.c_str()};
-  if (!voice.empty()) {
+  if (!voice.empty() && voice[0] != '-') {
     // `voice` is either an id from voices() (a spd synthesis voice name, -y) or
     // a language tag like 'en-AU' (-l). Anything shaped like a bare ISO code
     // is treated as the latter.
@@ -6342,6 +7192,7 @@ static void do_say(const std::string& qid, const std::string& rest) {
     argv.push_back(lang_tag ? "-l" : "-y");
     argv.push_back(voice.c_str());
   }
+  argv.push_back("--");
   argv.push_back(text.c_str());
   argv.push_back(nullptr);
   GPid pid = 0;
@@ -6632,7 +7483,7 @@ static void do_spotlight(const std::string& qid, const std::string& rest) {
   char* exe = g_find_program_in_path("plocate");
   if (!exe) exe = g_find_program_in_path("locate");
   if (exe) {
-    cmd = {exe, "-i", "-l", "100", query};
+    cmd = {exe, "-i", "-l", "100", "--", query};
     g_free(exe);
   } else if ((exe = g_find_program_in_path("find"))) {
     // No index available — a bounded, pruned find under $HOME. Depth-capped
@@ -6760,6 +7611,32 @@ static std::string g_popup_mode;      // TINYJS_POPUPS: "" = external | window |
 
 static WebKitWebView* make_webview(const std::string& winid,
                                    WebKitWebView* related = nullptr);
+
+// The app's one WebKitWebContext. Normally WebKit's default, whose storage is
+// $XDG_DATA_HOME/<prgname> and $XDG_CACHE_HOME/<prgname>. A portable app
+// (TINYJS_PORTABLE_DIR, set by the bridge once it has checked the folder) gets
+// its own context whose data manager lives in that folder instead: cookies,
+// localStorage, IndexedDB, caches. Every window, the cookie jar, the custom
+// schemes and downloads go through here, so they all see the same storage.
+static WebKitWebContext* web_ctx() {
+  static WebKitWebContext* ctx = [] {
+    const char* dir = getenv("TINYJS_PORTABLE_DIR");
+    if (!dir || dir[0] != '/') return webkit_web_context_get_default();
+    std::string d = dir;
+    WebKitWebsiteDataManager* dm = webkit_website_data_manager_new(
+        "base-data-directory", (d + "/WebKit").c_str(),
+        "base-cache-directory", (d + "/Cache/WebKit").c_str(), NULL);
+    WebKitWebContext* c = webkit_web_context_new_with_website_data_manager(dm);
+    g_object_unref(dm);
+    // A data manager of our own keeps cookies in memory unless given a file,
+    // so logins would end with the app.
+    webkit_cookie_manager_set_persistent_storage(
+        webkit_web_context_get_cookie_manager(c), (d + "/WebKit/cookies.sqlite").c_str(),
+        WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+    return c;
+  }();
+  return ctx;
+}
 static gboolean on_secwin_delete(GtkWidget*, GdkEvent*, gpointer);
 static void on_secwin_destroy(GtkWidget*, gpointer);
 
@@ -6768,6 +7645,15 @@ static std::string tiny_winid_for_wv(WebKitWebView* wv) {
   for (auto& kv : g_secwins)
     if (kv.second->wv == wv) return kv.first;
   return "main";
+}
+
+// tiny.files: the window a request came from, or "" (never "main" by default)
+static std::string files_winid_strict(WebKitWebView* wv) {
+  if (!wv) return "";
+  if (wv == g_wv) return "main";
+  for (auto& kv : g_secwins)
+    if (kv.second->wv == wv) return kv.first;
+  return "";
 }
 
 // scheme://host[:port] with default ports elided, bare "file://", literal
@@ -6782,9 +7668,13 @@ static std::string origin_from_uri(const char* uri) {
   const char* host = g_uri_get_host(u);
   int port = g_uri_get_port(u);
   if (scheme && host && *host) {
-    out = std::string(scheme) + "://" + host;
-    bool dflt = port == -1 || (!strcmp(scheme, "http") && port == 80) ||
-                (!strcmp(scheme, "https") && port == 443);
+    std::string sch = scheme, h = host;
+    for (auto& c : sch) c = (char)g_ascii_tolower(c);
+    for (auto& c : h) c = (char)g_ascii_tolower(c);
+    if (h.find(':') != std::string::npos && h.front() != '[') h = "[" + h + "]";
+    out = sch + "://" + h;
+    bool dflt = port == -1 || (sch == "http" && port == 80) ||
+                (sch == "https" && port == 443);
     if (!dflt) out += ":" + std::to_string(port);
   }
   g_uri_unref(u);
@@ -6829,6 +7719,9 @@ static gboolean test_autodlg_tick(gpointer data) {
 }
 
 static void test_autodlg_arm() {
+  std::string pexe = parent_exe();
+  std::string pbase = pexe.substr(pexe.rfind('/') + 1);
+  if (!pexe.empty() && pbase != "tjs") return;  // disabled in built packaged apps
   const char* mode = getenv("TINYJS_TEST_AUTODLG");
   if (!mode || !*mode) return;
   g_timeout_add(200, test_autodlg_tick, new std::pair<std::string, int>(mode, 30));
@@ -6959,6 +7852,11 @@ static void on_load_changed(WebKitWebView* wv, WebKitLoadEvent ev, gpointer) {
     // The document exists now (document-start scripts have run, so the shim
     // is there to receive it) — hand this page its call token.
     assign_call_token(wv, tiny_winid_for_wv(wv));
+    // A new document: the old one's tiny.files grants and watches die with it.
+    {
+      std::string fw = files_winid_strict(wv);
+      if (!fw.empty()) { tf::revoke_win(fw); files_unwatch_win(fw); }
+    }
     // The old document's find results describe text that is gone.
     find_forget(wv);
     nav_event(wv, "commit", uri, nullptr);
@@ -7024,6 +7922,7 @@ struct NavPending {
   bool other = false;  // other URL scheme: never used, only 'external' launches
 };
 static long g_nav_seq = 0;
+static bool g_nav_hook = false;
 static std::map<std::string, NavPending> g_nav_pending;
 
 static void nav_resolve(const std::string& qid, int verdict) {  // 0 allow 1 deny 2 external
@@ -7071,8 +7970,8 @@ static void popup_ask(const std::string& pid, const std::string& opener,
   }
   std::string qid = "p" + std::to_string(++g_popup_qseq);
   g_popup_pending[qid] = std::move(fn);
-  pipe_write_line("POPUPQ " + qid + " " + (pid.empty() ? "-" : pid) + "\t" +
-                  opener + "\t" + u + "\t" + mode);
+  pipe_write_line("POPUPQ " + qid + " " + wire_escape(pid.empty() ? "-" : pid) + "\t" +
+                  wire_escape(opener) + "\t" + wire_escape(u) + "\t" + wire_escape(mode));
   struct Arg { std::string qid, mode; };
   g_timeout_add(400, +[](gpointer d) -> gboolean {
     Arg* a = (Arg*)d;
@@ -7245,7 +8144,8 @@ static gboolean on_decide_policy(WebKitWebView* wv, WebKitPolicyDecision* decisi
     std::string qid = "n" + std::to_string(++g_nav_seq);
     g_object_ref(decision);
     g_nav_pending[qid] = {decision, uri, true};
-    pipe_write_line("NAVQ " + qid + " " + tiny_winid_for_wv(wv) + "\t" + uri + "\t");
+    pipe_write_line("NAVQ " + qid + " " + wire_escape(tiny_winid_for_wv(wv)) + "\t" +
+                    wire_escape(uri) + "\t");
     g_timeout_add(400, +[](gpointer d) -> gboolean {
       std::string* q = (std::string*)d;
       nav_resolve(*q, 1);
@@ -7273,10 +8173,11 @@ static gboolean on_decide_policy(WebKitWebView* wv, WebKitPolicyDecision* decisi
   std::string qid = "n" + std::to_string(++g_nav_seq);
   g_object_ref(decision);
   g_nav_pending[qid] = {decision, u};
-  pipe_write_line("NAVQ " + qid + " " + tiny_winid_for_wv(wv) + "\t" + u + "\tmain");
+  pipe_write_line("NAVQ " + qid + " " + wire_escape(tiny_winid_for_wv(wv)) + "\t" +
+                  wire_escape(u) + "\tmain");
   g_timeout_add(400, +[](gpointer d) -> gboolean {
     std::string* q = (std::string*)d;
-    nav_resolve(*q, 0);
+    nav_resolve(*q, g_nav_hook ? 1 : 0);
     delete q;
     return G_SOURCE_REMOVE;
   }, new std::string(qid));
@@ -7336,14 +8237,36 @@ static std::string ext_for_mime(std::string mime) {
   return "";
 }
 
+static std::string sanitize_download_name(const char* suggested) {
+  std::string raw = suggested && *suggested ? suggested : "";
+  size_t sl = raw.find_last_of("/\\");
+  if (sl != std::string::npos) raw = raw.substr(sl + 1);
+  std::string out;
+  for (size_t i = 0; i < raw.size(); i++) {
+    unsigned char c = (unsigned char)raw[i];
+    if (c < 0x20 || c == 0x7f || c == '/' || c == '\\') continue;
+    // Strip UTF-8 BiDi overrides (U+202A..U+202E, U+2066..U+2069)
+    if (c == 0xE2 && i + 2 < raw.size() && (unsigned char)raw[i + 1] == 0x80 &&
+        (unsigned char)raw[i + 2] >= 0xAA && (unsigned char)raw[i + 2] <= 0xAE) { i += 2; continue; }
+    if (c == 0xE2 && i + 2 < raw.size() && (unsigned char)raw[i + 1] == 0x81 &&
+        (unsigned char)raw[i + 2] >= 0xA6 && (unsigned char)raw[i + 2] <= 0xA9) { i += 2; continue; }
+    out += (char)c;
+  }
+  while (!out.empty() && (out[0] == '.' || out[0] == ' ')) out.erase(0, 1);
+  while (!out.empty() && out.back() == ' ') out.pop_back();
+  if (out.empty() || out == "." || out == "..") return "download";
+  if (out.size() > 200) out.resize(200);
+  return out;
+}
+
 static gboolean on_decide_destination(WebKitDownload* dl, gchar* suggested, gpointer) {
   WebKitURIResponse* resp = webkit_download_get_response(dl);
   WebKitURIRequest* req = webkit_download_get_request(dl);
   const char* ru = resp ? webkit_uri_response_get_uri(resp) : nullptr;
   if (!ru && req) ru = webkit_uri_request_get_uri(req);
   std::string url = ru ? ru : "";
-  std::string mode = g_downloads_mode.empty() ? "auto" : g_downloads_mode;
-  std::string name = suggested && *suggested ? suggested : "download";
+  std::string mode = g_downloads_mode.empty() ? (g_target_is_url ? "ask" : "auto") : g_downloads_mode;
+  std::string name = sanitize_download_name(suggested);
 
   if (mode == "deny") {
     download_event(++g_download_seq, url, name, "", "denied", "");
@@ -7391,10 +8314,14 @@ static gboolean on_decide_destination(WebKitDownload* dl, gchar* suggested, gpoi
     std::string base = dot == std::string::npos ? name : name.substr(0, dot);
     std::string ext = dot == std::string::npos ? "" : name.substr(dot);
     std::string cand = name;
-    for (int n = 2; file_exists(dir + "/" + cand) && n < 1000; n++)
+    int n = 2;
+    for (; file_exists(dir + "/" + cand) && n < 1000; n++)
       cand = base + " (" + std::to_string(n) + ")" + ext;
+    if (file_exists(dir + "/" + cand))
+      cand = base + "-" + tf::rand_hex(4) + ext;
     name = cand;
-    full = dir + "/" + name;
+    std::string real_dir = real_path(dir);
+    full = (real_dir.empty() ? dir : real_dir) + "/" + name;
   }
 
   long id = ++g_download_seq;
@@ -7578,6 +8505,7 @@ static WebKitWebView* make_webview(const std::string& winid, WebKitWebView* rela
             "website-policies", policies,
             NULL))
       : WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+            "web-context", web_ctx(),
             "user-content-manager", ucm,
             "settings", settings,
             "website-policies", policies,
@@ -7619,6 +8547,8 @@ static void on_secwin_destroy(GtkWidget*, gpointer data) {
   auto it = g_secwins.find(id);
   if (it != g_secwins.end()) {
     pipe_write_line(std::string("WINCLOSED ") + id);
+    tf::revoke_win(id);
+    files_unwatch_win(id);
     g_last_winstate.erase(id);
     g_find_state.erase(it->second->wv);
     // The window's call token and its shared-manager mark go with it —
@@ -7648,7 +8578,7 @@ static void on_secwin_destroy(GtkWidget*, gpointer data) {
 static void do_winopen(const std::string& rest) {
   auto f = split_tabs(rest);
   std::string id = tab_field(f, 0);
-  if (id.empty() || id == "main") return;
+  if (!valid_win_id(id)) return;
   auto existing = g_secwins.find(id);
   if (existing != g_secwins.end()) {
     present_now(existing->second->win);
@@ -7748,9 +8678,15 @@ static void handle_line(const std::string& line);
 static void reader_thread() {
   std::string buf;
   char chunk[4096];
+  constexpr size_t kMaxWireBuf = 16 * 1024 * 1024;
   for (;;) {
     ssize_t n = read(g_sock, chunk, sizeof chunk);
+    if (n < 0 && errno == EINTR) continue;
     if (n <= 0) break;
+    if (buf.size() + (size_t)n > kMaxWireBuf) {
+      fprintf(stderr, "tinyjs: wire line exceeded %zu bytes; closing\n", kMaxWireBuf);
+      break;
+    }
     buf.append(chunk, (size_t)n);
     size_t i;
     while ((i = buf.find('\n')) != std::string::npos) {
@@ -7870,6 +8806,33 @@ static void handle_line(const std::string& line) {
     return;
   }
 
+  if (line.rfind("FGRANT ", 0) == 0 || line.rfind("FUPGRADE ", 0) == 0) {
+    // tiny.files grants, minted for the backend (pickers, drops,
+    // app.files.grant, a confirmed requestPermission):
+    //   FGRANT <qid> <win>\t<file|directory|any>\t<r|rw>\t<create 0|1>\t<path>
+    //   FUPGRADE <qid> <win>\t<token>\t<commit 0|1>
+    // answered GOT <qid> <json>, off the main thread (a path on a network
+    // share can stall). EXACT field counts: a stray tab in a field must
+    // never shift another into place (a dry-run upgrade read as a commit).
+    bool up = line[1] == 'U';
+    size_t at = up ? 9 : 7;
+    size_t sp = line.find(' ', at);
+    if (sp == std::string::npos) return;
+    std::string qid = line.substr(at, sp - at);
+    std::vector<std::string> p = split_tabs(line.substr(sp + 1));
+    std::thread([up, qid, p]() {
+      std::string j;
+      if (up)
+        j = p.size() == 3 && (p[2] == "0" || p[2] == "1") ? tf::upgrade(p[0], p[1], p[2] == "1")
+                                                           : tf::jerr(EINVAL);
+      else
+        j = p.size() == 5 ? tf::grant(p[0], wire_unescape(p[4]), p[1], p[2] == "rw", p[3] == "1")
+                          : tf::jerr(EINVAL);
+      send_got(qid, j);
+    }).detach();
+    return;
+  }
+  if (line.rfind("FAPPDIR ", 0) == 0) { tf::set_appdir(wire_unescape(line.substr(8))); return; }
   if (line.rfind("EVAL@* ", 0) == 0) { eval_all(wire_unescape(line.substr(7))); return; }
   if (peel_target(line, "EVAL", winid, rest)) { eval_in(winid, wire_unescape(rest)); return; }
 
@@ -7893,6 +8856,10 @@ static void handle_line(const std::string& line) {
   }
 
   // browser affordances (TODO-site-wrapper.md)
+  if (line == "NAVHOOK 1" || line == "NAVHOOK 0") {
+    g_nav_hook = line.back() == '1';
+    return;
+  }
   if (line.rfind("NAVR ", 0) == 0) {
     // NAVR <qid> allow|deny|external — answer to a held NAVQ policy ask.
     size_t sp = line.find(' ', 5);
@@ -8030,15 +8997,16 @@ static void handle_line(const std::string& line) {
     GdkSeat* seat = gdk_display_get_default_seat(d);
     // Prefer the device from the actual press (valid grab serial); fall back
     // to the seat pointer if we somehow never saw one.
-    GdkDevice* dev = g_last_press_device ? g_last_press_device
-                                         : (seat ? gdk_seat_get_pointer(seat) : nullptr);
+    GdkDevice* owned_dev = (GdkDevice*)g_weak_ref_get(&g_last_press_device);
+    GdkDevice* dev = owned_dev ? owned_dev : (seat ? gdk_seat_get_pointer(seat) : nullptr);
     if (!dev) return;
     GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(win));
-    if (!gw) return;
+    if (!gw) { if (owned_dev) g_object_unref(owned_dev); return; }
     int x = 0, y = 0;
     gdk_device_get_position(dev, nullptr, &x, &y);
     guint32 t = g_last_press_time ? g_last_press_time : gtk_get_current_event_time();
     gdk_window_begin_move_drag_for_device(gw, dev, 1, x, y, t);
+    if (owned_dev) g_object_unref(owned_dev);
     return;
   }
 
@@ -8058,20 +9026,25 @@ static void handle_line(const std::string& line) {
     if (!gtk_window_get_resizable(win)) return;
     GdkDisplay* d = gtk_widget_get_display(GTK_WIDGET(win));
     GdkSeat* seat = gdk_display_get_default_seat(d);
-    GdkDevice* dev = g_last_press_device ? g_last_press_device
-                                         : (seat ? gdk_seat_get_pointer(seat) : nullptr);
+    GdkDevice* owned_dev = (GdkDevice*)g_weak_ref_get(&g_last_press_device);
+    GdkDevice* dev = owned_dev ? owned_dev : (seat ? gdk_seat_get_pointer(seat) : nullptr);
     if (!dev) return;
     GdkWindow* gw = gtk_widget_get_window(GTK_WIDGET(win));
-    if (!gw) return;
+    if (!gw) { if (owned_dev) g_object_unref(owned_dev); return; }
     int x = 0, y = 0;
     gdk_device_get_position(dev, nullptr, &x, &y);
     guint32 t = g_last_press_time ? g_last_press_time : gtk_get_current_event_time();
     gdk_window_begin_resize_drag_for_device(gw, edge, dev, 1, x, y, t);
+    if (owned_dev) g_object_unref(owned_dev);
     return;
   }
 
   // AUDIOFILTERS <type,freq,q,gain>\t… — replace the chain (empty = clear)
   if (line.rfind("AUDIOFILTERS", 0) == 0 && line.rfind("AUDIOFILTERSET", 0) != 0) {
+    static const std::set<std::string> kEqLabels = {
+      "bq_peaking", "bq_lowshelf", "bq_highshelf", "bq_lowpass",
+      "bq_highpass", "bq_bandpass", "bq_notch", "bq_allpass", "linear"
+    };
     std::string rest = line.size() > 13 ? line.substr(13) : "";
     std::vector<EqFilter> prev = g_eq;
     g_eq.clear();
@@ -8085,14 +9058,20 @@ static void handle_line(const std::string& line) {
         if (c == std::string::npos) break;
         start = c + 1;
       }
-      if (p.size() < 4) continue;
+      if (p.size() < 4 || !kEqLabels.count(p[0])) continue;
       EqFilter e;
       e.label = p[0];
       e.freq = atof(p[1].c_str());
       e.q = atof(p[2].c_str());
       e.gain = atof(p[3].c_str());
+      if (!std::isfinite(e.freq) || !std::isfinite(e.q) || !std::isfinite(e.gain)) continue;
       e.gainR = e.gain;
-      if (p.size() >= 5 && !p[4].empty()) { e.gainR = atof(p[4].c_str()); e.split = true; }
+      if (p.size() >= 5 && !p[4].empty()) {
+        double gr = atof(p[4].c_str());
+        if (!std::isfinite(gr)) continue;
+        e.gainR = gr;
+        e.split = true;
+      }
       g_eq.push_back(e);
     }
     bool anySplit = false;
@@ -8124,9 +9103,11 @@ static void handle_line(const std::string& line) {
     if (f.size() < 4) return;
     size_t i = (size_t)atoi(f[0].c_str());
     if (i >= g_eq.size()) return;
-    g_eq[i].freq = atof(f[1].c_str());
-    g_eq[i].q = atof(f[2].c_str());
-    g_eq[i].gain = atof(f[3].c_str());
+    double nf = atof(f[1].c_str()), nq = atof(f[2].c_str()), ng = atof(f[3].c_str());
+    if (!std::isfinite(nf) || !std::isfinite(nq) || !std::isfinite(ng)) return;
+    g_eq[i].freq = nf;
+    g_eq[i].q = nq;
+    g_eq[i].gain = ng;
     eq_push_params((int)i);
     return;
   }
@@ -8393,13 +9374,21 @@ static int open_mode(int argc, char** argv) {
   }
 
   auto try_send = [&]() -> bool {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) return false;
     struct sockaddr_un addr;
+    if (sock_path.empty() || sock_path.size() >= sizeof(addr.sun_path)) return false;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
-    strncpy(addr.sun_path, sock_path.c_str(), sizeof addr.sun_path - 1);
+    memcpy(addr.sun_path, sock_path.c_str(), sock_path.size() + 1);
     if (connect(fd, (struct sockaddr*)&addr, sizeof addr) != 0) {
+      close(fd);
+      return false;
+    }
+    struct ucred cred {};
+    socklen_t clen = sizeof(cred);
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 ||
+        cred.uid != geteuid()) {
       close(fd);
       return false;
     }
@@ -8408,6 +9397,7 @@ static int open_mode(int argc, char** argv) {
     size_t left = line.size();
     while (left > 0) {
       ssize_t n = write(fd, p, left);
+      if (n < 0 && errno == EINTR) continue;
       if (n <= 0) {
         close(fd);
         return false;
@@ -8449,7 +9439,15 @@ int main(int argc, char** argv) {
   if (argc > 4) sscanf(argv[4], "%dx%d", &g_width, &g_height);
   if (argc > 5) g_app_version = argv[5];
   const char* app_id = getenv("TINYJS_APP_ID");
-  if (app_id && *app_id) g_app_id = app_id;
+  if (app_id && *app_id) {
+    std::string clean;
+    for (const char* p = app_id; *p; p++) {
+      unsigned char c = (unsigned char)*p;
+      if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') clean += (char)c;
+    }
+    if (!clean.empty() && clean.find("..") == std::string::npos) g_app_id = clean;
+  }
   const char* activation = getenv("TINYJS_ACTIVATION");
   g_accessory = activation && !strcmp(activation, "accessory");
   const char* no_main = getenv("TINYJS_NO_MAIN_WINDOW");
@@ -8494,22 +9492,36 @@ int main(int argc, char** argv) {
   }
 
   // connect to the backend
-  g_sock = socket(AF_UNIX, SOCK_STREAM, 0);
-  if (g_sock < 0) { perror("socket"); return 1; }
   struct sockaddr_un addr;
+  if (sock_path.empty() || sock_path.size() >= sizeof(addr.sun_path)) {
+    fprintf(stderr, "tinyjs: invalid socket path\n");
+    return 1;
+  }
+  g_sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (g_sock < 0) { perror("socket"); return 1; }
   memset(&addr, 0, sizeof addr);
   addr.sun_family = AF_UNIX;
-  strncpy(addr.sun_path, sock_path.c_str(), sizeof addr.sun_path - 1);
+  memcpy(addr.sun_path, sock_path.c_str(), sock_path.size() + 1);
   if (connect(g_sock, (struct sockaddr*)&addr, sizeof addr) != 0) {
     perror("connect");
     return 1;
+  }
+  {
+    struct ucred cred {};
+    socklen_t clen = sizeof(cred);
+    if (getsockopt(g_sock, SOL_SOCKET, SO_PEERCRED, &cred, &clen) != 0 ||
+        cred.uid != geteuid()) {
+      fprintf(stderr, "tinyjs: socket peer uid mismatch\n");
+      close(g_sock);
+      return 1;
+    }
   }
 
   // (gtk_init_check already ran, before the socket connect above)
 
   // tiny-media:// proxy scheme must be registered on the default context
   // before any webview exists
-  webkit_web_context_register_uri_scheme(webkit_web_context_get_default(),
+  webkit_web_context_register_uri_scheme(web_ctx(),
       "tiny-media", media_scheme_cb, nullptr, nullptr);
 
   // pageOrigin "app" (#123): serve the main page's folder at
@@ -8523,7 +9535,7 @@ int main(int argc, char** argv) {
       g_app_root = f.substr(0, f.rfind('/'));
       if (g_app_root.empty()) g_app_root = "/";
       g_app_origin = true;
-      WebKitWebContext* ctx = webkit_web_context_get_default();
+      WebKitWebContext* ctx = web_ctx();
       webkit_web_context_register_uri_scheme(ctx, "app", app_scheme_cb, nullptr, nullptr);
       WebKitSecurityManager* sm = webkit_web_context_get_security_manager(ctx);
       webkit_security_manager_register_uri_scheme_as_secure(sm, "app");
@@ -8538,7 +9550,7 @@ int main(int argc, char** argv) {
   // always, so the env is the whole story — same as Windows.
   if (const char* v = getenv("TINYJS_DOWNLOADS"); v && *v) g_downloads_mode = v;
   if (const char* v = getenv("TINYJS_POPUPS"); v && *v) g_popup_mode = v;
-  g_signal_connect(webkit_web_context_get_default(), "download-started",
+  g_signal_connect(web_ctx(), "download-started",
                    G_CALLBACK(on_download_started), nullptr);
 
   // A monitor departing mid-session can strand windows in space (X11 moves
@@ -8668,5 +9680,6 @@ int main(int argc, char** argv) {
   tap_stop();
   smp_stop();
   remove_tray();
+  cleanup_private_tmp_dir();
   _exit(0);
 }

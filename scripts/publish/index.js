@@ -20,8 +20,13 @@ function message(shortHash) {
   return `Publish ${shortHash} of master`;
 }
 
+/** Fetches the remote's `branch` into the throwaway repository, as its FETCH_HEAD. */
+export function fetchBranch(git, remote, branch) {
+  git(['fetch', '--quiet', '--no-tags', remote, branch]);
+}
+
 /** Pushes `commit` from the throwaway repository to the remote's master, without forcing. */
-function pushCommit(git, remote, commit) {
+export function pushCommit(git, remote, commit) {
   git(['push', '--quiet', remote, `${commit}:refs/heads/${BRANCH}`]);
 }
 
@@ -30,9 +35,9 @@ function pushCommit(git, remote, commit) {
  * in a new repository at `work`. Returns { commit, parent } where commit is null if the tree is
  * unchanged. Files are hashed as they are, with no line-ending conversion, so a file is its blob.
  */
-function commitExport({ git, workGit, work, remote, dir, files, shortHash }) {
+function commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash }) {
   git(['init', '--quiet', work]);
-  workGit(['fetch', '--quiet', '--no-tags', remote, BRANCH]);
+  fetch(workGit, remote, BRANCH);
   const parent = workGit(['rev-parse', 'FETCH_HEAD']).toString('utf8').trim();
   const hashes = workGit(['hash-object', '-w', '--no-filters', '--stdin-paths'], {
     input: files.map((f) => join(dir, f.path)).join('\n'),
@@ -53,8 +58,8 @@ function commitExport({ git, workGit, work, remote, dir, files, shortHash }) {
 
 /**
  * Publishes and resolves with the exit code. Everything it touches can be replaced for tests: git (for
- * the local repository), gitIn (a runner for the throwaway repository's folder), push, the temp folder,
- * the remote and the details' sources.
+ * the local repository), gitIn (a runner for the throwaway repository's folder), fetch, push, the temp
+ * folder, the remote and the details' sources.
  */
 export function main({
   base = root,
@@ -62,6 +67,7 @@ export function main({
   remote = GITHUB_URL,
   git = gitRunner(base),
   gitIn = gitRunner,
+  fetch = fetchBranch,
   push = pushCommit,
   makeTemp = () => mkdtempSync(join(tmpdir(), 'prysmix-publish-')),
   homedir,
@@ -87,7 +93,7 @@ export function main({
     }
     const work = join(temp, 'work');
     const workGit = gitIn(work);
-    const { commit, parent } = commitExport({ git, workGit, work, remote, dir, files, shortHash });
+    const { commit, parent } = commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash });
     if (!commit) {
       log(`Nothing changed: GitHub's ${BRANCH} already holds this export. Nothing was pushed.`);
       return 0;

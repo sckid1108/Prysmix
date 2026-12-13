@@ -1,4 +1,4 @@
-import { tjs, type BackendApi, type ReadFileError, type TinyBackendApp, type TjsFileWatcher } from '../shared/bridge';
+import { READ_ERROR_CODES, tjs, type BackendApi, type ReadFileError, type TinyBackendApp, type TjsFileWatcher } from '../shared/bridge';
 import { encodeBase64 } from '../shared/bytes';
 import { isSupportedFile, isViewableFile } from '../shared/formats';
 import { dirname, joinPath } from '../shared/paths';
@@ -6,22 +6,13 @@ import { sortNatural } from '../shared/sort';
 
 let launchQueue: string[] = [];
 
-/** System error codes, as txiki.js puts them on `error.code`, and what each means to the frontend. */
-const READ_ERRORS: Record<string, ReadFileError> = {
-  ENOENT: 'not-found',
-  ENOTDIR: 'not-found',
-  EISDIR: 'not-found',
-  EACCES: 'no-permission',
-  EPERM: 'no-permission',
-};
-
 /** The `ReadFileError` a failed read means, or null if it's neither. */
 function readFileError(err: unknown): ReadFileError | null {
   const code = (err as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && Object.hasOwn(READ_ERRORS, code)) return READ_ERRORS[code] ?? null;
+  if (typeof code === 'string' && Object.hasOwn(READ_ERROR_CODES, code)) return READ_ERROR_CODES[code] ?? null;
   // Without a code, the code may still lead the message, as in "ENOENT: no such file or directory".
   const lead = err instanceof Error ? /^[A-Z]+/.exec(err.message)?.[0] : undefined;
-  return lead && Object.hasOwn(READ_ERRORS, lead) ? (READ_ERRORS[lead] ?? null) : null;
+  return lead && Object.hasOwn(READ_ERROR_CODES, lead) ? (READ_ERROR_CODES[lead] ?? null) : null;
 }
 
 async function listFolder(dir: string): Promise<string[]> {
@@ -95,6 +86,45 @@ export const api: BackendApi = {
       throw reason ? new Error(reason) : err;
     }
     return encodeBase64(bytes);
+  },
+
+  async readFileRange({ path, offset, length }) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
+      throw new RangeError(`No range of ${String(length)} bytes at ${String(offset)}`);
+    }
+    const bytes = new Uint8Array(length);
+    let filled = 0;
+    try {
+      const handle = await tjs().open(path, 'r');
+      try {
+        // A read may give fewer bytes than asked for: read on until the range is full, or the file ends.
+        // Each further read goes to a buffer of its own, not a view part-way into `bytes`.
+        while (filled < length) {
+          const part = filled === 0 ? bytes : new Uint8Array(length - filled);
+          const read = await handle.read(part, offset + filled);
+          if (!read) break;
+          if (part !== bytes) bytes.set(part.subarray(0, read), filled);
+          filled += read;
+        }
+      } finally {
+        await handle.close();
+      }
+    } catch (err) {
+      const reason = readFileError(err);
+      throw reason ? new Error(reason) : err;
+    }
+    return encodeBase64(bytes.subarray(0, filled));
+  },
+
+  async grantFileRead({ path }, app, meta) {
+    try {
+      return await app.files.grant(meta.window, path, { kind: 'file', mode: 'read' });
+    } catch (err) {
+      // tinyjs rejects with the system's code at the end: "files: can't grant <path>: ENOENT".
+      const code = err instanceof Error ? /: ([A-Z]+)$/.exec(err.message)?.[1] : undefined;
+      const reason = readFileError({ code });
+      throw reason ? new Error(reason) : err;
+    }
   },
 
   listSiblingFiles({ path }) {

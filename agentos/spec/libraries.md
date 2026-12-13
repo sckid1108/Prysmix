@@ -7,7 +7,7 @@ serves:
 - spec/goals/light-and-steady
 generated:
   by: agent:claude-opus-5-5
-  at: '2026-12-04T22:15:03Z'
+  at: '2026-12-13T22:53:08Z'
 verified:
 - by: human:owner
   at: '2026-12-02T18:19:37Z'
@@ -43,6 +43,10 @@ verified:
   at: '2026-12-04T08:01:32Z'
 - by: human:owner
   at: '2026-12-04T22:15:42Z'
+- by: human:owner
+  at: '2026-12-06T01:58:09Z'
+- by: human:owner
+  at: '2026-12-13T22:59:28Z'
 ---
 
 # Supported libraries
@@ -53,7 +57,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 | Library | What it does in Prysmix | Release | Version | Licence |
 |:--|:--|:--|:--|:--|
-| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.78.0 | MIT |
+| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, direct file reads (`tiny.files`), portable mode, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.82.0 (from 2026-12-13, first shipped in 1.5.1; 1.0.0 to 1.5.0 used v0.78.0) | MIT |
 | **txiki.js** | The JavaScript runtime behind tinyjs: file reading, folder listing | First pass | bundled with tinyjs | MIT |
 | **WebView2** (Windows) | Renders the frontend and plays audio and video natively | First pass | built into Windows 11 | Microsoft runtime licence, redistributable |
 | **WebKitGTK 4.1** (Linux) | Renders the frontend and plays audio and video through GStreamer | First pass | system package (`libwebkit2gtk-4.1-0` on Debian/Ubuntu) | LGPL-2.1 |
@@ -93,14 +97,16 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 - A library joins this list, through a spec change, before any code uses it.
 - Each shipped library's licence text goes into `THIRD_PARTY_LICENSES.txt` and its name into the About box's credits, in the same task that adds it. For each GPL or LGPL item (including font data such as the Liberation fonts), `THIRD_PARTY_LICENSES.txt` also says where the source for that exact version can be downloaded.
-- Shipped versions are pinned exactly in `package-lock.json`, and tinyjs's version in the getting-started guide for developers and in the release workflow. An upgrade is its own task, with the checks re-run.
+- Shipped versions are pinned exactly in `package-lock.json`. tinyjs's version is pinned in the getting-started guide for developers, in the release workflow (with each platform archive's SHA-256), and in the vendored `docs/tinyjs`. An upgrade is its own task, with the checks re-run.
 - A library only needed by a later release isn't shipped in an earlier one.
 - WASM engines free each file's memory when the user moves to another file (see the Light and steady goal).
 - What the operating system's WebView provides (codecs, image formats) differs between Windows, Linux and macOS. A format the WebView can't play gets the error card, never a blank screen.
 
 ## Decided
 
-- **tinyjs** is MIT, so it can ship inside a GPLv3 app.
+- **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), both at the owner's request.
+  - 0.81.0's security hardening has two breaking changes, a slow `onNavigate` and Windows build paths with shell characters. Neither applies to Prysmix.
+  - 0.81.0 also caps a backend-to-launcher message at 16 MiB on Linux. Built apps read file bytes through `tiny.files`, so no backend result comes near it.
 - **WebKitGTK 4.1** isn't bundled. It's the one thing Linux users need, which desktop distributions normally include, and README.txt names it.
 - **Images on the clipboard:** confirmed in v1 that `clipboard.write` accepts a base64-encoded PNG (see `spec/interfaces`), as used by Snip.
 - **The splat library:** `@mkkellogg/gaussian-splats-3d` 0.4.7 was checked against Three.js 0.172 in v1.2's Gaussian splats task and adopted, bundled with no CDN fetches.

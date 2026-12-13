@@ -19,11 +19,11 @@ function delegatingViewer(
   return (host) => {
     let viewer: Viewer | null = null;
     return {
-      async load(file, signal) {
+      async load(file, signal, progress) {
         const chosen = await choose(file, signal);
         signal.throwIfAborted();
         viewer = chosen.factory(host);
-        await viewer.load(chosen.file, signal);
+        await viewer.load(chosen.file, signal, progress);
       },
       dispose: () => { viewer?.dispose(); },
       fit: () => { viewer?.fit?.(); },

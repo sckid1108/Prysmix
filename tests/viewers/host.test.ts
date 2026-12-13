@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ViewerHost } from '../../src/frontend/viewers/host';
-import { ViewerError, type Viewer, type ViewerFactory } from '../../src/frontend/viewers/types';
+import { type LoadProgress, ViewerError, type Viewer, type ViewerFactory } from '../../src/frontend/viewers/types';
 
 /** Just enough of an element for ViewerHost: children that can be appended and removed. */
 class FakeElement {
@@ -24,10 +24,12 @@ function slowViewer(name: string, events: string[]) {
   let reject: (err: Error) => void = () => undefined;
   const done = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
   let host: FakeElement | null = null;
+  let progress: LoadProgress | undefined;
   const factory: ViewerFactory = (element) => {
     host = element as unknown as FakeElement;
     const viewer: Viewer = {
-      load: (_file, signal) => {
+      load: (_file, signal, report) => {
+        progress = report;
         events.push(`load ${name}`);
         signal.addEventListener('abort', () => events.push(`abort ${name}`));
         return done;
@@ -40,6 +42,8 @@ function slowViewer(name: string, events: string[]) {
   return {
     factory,
     finish: (err?: Error) => { if (err) reject(err); else resolve(); },
+    /** Reports `percent` through the progress the host gave this viewer's load. */
+    report: (percent: number) => { progress?.(percent); },
     /** The container this viewer was given to draw in. */
     host: () => host,
   };
@@ -114,6 +118,25 @@ describe('ViewerHost', () => {
     expect(await failed).toMatchObject({ status: 'failed', error: { reason: 'damaged' } });
     expect(stage.children).toEqual([]);
     expect(events).toEqual(['load a', 'dispose a']);
+  });
+
+  it('passes on the loading viewer\'s progress, but none from a load overtaken or finished', async () => {
+    const events: string[] = [];
+    const heard: string[] = [];
+    const { host } = newHost();
+    const a = slowViewer('a', events);
+    const b = slowViewer('b', events);
+    void host.load(file('a'), a.factory, undefined, (p) => heard.push(`a ${String(p)}`));
+    await tick();
+    a.report(10);
+    const second = host.load(file('b'), b.factory, undefined, (p) => heard.push(`b ${String(p)}`));
+    await tick();
+    a.report(20); // Overtaken: dropped.
+    b.report(30);
+    b.finish();
+    await second;
+    b.report(40); // Finished: dropped.
+    expect(heard).toEqual(['a 10', 'b 30']);
   });
 
   it('reports a failed prepare step, and an overtaken one never makes a viewer', async () => {

@@ -2,10 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { fileUrl } from '../../src/shared/paths';
 import { currentTime, expectPlaying, fixture, isPaused, loaded, openMedia, player, serveFileBytes, watchOffOrigin } from './media-helpers';
 import { expectSteadyHeap, heapReader, MEMORY_LOAD_TIMEOUT_MS, MEMORY_TEST_TIMEOUT_MS, memoryName, memoryPaths } from './memory';
-import { installTinyMock, openApp, readTinyCalls } from './tiny-mock';
+import { fileUrl, installTinyMock, openApp, readTinyCalls } from './tiny-mock';
 
 /** The fixtures Edge (WebView2's engine) plays. */
 const PLAYABLE_VIDEO = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv'];

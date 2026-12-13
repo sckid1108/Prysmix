@@ -6,12 +6,13 @@ import { disposeObject } from '../three/dispose';
 import { type FolderReader, isSplatPly, loadMesh, MAX_MODEL_BYTES } from '../three/meshes';
 import { nextBackground, sessionViewSettings, type SettingsTarget, type ViewSettings } from '../three/settings';
 import { createWebGL2Renderer, type LoadedModel, ModelView, type RendererFactory, sharedRenderer } from '../three/view';
-import { type Viewer, ViewerError, type ViewerFactory, type ViewerFile } from './types';
+import { type LoadProgress, type Viewer, ViewerError, type ViewerFactory, type ViewerFile } from './types';
 
 /** Where the viewer gets the file and the means to draw it. Unit tests pass their own. */
 export interface Model3dDeps extends FolderReader {
   createRenderer: RendererFactory;
-  loadModel(bytes: Uint8Array, path: string, folder: FolderReader, renderer: THREE.WebGLRenderer, signal: AbortSignal): Promise<LoadedModel>;
+  /** `progress` hears how far the model has loaded, from a loader that can tell. */
+  loadModel(bytes: Uint8Array, path: string, folder: FolderReader, renderer: THREE.WebGLRenderer, signal: AbortSignal, progress?: LoadProgress): Promise<LoadedModel>;
   /** The viewer a Gaussian splat .ply goes to. The splat viewer itself has none: its loader takes every .ply. */
   splat?: ViewerFactory;
   /** The view settings the toolbar changes. Left out, the session's, so the next 3D file opens with them. */
@@ -107,7 +108,7 @@ export function createModel3dViewer(host: HTMLElement, deps: Model3dDeps): Viewe
   ];
 
   return {
-    async load(file: ReadFile, signal) {
+    async load(file: ReadFile, signal, progress) {
       let { bytes } = file;
       if (!bytes) {
         const size = await deps.fileSize(file.path).catch((err: unknown) => { throw asViewerError(err); });
@@ -123,7 +124,7 @@ export function createModel3dViewer(host: HTMLElement, deps: Model3dDeps): Viewe
       }
 
       const renderer = sharedRenderer(deps.createRenderer);
-      const model = await deps.loadModel(bytes, file.path, deps, renderer, signal);
+      const model = await deps.loadModel(bytes, file.path, deps, renderer, signal, progress);
       const freeModel = (): void => {
         disposeObject(model.root);
         model.release();

@@ -6,12 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: plain Node scripts with no type declarations
 import { gitRunner, profilePatterns, REDACTED, scrub, verify } from '../../scripts/publish/clean.js';
 // @ts-expect-error: plain Node scripts with no type declarations
-import { main } from '../../scripts/publish/index.js';
+import { fetchBranch, main, pushCommit } from '../../scripts/publish/index.js';
 
 type Git = (args: string[], options?: { input?: string; env?: Record<string, string> }) => Buffer;
+type Fetch = (git: Git, remote: string, branch: string) => void;
 type Push = (git: Git, remote: string, commit: string) => void;
 interface Details { emails: string[]; names: string[]; profiles: string[] }
 const run = main as (options: Record<string, unknown>) => number;
+const defaultFetch = fetchBranch as Fetch;
+const defaultPush = pushCommit as Push;
 const runner = gitRunner as (cwd: string) => Git;
 const scrubDir = scrub as (dir: string, files: { path: string; mode: number }[], details: Details) => string[];
 const verifyDir = verify as (dir: string, details: Details) => string[];
@@ -68,9 +71,37 @@ function repo(name: string, email: string, files: Record<string, string | Buffer
   git(['add', '--all']);
   git(['commit', '--quiet', '-m', 'fixture']);
   if (!options.bare) return dir;
-  execFileSync('git', ['clone', '--quiet', '--bare', dir, `${dir}.git`], { stdio: 'pipe' });
-  return `${dir}.git`;
+  const bare = `${dir}.git`;
+  execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=master', bare], { stdio: 'pipe' });
+  runner(bare)(['fetch', '--quiet', bundle(git, 'master'), 'master:refs/heads/master']);
+  return bare;
 }
+
+/*
+ * The fixtures move commits between repositories through bundle files, never git's transport: to a
+ * local repository, Git for Windows starts the transport's other half through MSYS sh, which the
+ * check machine's sandbox sometimes can't start. Making a bundle and fetching from one need no sh.
+ */
+let bundles = 0;
+
+/** A bundle file, under home, holding `ref` of the repository `git` runs in. */
+function bundle(git: Git, ref: string): string {
+  bundles += 1;
+  const file = join(home, `${String(bundles)}.bundle`);
+  git(['bundle', 'create', '--quiet', file, ref]);
+  return file;
+}
+
+/** Stands in for the publish's fetch: GitHub's `branch` arrives in the throwaway repository as FETCH_HEAD. */
+const fetchFromBundle: Fetch = (git, remote, branch) => {
+  git(['fetch', '--quiet', '--no-tags', bundle(runner(remote), branch), branch]);
+};
+
+/** Stands in for the publish's push: `commit` becomes GitHub's master, and a non-fast-forward is refused (no +). */
+const pushByBundle: Push = (git, remote, commit) => {
+  git(['update-ref', 'refs/heads/publish', commit]);
+  runner(remote)(['fetch', '--quiet', bundle(git, 'refs/heads/publish'), 'refs/heads/publish:refs/heads/master']);
+};
 
 /** The local project: its master holds the planted details, and it has uncommitted work. */
 function project(extra: Record<string, string | Buffer> = {}): string {
@@ -110,7 +141,7 @@ function publish(base: string, remote: string, options: Record<string, unknown> 
   const logs: string[] = [];
   const errors: string[] = [];
   const code = run({
-    base, remote, args: [], homedir: HOME, username: USER,
+    base, remote, args: [], homedir: HOME, username: USER, fetch: fetchFromBundle, push: pushByBundle,
     log: (l: string) => logs.push(l), fail: (m: string) => errors.push(m), ...options,
   });
   return { code, logs: logs.join('\n'), errors: errors.join('\n') };
@@ -157,7 +188,7 @@ describe('the publish', () => {
     expect(state(base)).toBe(before);
   }, GIT_TEST_TIMEOUT_MS);
 
-  it('pushes for real without forcing, and the next run with nothing changed pushes nothing', () => {
+  it('lands its commit on GitHub\'s master, and the next run with nothing changed pushes nothing', () => {
     const base = project();
     const remote = github();
     const first = publish(base, remote);
@@ -238,6 +269,24 @@ describe('the publish', () => {
     expect(pushes).toEqual([]);
     expect(errors).toMatch(/Found no email address to scrub/);
   }, GIT_TEST_TIMEOUT_MS);
+});
+
+describe('the git the publish runs against GitHub', () => {
+  it('fetches master, and pushes the commit to refs/heads/master without forcing', () => {
+    const calls: string[][] = [];
+    const git: Git = (args) => {
+      calls.push(args);
+      return Buffer.alloc(0);
+    };
+    const url = 'https://github.com/example/repo.git';
+    defaultFetch(git, url, 'master');
+    defaultPush(git, url, '0123abc');
+    // Exactly these: no --force, and no + on the refspec.
+    expect(calls).toEqual([
+      ['fetch', '--quiet', '--no-tags', url, 'master'],
+      ['push', '--quiet', url, '0123abc:refs/heads/master'],
+    ]);
+  });
 });
 
 describe('scrub and verify', () => {
