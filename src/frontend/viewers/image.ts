@@ -1,6 +1,8 @@
 import './image.css';
-import { fileUrl } from '../../shared/bridge';
+import { fileUrl, readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { getExtension } from '../../shared/formats';
 import { baseName } from '../../shared/paths';
+import { PICTURE_TYPES } from '../documents/pictures';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFile } from './types';
 import * as zoom from './zoom';
 
@@ -16,17 +18,35 @@ type PictureSource = (file: ViewerFile, signal: AbortSignal) => Promise<Picture>
 /** The file itself, by file URL, for the WebView to decode. */
 const fromFile: PictureSource = (file) => Promise.resolve({ url: fileUrl(file.path), release: () => undefined });
 
+/**
+ * The file's bytes, read through the bridge, as a blob URL typed by its extension. tinyjs serves
+ * `fileURL` only under readAccess (the home folder, for `readAccess: true`) and answers 403 for any
+ * other file, which the WebView reports as undecodable; the bridge reads it wherever it is. The type
+ * matters for SVG, which the WebView only reads from a blob typed `image/svg+xml`. Rejects with
+ * `not-found` or `no-permission` when the file can't be read, else `damaged`.
+ */
+const fromBytes: PictureSource = async (file, signal) => {
+  const bytes = await readFileBytes(file.path)
+    .catch((err: unknown) => { throw new ViewerError(readFileErrorOf(err) ?? 'damaged'); });
+  signal.throwIfAborted();
+  const type = PICTURE_TYPES[getExtension(file.path)] ?? '';
+  const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
+  return { url, release: () => { URL.revokeObjectURL(url); } };
+};
+
 /** The file decoded by ImageMagick, whose engine is fetched the first time a file needs it. */
 const fromMagick: PictureSource = async (file, signal) => (await import('./magick')).magickPicture(file.path, signal);
 
 /**
- * Who decodes the picture: `webview` tries the WebView first and ImageMagick if
- * the WebView can't decode it, `magick` goes straight to ImageMagick.
+ * Who decodes the picture: `webview` tries the WebView on the file's URL, then on the
+ * file's bytes (for a file outside tinyjs's readAccess), and ImageMagick if the WebView
+ * can't decode it either way; `magick` goes straight to ImageMagick. ImageMagick can't
+ * stand in for an SVG: magick-wasm hands SVG to an Inkscape delegate it doesn't have.
  */
 export type Decoder = 'webview' | 'magick';
 
 const SOURCES: Readonly<Record<Decoder, readonly PictureSource[]>> = {
-  webview: [fromFile, fromMagick],
+  webview: [fromFile, fromBytes, fromMagick],
   magick: [fromMagick],
 };
 

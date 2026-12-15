@@ -3,8 +3,11 @@ import { getExtension } from '../../shared/formats';
 import { resolveSibling } from '../../shared/siblings';
 import { decodeText } from '../../shared/text';
 
-/** The type of each picture file a document may use, by extension. Anything else is skipped. */
-const PICTURE_TYPES: Readonly<Record<string, string>> = {
+/**
+ * The type of each picture file a document may use, by extension. Anything else is skipped. The image
+ * viewer types a picture's bytes with it too, as the WebView only reads an SVG blob typed as one.
+ */
+export const PICTURE_TYPES: Readonly<Record<string, string>> = {
   png: 'image/png',
   apng: 'image/apng',
   jpg: 'image/jpeg',

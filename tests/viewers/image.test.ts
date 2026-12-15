@@ -6,6 +6,16 @@ import { ViewerError } from '../../src/frontend/viewers/types';
 const magick = vi.hoisted(() => ({ magickPicture: vi.fn() }));
 vi.mock('../../src/frontend/viewers/magick', () => magick);
 
+/** The bridge's read of a file's bytes; everything else in the bridge is real. */
+const bridge = vi.hoisted(() => ({ readFileBytes: vi.fn<(path: string) => Promise<Uint8Array>>() }));
+vi.mock('../../src/shared/bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/shared/bridge')>()),
+  readFileBytes: bridge.readFileBytes,
+}));
+
+/** The type of each blob URL made, as the WebView would see it. */
+const blobTypes = new Map<string, string>();
+
 class FakeNode {
   parent: FakeHost | null = null;
   readonly attrs = new Map<string, string>();
@@ -91,6 +101,14 @@ const fileURL = vi.fn((path: string) => `app://localhost/__tiny/file/${encodeURI
 beforeEach(() => {
   vi.stubGlobal('tiny', { fileURL });
   vi.stubGlobal('ResizeObserver', class { observe(): void { /* no layout here */ } disconnect(): void { /* nor here */ } });
+  blobTypes.clear();
+  const create = URL.createObjectURL.bind(URL);
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((obj: Blob | MediaSource) => {
+    const url = create(obj);
+    if (obj instanceof Blob) blobTypes.set(url, obj.type);
+    return url;
+  });
+  bridge.readFileBytes.mockResolvedValue(new Uint8Array([60, 115, 118, 103, 47, 62]));
   magick.magickPicture.mockImplementation(() => {
     const url = URL.createObjectURL(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
     return Promise.resolve({ url, release: () => { URL.revokeObjectURL(url); } });
@@ -130,29 +148,87 @@ describe('the image viewer letting go of its picture', () => {
   it('frees ImageMagick\'s object URL, only once the viewer is done with it', async () => {
     const revoked = vi.spyOn(URL, 'revokeObjectURL');
     const { host, viewer, img } = setUp();
-    // The WebView can't decode the file itself, so ImageMagick's blob URL is shown.
-    img.decodes = (url) => url.startsWith('blob:');
+    // The WebView can't decode the file by its URL or its bytes, so ImageMagick's PNG is shown.
+    img.decodes = (url) => url.startsWith('blob:') && blobTypes.get(url) === 'image/png' && magick.magickPicture.mock.calls.length > 0;
     await viewer.load(FILE, new AbortController().signal);
     const url = img.getAttribute('src');
     expect(url).toMatch(/^blob:/);
-    expect(revoked).not.toHaveBeenCalled();
+    expect(blobTypes.get(url ?? '')).toBe('image/png');
+    expect(magick.magickPicture).toHaveBeenCalledOnce();
+    // Only the bytes' blob, which nothing could decode, is freed so far.
+    expect(revoked.mock.calls.map(([u]) => u)).not.toContain(url);
 
     viewer.dispose();
-    expect(revoked).toHaveBeenCalledExactlyOnceWith(url);
+    expect(revoked.mock.calls.filter(([u]) => u === url)).toHaveLength(1);
     expect(host.children).not.toContain(img);
     expect(img.getAttribute('src')).toBeNull();
   });
 
-  it('frees the object URL of a picture ImageMagick made but nothing could decode', async () => {
+  it('frees every object URL it made when nothing could decode the picture', async () => {
     const revoked = vi.spyOn(URL, 'revokeObjectURL');
-    const created = vi.spyOn(URL, 'createObjectURL');
     const { viewer, img } = setUp();
     img.decodes = () => false;
     const error: unknown = await viewer.load(FILE, new AbortController().signal).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(ViewerError);
     expect(error).toMatchObject({ reason: 'damaged' });
-    expect(revoked).toHaveBeenCalledExactlyOnceWith(created.mock.results[0]?.value);
+    // The bytes' blob and ImageMagick's PNG, each freed once.
+    const made = [...blobTypes.keys()];
+    expect(made).toHaveLength(2);
+    expect(revoked.mock.calls.map(([u]) => u).sort()).toEqual([...made].sort());
     viewer.dispose();
-    expect(revoked).toHaveBeenCalledOnce();
+    expect(revoked).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the image viewer with a file tinyjs won\'t serve by URL', () => {
+  /** An SVG outside readAccess: tinyjs answers its fileURL with 403, which the WebView reports as undecodable. */
+  const SVG = { path: 'B:\\Maps\\system-map.svg', kind: 'native-image' } as const;
+  const SVG_URL = `app://localhost/__tiny/file/${encodeURIComponent(SVG.path)}`;
+
+  it('shows the file\'s bytes, typed as an SVG, without ImageMagick', async () => {
+    const { viewer, img } = setUp();
+    img.decodes = (url) => url !== SVG_URL;
+    await viewer.load(SVG, new AbortController().signal);
+    expect(bridge.readFileBytes).toHaveBeenCalledExactlyOnceWith(SVG.path);
+    const url = img.getAttribute('src') ?? '';
+    expect(url).toMatch(/^blob:/);
+    expect(blobTypes.get(url)).toBe('image/svg+xml');
+    expect(magick.magickPicture).not.toHaveBeenCalled();
+    expect(img.hidden).toBe(false);
+  });
+
+  it('frees the bytes\' object URL only once the viewer is done with it', async () => {
+    const revoked = vi.spyOn(URL, 'revokeObjectURL');
+    const { viewer, img } = setUp();
+    img.decodes = (url) => url !== SVG_URL;
+    await viewer.load(SVG, new AbortController().signal);
+    const url = img.getAttribute('src');
+    expect(blobTypes.get(url ?? '')).toBe('image/svg+xml');
+    expect(revoked).not.toHaveBeenCalled();
+    viewer.dispose();
+    expect(revoked).toHaveBeenCalledExactlyOnceWith(url);
+  });
+
+  it('shows why the file can\'t be read rather than calling it damaged', async () => {
+    const { viewer, img } = setUp();
+    img.decodes = (url) => url !== SVG_URL;
+    bridge.readFileBytes.mockRejectedValue(new Error('not-found'));
+    const error: unknown = await viewer.load(SVG, new AbortController().signal).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(ViewerError);
+    expect(error).toMatchObject({ reason: 'not-found' });
+    expect(magick.magickPicture).not.toHaveBeenCalled();
+  });
+
+  it('stops without decoding if the load is aborted while the bytes are read', async () => {
+    const { viewer, img } = setUp();
+    const decoded: string[] = [];
+    img.decodes = (url) => { decoded.push(url); return url !== SVG_URL; };
+    const abort = new AbortController();
+    bridge.readFileBytes.mockImplementation(() => { abort.abort(new DOMException('gone', 'AbortError')); return Promise.resolve(new Uint8Array([1])); });
+    const error: unknown = await viewer.load(SVG, abort.signal).catch((err: unknown) => err);
+    expect(error).toMatchObject({ name: 'AbortError' });
+    expect(decoded).toEqual([SVG_URL]);
+    expect(blobTypes.size).toBe(0);
+    expect(magick.magickPicture).not.toHaveBeenCalled();
   });
 });
