@@ -9,6 +9,7 @@ Double-click a file — or drop it onto the window — and step straight through
 ![Prysmix splash screen](docs/images/splash.png)
 *Prysmix opens to a clean drop target — drag a file or folder in, double-click a file, or press `Ctrl+O`.*
 
+[![Buy Me A Coffee](https://shields.io)](https://buymeacoffee.com)
 ---
 
 ## What it opens
