@@ -1,6 +1,6 @@
 import './model3d.css';
 import type * as THREE from 'three';
-import { fileSize, readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { fileSize, openSibling, readFileBytes, readFileErrorOf } from '../../shared/bridge';
 import { getExtension } from '../../shared/formats';
 import { disposeObject } from '../three/dispose';
 import { type FolderReader, isSplatPly, loadMesh, MAX_MODEL_BYTES } from '../three/meshes';
@@ -174,6 +174,7 @@ export function createModel3dViewer(host: HTMLElement, deps: Model3dDeps): Viewe
 const DEFAULT_DEPS: Omit<Model3dDeps, 'splat'> = {
   readBytes: readFileBytes,
   fileSize,
+  openSibling,
   createRenderer: createWebGL2Renderer,
   loadModel: loadMesh,
 };

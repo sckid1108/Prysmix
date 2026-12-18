@@ -2,7 +2,7 @@
 import { describe, expect, it, type Mock, vi } from 'vitest';
 import { followLink } from '../../src/frontend/documents/bind';
 import { cleanPage } from '../../src/frontend/documents/clean';
-import { FRAME_PAGE, FRAME_POLICY, localizeCss, localStyles, readHtml, type StyleLoader } from '../../src/frontend/documents/html';
+import { cssBudget, FRAME_PAGE, FRAME_POLICY, localizeCss, localStyles, MAX_CSS_IMPORTS, readHtml, type StyleLoader } from '../../src/frontend/documents/html';
 
 const open = vi.hoisted(() => vi.fn());
 vi.mock('../../src/shared/bridge', () => ({ tiny: () => ({ app: { shell: { open } } }) }));
@@ -123,11 +123,30 @@ describe('localizeCss', () => {
     expect(css).not.toMatch(/import|example\.invalid|up\.css|gone\.css/);
   });
 
-  it('ends when sheets import each other, a few levels down', async () => {
-    const loader = loaderOf({}, { 'loop.css': '@import "loop.css"; p { color: red }' });
-    const css = await localizeCss('@import "loop.css";', '', loader);
-    expect(css.match(/p \{ color: red \}/g)?.length).toBe(4);
-    expect(loader.loadStylesheet).toHaveBeenCalledTimes(4);
+  it('drops an import of a sheet already importing it, so a loop expands once', async () => {
+    const loader = loaderOf({}, { 'loop.css': '@import "./loop.css"; p { color: red }', 'a.css': '@import "B.css"; a {}', 'B.css': '@import "a.css"; b {}' });
+    expect((await localizeCss('@import "loop.css";', '', loader)).match(/p \{ color: red \}/g)).toHaveLength(1);
+    const css = await localizeCss('@import "a.css";', '', loader);
+    expect(css.match(/a \{\}/g)).toHaveLength(1);
+    expect(css.match(/b \{\}/g)).toHaveLength(1);
+  });
+
+  it('expands a sheet imported in separate branches each time', async () => {
+    const loader = loaderOf({}, { 'x.css': '@import "base.css"; x {}', 'y.css': '@import "base.css"; y {}', 'base.css': 'base {}' });
+    const css = await localizeCss('@import "x.css"; @import "y.css";', '', loader);
+    expect(css.match(/base \{\}/g)).toHaveLength(2);
+  });
+
+  it(`stops expanding imports past ${String(MAX_CSS_IMPORTS)} for the page, however small the CSS asking for them`, async () => {
+    // Each sheet imports the next twice: 2 + 4 + 8 + 16 imports down to the depth limit.
+    const sheets: Record<string, string> = {};
+    for (let i = 0; i < 5; i++) sheets[`s${String(i)}.css`] = `@import "s${String(i + 1)}.css"; @import "s${String(i + 1)}.css"; p${String(i)} {}`;
+    const loader = loaderOf({}, sheets);
+    const budget = cssBudget();
+    // 30 imports each: three style sheets of one page pass the budget together.
+    for (let i = 0; i < 3; i++) await localizeCss('@import "s0.css"; @import "s0.css";', '', loader, budget);
+    expect(budget.imports).toBe(MAX_CSS_IMPORTS);
+    expect(vi.mocked(loader.loadStylesheet).mock.calls.length).toBeLessThanOrEqual(MAX_CSS_IMPORTS);
   });
 
   it('reads a reference from the folder of the sheet it is in, but passes one with a scheme or a slash on as it is', async () => {

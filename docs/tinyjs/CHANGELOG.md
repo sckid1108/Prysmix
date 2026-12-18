@@ -4,6 +4,41 @@ All notable changes to tinyjs. Versions are git tags (`vX.Y.Z`); a tag push
 builds and publishes the release. The rendered version of this file lives at
 https://tinyjs.app/changelog.
 
+## 0.83.1 — 2026-12-17
+
+- **Fix (Windows): frameless windows had no minimize / maximize / restore
+  animations, and clicking their taskbar button didn't minimize them**
+  ([#130](https://github.com/tarwin/tinyjsapp/issues/130)). A frameless
+  window (`chrome: { frame: false }` or `squareCorners`) dropped its
+  title-bar style, and Windows only animates, and only minimizes from the
+  taskbar, windows that have one. Frameless windows now keep the style and
+  hide the title bar some other way, as Electron and Tauri do. Page sizes
+  don't change. Also fixed: a maximized frameless `win.open` window no longer
+  has its edges cut off past the screen, and `setChrome({ frame })` on a
+  `win.open` window now switches the frame both ways.
+
+## 0.83.0 — 2026-12-17
+
+- **Fix (Windows): quitting could leave WebView2 processes behind.** The
+  launcher exited without closing its webviews, so `msedgewebview2.exe`
+  had to notice on its own that the app was gone, and sometimes stayed
+  running and kept the app's profile folder in use
+  ([#129](https://github.com/tarwin/tinyjsapp/issues/129)). Quitting now
+  hides every window, closes every webview and waits up to a second for
+  WebView2 to exit.
+- **Windows: minimized and hidden windows now tell WebView2 they're
+  hidden.** WebView2 isn't told when its window is minimized or hidden, so
+  those pages kept rendering at full rate. Now they're throttled like a
+  background browser tab, and `document.visibilityState` is `'hidden'`
+  while minimized, as on macOS and Linux. A page that keeps time with
+  `setInterval` in a minimized window will drift, as it already did on
+  macOS and Linux; do that work in the backend.
+- **Fix (Windows): `crash` navigation events for things that weren't
+  crashes.** WebView2 reports its GPU and helper processes restarting, and
+  an iframe's process dying; those were all passed on as `crash`. Now
+  `crash` means the page's own process died, as on macOS and Linux. Docs:
+  [when a page crashes](https://tinyjs.app/docs/backend#crash).
+
 ## 0.82.0 — 2026-12-11
 
 - **`"portable"` in tinyjs.json: an app can keep its data in a folder of

@@ -1,16 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createImageViewer } from '../../src/frontend/viewers/image';
+import { createImageViewer, MAX_PICTURE_SOURCE_BYTES } from '../../src/frontend/viewers/image';
 import { ViewerError } from '../../src/frontend/viewers/types';
 
 /** ImageMagick's picture: a real blob URL, whose release revokes it, as magick.ts makes it. */
 const magick = vi.hoisted(() => ({ magickPicture: vi.fn() }));
 vi.mock('../../src/frontend/viewers/magick', () => magick);
 
-/** The bridge's read of a file's bytes; everything else in the bridge is real. */
-const bridge = vi.hoisted(() => ({ readFileBytes: vi.fn<(path: string) => Promise<Uint8Array>>() }));
+/** The bridge's read of a file's bytes and size; everything else in the bridge is real. */
+const bridge = vi.hoisted(() => ({
+  readFileBytes: vi.fn<(path: string) => Promise<Uint8Array>>(),
+  fileSize: vi.fn<(path: string) => Promise<number>>(),
+}));
 vi.mock('../../src/shared/bridge', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/shared/bridge')>()),
   readFileBytes: bridge.readFileBytes,
+  fileSize: bridge.fileSize,
 }));
 
 /** The type of each blob URL made, as the WebView would see it. */
@@ -109,6 +113,7 @@ beforeEach(() => {
     return url;
   });
   bridge.readFileBytes.mockResolvedValue(new Uint8Array([60, 115, 118, 103, 47, 62]));
+  bridge.fileSize.mockResolvedValue(6);
   magick.magickPicture.mockImplementation(() => {
     const url = URL.createObjectURL(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
     return Promise.resolve({ url, release: () => { URL.revokeObjectURL(url); } });
@@ -229,6 +234,34 @@ describe('the image viewer with a file tinyjs won\'t serve by URL', () => {
     expect(error).toMatchObject({ name: 'AbortError' });
     expect(decoded).toEqual([SVG_URL]);
     expect(blobTypes.size).toBe(0);
+    expect(magick.magickPicture).not.toHaveBeenCalled();
+  });
+});
+
+describe('the image viewer reading a file whole', () => {
+  it('reads a file once, however many decoders need its bytes', async () => {
+    const { viewer, img } = setUp();
+    // Neither the URL nor the bytes decode in the WebView: ImageMagick reads the same bytes.
+    const fromMagick = new Set<string>();
+    img.decodes = (url) => fromMagick.has(url);
+    magick.magickPicture.mockImplementation(async (_path: string, _signal: AbortSignal, read: () => Promise<Uint8Array>) => {
+      await read();
+      const url = URL.createObjectURL(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+      fromMagick.add(url);
+      return { url, release: () => { URL.revokeObjectURL(url); } };
+    });
+    await viewer.load(FILE, new AbortController().signal);
+    expect(magick.magickPicture).toHaveBeenCalledOnce();
+    expect(bridge.readFileBytes).toHaveBeenCalledOnce();
+  });
+
+  it(`refuses a file over ${String(MAX_PICTURE_SOURCE_BYTES)} bytes as too large without reading it`, async () => {
+    const { viewer, img } = setUp();
+    img.decodes = () => false;
+    bridge.fileSize.mockResolvedValue(MAX_PICTURE_SOURCE_BYTES + 1);
+    const error: unknown = await viewer.load(FILE, new AbortController().signal).catch((err: unknown) => err);
+    expect(error).toMatchObject({ reason: 'too-large' });
+    expect(bridge.readFileBytes).not.toHaveBeenCalled();
     expect(magick.magickPicture).not.toHaveBeenCalled();
   });
 });

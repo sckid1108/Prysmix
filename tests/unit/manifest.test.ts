@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { isViewableFile, VIEWABLE_EXTENSIONS } from '../../src/shared/formats';
@@ -113,13 +113,14 @@ describe('tinyjs.json', () => {
     for (const ext of ['step', 'stp', 'iges', 'igs', 'brep', 'brp']) expect(manifest.fileExtensions).toContain(ext);
   });
 
-  // With "portable": true, tinyjs v0.82.0 looks for `data` beside the exe on Windows, and for
+  // With "portable": true, tinyjs v0.83.1 looks for `data` beside the exe on Windows, and for
   // "<title> Data" beside the app's folder on Linux and beside the .app on macOS
   // (docs/tinyjs/runtime/bridge.js portableDataDir, docs/tinyjs/docs/docs/portable-apps.md).
-  it('runs portable from the folders release/README.txt tells users to create', () => {
+  // On Windows the patched tinyjs (patches/tinyjs) makes `data` itself and never uses %APPDATA%.
+  it('runs portable from the folders release/README.txt describes', () => {
     expect(manifest.portable).toBe(true);
     const readme = readFileSync(new URL('release/README.txt', root), 'utf8');
-    expect(readme).toContain(`a folder called data, next to ${manifest.name}.exe`);
+    expect(readme).toContain(`makes a folder called data next to ${manifest.name}.exe`);
     expect(readme).toContain(`a folder called ${manifest.title} Data, next to the Prysmix folder`);
     expect(readme).toContain(`called ${manifest.title} Data next to ${manifest.title}.app`);
   });
@@ -179,5 +180,27 @@ describe('tinyjs.json', () => {
     // The orange HTML5 badge in the lower right of the artwork.
     const [r, g, b, a] = at(764, 655);
     expect({ a, orange: r > 200 && g > 90 && g < 160 && b < 80 }).toEqual({ a: 255, orange: true });
+  });
+});
+
+describe("the Windows release's tinyjs patch", () => {
+  const workflow = readFileSync('.github/workflows/release.yml', 'utf8');
+  const env = (name: string): string => new RegExp(`^  ${name}: (\\S+)$`, 'm').exec(workflow)?.[1] ?? '';
+
+  it('names every patch in patches/tinyjs, in order, for the release to require', () => {
+    const patches = readdirSync('patches/tinyjs').filter((f) => f.endsWith('.patch')).sort();
+    expect(patches.length).toBeGreaterThan(0);
+    expect(env('TINYJS_PATCHES')).toBe(patches.join(','));
+  });
+
+  it('pins the tinyjs source commit the patch is built on, and checks the built files', () => {
+    expect(env('TINYJS_SOURCE_COMMIT')).toMatch(/^[0-9a-f]{40}$/);
+    expect(workflow).toContain('$env:TINYJS_SOURCE_COMMIT');
+    expect(workflow).toContain("'windowsPortableDir'");
+    expect(workflow).toContain("'recreating the webviews'");
+  });
+
+  it('keeps the patch byte for byte: git never converts its line ends', () => {
+    expect(readFileSync('.gitattributes', 'utf8')).toMatch(/^patches\/\*\*\/\*\.patch -text$/m);
   });
 });

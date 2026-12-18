@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseTable } from '../../src/frontend/documents/table';
+import { MAX_TABLE_COLUMNS, parseTable, TableTooLarge } from '../../src/frontend/documents/table';
 import { decodeText } from '../../src/shared/text';
 
 describe('parseTable', () => {
@@ -59,6 +59,20 @@ describe('parseTable', () => {
     expect(parseTable('a,b\n', 'csv')).toEqual({ header: ['a', 'b'], rows: [], columns: 2 });
     expect(parseTable('', 'csv')).toEqual({ header: [], rows: [], columns: 0 });
     expect(parseTable('\n\n', 'csv')).toEqual({ header: [], rows: [], columns: 0 });
+  });
+
+  it('keeps a record of one quoted empty field, in order, where a blank line is skipped', () => {
+    expect(parseTable('Name\n""\n""\nMary\n', 'csv').rows).toEqual([[''], [''], ['Mary']]);
+    expect(parseTable('Name\n\n""\n\nMary\n\n', 'csv').rows).toEqual([[''], ['Mary']]);
+    // A quoted line break is still one cell, not a blank line.
+    expect(parseTable('Name\n"a\n\nb"\nMary', 'csv').rows).toEqual([['a\n\nb'], ['Mary']]);
+  });
+
+  it(`throws TableTooLarge past ${String(MAX_TABLE_COLUMNS)} columns, even in one row far down the file`, () => {
+    const narrow = Array.from({ length: 1000 }, (_, i) => String(i)).join('\n');
+    const wide = Array.from({ length: MAX_TABLE_COLUMNS + 1 }, () => 'x').join(',');
+    expect(() => parseTable(`a\n${narrow}\n${wide}\n`, 'csv')).toThrow(TableTooLarge);
+    expect(parseTable(`a\n${narrow}\n${wide.slice(2)}\n`, 'csv').columns).toBe(MAX_TABLE_COLUMNS);
   });
 
   it('does not take a row of empty fields for a blank line', () => {

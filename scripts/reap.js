@@ -3,38 +3,70 @@
 // tinyjs quits by killing only the immediate child it started, so what that child started
 // (for `npm start`, cmd -> npm -> node running Vite) outlives the window. This follows a
 // launch's descendants while it runs and, once it has exited, ends those still alive.
-// It works by process IDs and creation times, never by name or path: AgentOS runs a
-// process called "launcher" too, and a second Prysmix may be running.
+// It finds a launch's processes by process IDs and creation times, never by name or path:
+// AgentOS runs a process called "launcher" too, and a second Prysmix may be running. Of
+// those, it ends only the kinds a launch itself runs (OWNED_IMAGES: the shell, Node and
+// Vite, tinyjs, its launcher and WebView): an editor that Prysmix's Edit started is a
+// descendant too, and must outlive the app.
 import { execFile } from 'node:child_process';
 
 /** Creation times of the same process differ by up to this between snapshots (ps counts seconds). */
 const TIME_SLACK_MS = 2500;
 
 const WINDOWS_LIST =
-  'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds())" }';
+  'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()),$($_.Name)" }';
 
-/** Parses `pid,ppid,createdMs` lines into process records; partial or malformed lines are skipped. */
+/**
+ * The programs a launch runs itself, by image name (lower case, no .exe): only these are
+ * ended. Anything else a launch's process started (an editor opened by Edit, a browser
+ * opened by a link) is the user's.
+ */
+export const OWNED_IMAGES = new Set([
+  // The shell and package runner that start the dev server, and Node running Vite and esbuild.
+  'cmd', 'conhost', 'sh', 'bash', 'dash', 'zsh', 'node', 'npm', 'npx', 'esbuild',
+  // tinyjs, its backend and its window.
+  'tinyjs', 'tjs', 'txiki', 'launcher', 'launcher-win', 'launcher-linux', 'launcher-mac', 'prysmix',
+  // The WebView's own processes.
+  'msedgewebview2', 'webkitwebprocess', 'webkitnetworkprocess', 'webkitgpuprocess',
+]);
+
+/** A process's image name as OWNED_IMAGES has it: the file name, lower case, without .exe. */
+export function imageName(name) {
+  return String(name ?? '').trim().split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+}
+
+/** Whether `p` is one of the kinds of process a launch runs itself (OWNED_IMAGES). */
+export function isOwned(p) {
+  return OWNED_IMAGES.has(imageName(p.name));
+}
+
+/** Parses `pid,ppid,createdMs,name` lines into process records; partial or malformed lines are skipped. */
 export function parseWindowsList(text) {
   const out = [];
   for (const line of text.split(/\r?\n/)) {
     const parts = line.trim().split(',');
-    if (parts.length !== 3 || parts.some((part) => part.trim() === '')) continue;
-    const [pid, ppid, created] = parts.map(Number);
+    if (parts.length < 4) continue;
+    const name = parts.slice(3).join(',').trim();
+    if (parts.slice(0, 3).some((part) => part.trim() === '') || name === '') continue;
+    const [pid, ppid, created] = parts.slice(0, 3).map(Number);
     if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isFinite(created)) {
-      out.push({ pid, ppid, created });
+      out.push({ pid, ppid, created, name });
     }
   }
   return out;
 }
 
-/** Parses `ps -A -o pid=,ppid=,etimes=` output; the creation time is now minus the elapsed seconds. */
+/**
+ * Parses `ps -A -o pid=,ppid=,etimes=,comm=` output; the creation time is now minus the
+ * elapsed seconds, and the name is the rest of the line (macOS gives the whole path).
+ */
 export function parsePsList(text, now = Date.now()) {
   const out = [];
   for (const line of text.split(/\r?\n/)) {
-    const [pid, ppid, elapsed] = line.trim().split(/\s+/).map(Number);
-    if (Number.isInteger(pid) && Number.isInteger(ppid) && Number.isFinite(elapsed)) {
-      out.push({ pid, ppid, created: now - elapsed * 1000 });
-    }
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line);
+    if (!match) continue;
+    const [pid, ppid, elapsed] = match.slice(1, 4).map(Number);
+    out.push({ pid, ppid, created: now - elapsed * 1000, name: match[4] });
   }
   return out;
 }
@@ -43,7 +75,7 @@ export function parsePsList(text, now = Date.now()) {
 export function listProcesses(isWindows = process.platform === 'win32') {
   const [command, args, parse] = isWindows
     ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_LIST], parseWindowsList]
-    : ['ps', ['-A', '-o', 'pid=,ppid=,etimes='], parsePsList];
+    : ['ps', ['-A', '-o', 'pid=,ppid=,etimes=,comm='], parsePsList];
   return new Promise((resolve) => {
     execFile(command, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       resolve(err ? [] : parse(stdout));
@@ -99,11 +131,15 @@ export function track(processes, tracked, rootPid, since, gone = new Map(), now 
   }
 }
 
-/** The tracked processes still alive in `processes` (same PID and creation time). */
-export function survivors(processes, tracked) {
+/**
+ * The tracked processes still alive in `processes` (same PID and creation time) that are
+ * the launch's own kind (`owned`, OWNED_IMAGES by default): an editor a launch's process
+ * started is tracked as a descendant, but never a survivor to end.
+ */
+export function survivors(processes, tracked, owned = isOwned) {
   return processes.filter((p) => {
     const created = tracked.get(p.pid);
-    return created !== undefined && Math.abs(created - p.created) <= TIME_SLACK_MS;
+    return created !== undefined && Math.abs(created - p.created) <= TIME_SLACK_MS && owned(p);
   });
 }
 

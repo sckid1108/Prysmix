@@ -276,14 +276,17 @@ export function createPdfViewer(host: HTMLElement, deps: PdfDeps = DEFAULT_DEPS)
   }
 
   /** Draws the pages near the view that aren't drawn at this scale, and frees those far from it. */
-  function update(): void {
-    for (const slot of slots) {
-      if (!slot.near) {
-        if (slot.canvas || slot.drawingAt) free(slot);
-      } else if (slot.drawnAt !== scale && slot.drawingAt !== scale) {
-        void draw(slot);
-      }
+  /** Frees `slot`'s page once it's away from the view, or draws it near the view at the current scale. */
+  function refresh(slot: Slot): void {
+    if (!slot.near) {
+      if (slot.canvas || slot.drawingAt) free(slot);
+    } else if (slot.drawnAt !== scale && slot.drawingAt !== scale) {
+      void draw(slot);
     }
+  }
+
+  function update(): void {
+    for (const slot of slots) refresh(slot);
   }
 
   /**
@@ -309,7 +312,9 @@ export function createPdfViewer(host: HTMLElement, deps: PdfDeps = DEFAULT_DEPS)
   /** Fits the widest page read so far to the view's width. */
   function fitWidth(keepMiddle: boolean): void {
     if (slots.length === 0) return;
-    const widest = Math.max(...slots.map((s) => (s.page ?? firstSize).width));
+    // A loop, not Math.max(...): a spread of thousands of pages can pass the engine's argument limit.
+    let widest = 0;
+    for (const s of slots) widest = Math.max(widest, (s.page ?? firstSize).width);
     setScale(fitWidthScale(widest, area.clientWidth), true, keepMiddle);
   }
 
@@ -414,12 +419,20 @@ export function createPdfViewer(host: HTMLElement, deps: PdfDeps = DEFAULT_DEPS)
       area.addEventListener('scroll', updateCounter, { passive: true });
       host.addEventListener('wheel', onWheel, { passive: false });
       win?.addEventListener('keydown', onKeyDown);
+      // Each page's slot by its element, so an observer batch touches only the slots it names,
+      // not every page for every entry.
+      const slotOf = new Map(slots.map((s) => [s.element as Element, s]));
       observer = new IntersectionObserver((entries) => {
+        const changed: Slot[] = [];
         for (const entry of entries) {
-          const slot = slots.find((s) => s.element === entry.target);
-          if (slot) slot.near = entry.isIntersecting;
+          const slot = slotOf.get(entry.target);
+          if (!slot) continue;
+          slot.near = entry.isIntersecting;
+          changed.push(slot);
         }
-        update();
+        // Pages leaving the view are freed before those coming in are drawn.
+        for (const slot of changed) if (!slot.near) refresh(slot);
+        for (const slot of changed) if (slot.near) refresh(slot);
       }, { root: area, rootMargin: '100% 0px' });
       for (const slot of slots) observer.observe(slot.element);
       resizer.observe(area);

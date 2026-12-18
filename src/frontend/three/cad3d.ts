@@ -16,14 +16,26 @@ interface Waiting {
   reject(err: Error): void;
 }
 
+/** A file to read: what is sent to the worker, and who waits for its parts. */
+interface Job {
+  request: CadRequest;
+  waiting: Waiting;
+}
+
 /**
  * Reads CAD files on one background worker, which `makeWorker` starts when the first file is
- * read and which is then kept, with OpenCascade in it, for every file after. A worker that fails
- * is let go, and the next file starts a fresh one.
+ * read and which is then kept, with OpenCascade in it, for every file after. The worker reads
+ * one file at a time; the others wait here, their bytes still on this side. A file overtaken
+ * while the worker reads it stops the worker, so a newer file never waits behind work nobody
+ * wants and a late answer for it can't be taken for another file's; the next file starts a
+ * fresh worker. A worker that fails is let go the same way.
  */
 export class CadReader {
   private worker: Worker | null = null;
-  private readonly waiting = new Map<number, Waiting>();
+  /** The file the worker is reading, if any. */
+  private current: Job | null = null;
+  /** Files waiting for the worker, oldest first. */
+  private queue: Job[] = [];
   private nextId = 1;
 
   constructor(private readonly makeWorker: () => Worker) {}
@@ -33,26 +45,45 @@ export class CadReader {
     const format = cadFormatOf(ext);
     if (!format) return Promise.reject(new ViewerError('unsupported'));
     if (signal.aborted) return Promise.reject(signal.reason as Error);
-    const worker = this.start();
     const id = this.nextId;
     this.nextId += 1;
     return new Promise<CadPart[]>((resolve, reject) => {
+      const job: Job = {
+        request: { id, format, bytes },
+        waiting: {
+          resolve: (parts) => { settle(); resolve(parts); },
+          reject: (err) => { settle(); reject(err); },
+        },
+      };
       const onAbort = (): void => {
-        // The worker still finishes the file; its answer is dropped.
-        this.waiting.delete(id);
+        if (this.current === job) {
+          // The worker is busy with a file nobody wants: stop it rather than wait for it.
+          this.current = null;
+          this.stopWorker();
+        } else {
+          this.queue = this.queue.filter((queued) => queued !== job);
+        }
         reject(signal.reason as Error);
+        this.next();
       };
       signal.addEventListener('abort', onAbort, { once: true });
       const settle = (): void => { signal.removeEventListener('abort', onAbort); };
-      this.waiting.set(id, {
-        resolve: (parts) => { settle(); resolve(parts); },
-        reject: (err) => { settle(); reject(err); },
-      });
-      const request: CadRequest = { id, format, bytes };
-      // The file's buffer moves to the worker rather than being copied, if the bytes are all of it.
-      const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-      worker.postMessage(request, whole ? [bytes.buffer] : []);
+      this.queue.push(job);
+      this.next();
     });
+  }
+
+  /** Sends the oldest waiting file to the worker, if it's free. */
+  private next(): void {
+    if (this.current) return;
+    const job = this.queue.shift();
+    if (!job) return;
+    const worker = this.start();
+    this.current = job;
+    const { bytes } = job.request;
+    // The file's buffer moves to the worker rather than being copied, if the bytes are all of it.
+    const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+    worker.postMessage(job.request, whole ? [bytes.buffer] : []);
   }
 
   private start(): Worker {
@@ -60,26 +91,34 @@ export class CadReader {
     const worker = this.makeWorker();
     worker.addEventListener('message', (event: MessageEvent<CadReply>) => {
       const reply = event.data;
-      const waiting = this.waiting.get(reply.id);
-      this.waiting.delete(reply.id);
-      if ('parts' in reply) waiting?.resolve(reply.parts);
-      else {
-        waiting?.reject(new ViewerError('damaged'));
-        if (reply.restart) this.stop(worker);
+      // An answer from a worker that was let go, or for a file no longer read, is stale.
+      const job = this.current;
+      if (this.worker !== worker || job?.request.id !== reply.id) return;
+      this.current = null;
+      if ('parts' in reply) {
+        job.waiting.resolve(reply.parts);
+      } else {
+        job.waiting.reject(new ViewerError('damaged'));
+        if (reply.restart) this.stopWorker();
       }
+      this.next();
     });
-    worker.addEventListener('error', () => { this.stop(worker); });
+    worker.addEventListener('error', () => {
+      if (this.worker !== worker) return;
+      const job = this.current;
+      this.current = null;
+      this.stopWorker();
+      job?.waiting.reject(new ViewerError('damaged'));
+      this.next();
+    });
     this.worker = worker;
     return worker;
   }
 
-  /** Lets `worker` go, and fails every file still waiting on it. */
-  private stop(worker: Worker): void {
-    if (this.worker !== worker) return;
-    worker.terminate();
+  /** Lets the worker go; the next file starts a fresh one. */
+  private stopWorker(): void {
+    this.worker?.terminate();
     this.worker = null;
-    for (const waiting of this.waiting.values()) waiting.reject(new ViewerError('damaged'));
-    this.waiting.clear();
   }
 }
 

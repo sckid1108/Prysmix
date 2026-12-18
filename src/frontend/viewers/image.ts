@@ -1,5 +1,5 @@
 import './image.css';
-import { fileUrl, readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { fileSize, mediaUrl, readFileBytes, readFileErrorOf } from '../../shared/bridge';
 import { getExtension } from '../../shared/formats';
 import { baseName } from '../../shared/paths';
 import { PICTURE_TYPES } from '../documents/pictures';
@@ -12,11 +12,39 @@ export interface Picture {
   release(): void;
 }
 
-/** Where a file's picture comes from. Rejects with a ViewerError. */
-type PictureSource = (file: ViewerFile, signal: AbortSignal) => Promise<Picture>;
+/**
+ * The most bytes a picture's file may have for Prysmix to read it whole (for the WebView
+ * as a blob, or for ImageMagick). Checked before reading: the decoded-pixel limit can't
+ * bound a highly compressed file's source.
+ */
+export const MAX_PICTURE_SOURCE_BYTES = 256 * 1024 * 1024;
 
-/** The file itself, by file URL, for the WebView to decode. */
-const fromFile: PictureSource = (file) => Promise.resolve({ url: fileUrl(file.path), release: () => undefined });
+/**
+ * The file's bytes, read at most once per load however many sources need them, and
+ * only if the file is within MAX_PICTURE_SOURCE_BYTES. Rejects with a ViewerError.
+ */
+export type ReadOnce = () => Promise<Uint8Array>;
+
+function readOnce(path: string): ReadOnce {
+  let bytes: Promise<Uint8Array> | null = null;
+  return () => {
+    bytes ??= (async () => {
+      const size = await fileSize(path).catch((err: unknown) => { throw new ViewerError(readFileErrorOf(err) ?? 'damaged'); });
+      if (size > MAX_PICTURE_SOURCE_BYTES) throw new ViewerError('too-large');
+      return readFileBytes(path).catch((err: unknown) => { throw new ViewerError(readFileErrorOf(err) ?? 'damaged'); });
+    })();
+    return bytes;
+  };
+}
+
+/** Where a file's picture comes from. Rejects with a ViewerError. */
+type PictureSource = (file: ViewerFile, signal: AbortSignal, read: ReadOnce) => Promise<Picture>;
+
+/**
+ * The file itself, by URL, for the WebView to decode: through its folder's grant, which
+ * tinyjs serves on any drive, else tinyjs's file URL (only inside the home folder).
+ */
+const fromFile: PictureSource = async (file) => ({ url: await mediaUrl(file.path), release: () => undefined });
 
 /**
  * The file's bytes, read through the bridge, as a blob URL typed by its extension. tinyjs serves
@@ -25,9 +53,8 @@ const fromFile: PictureSource = (file) => Promise.resolve({ url: fileUrl(file.pa
  * matters for SVG, which the WebView only reads from a blob typed `image/svg+xml`. Rejects with
  * `not-found` or `no-permission` when the file can't be read, else `damaged`.
  */
-const fromBytes: PictureSource = async (file, signal) => {
-  const bytes = await readFileBytes(file.path)
-    .catch((err: unknown) => { throw new ViewerError(readFileErrorOf(err) ?? 'damaged'); });
+const fromBytes: PictureSource = async (file, signal, read) => {
+  const bytes = await read();
   signal.throwIfAborted();
   const type = PICTURE_TYPES[getExtension(file.path)] ?? '';
   const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type }));
@@ -35,7 +62,7 @@ const fromBytes: PictureSource = async (file, signal) => {
 };
 
 /** The file decoded by ImageMagick, whose engine is fetched the first time a file needs it. */
-const fromMagick: PictureSource = async (file, signal) => (await import('./magick')).magickPicture(file.path, signal);
+const fromMagick: PictureSource = async (file, signal, read) => (await import('./magick')).magickPicture(file.path, signal, read);
 
 /**
  * Who decodes the picture: `webview` tries the WebView on the file's URL, then on the
@@ -126,8 +153,8 @@ export function createImageViewer(host: HTMLElement, decoder: Decoder = 'webview
   }
 
   /** Gets the file's picture from `source` and has the WebView decode it. */
-  async function decode(source: PictureSource, file: ViewerFile, signal: AbortSignal): Promise<void> {
-    picture = await source(file, signal);
+  async function decode(source: PictureSource, file: ViewerFile, signal: AbortSignal, read: ReadOnce): Promise<void> {
+    picture = await source(file, signal, read);
     const { url } = picture;
     await new Promise<void>((resolve, reject) => {
       const onAbort = (): void => { reject(signal.reason as Error); };
@@ -164,9 +191,11 @@ export function createImageViewer(host: HTMLElement, decoder: Decoder = 'webview
       host.append(img);
 
       const sources = SOURCES[decoder];
+      // A native picture the WebView can't decode reaches ImageMagick with the bytes read once.
+      const read = readOnce(file.path);
       for (const [i, source] of sources.entries()) {
         try {
-          await decode(source, file, signal);
+          await decode(source, file, signal, read);
           break;
         } catch (err) {
           releasePicture();

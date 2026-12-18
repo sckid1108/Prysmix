@@ -1,5 +1,5 @@
 import './styles.css';
-import { type BackendEvents, type FileStatus, rejectionReason, tiny, type MenuItem } from '../shared/bridge';
+import { type BackendEvents, type FileStatus, pathKinds, rejectionReason, tiny, type MenuItem } from '../shared/bridge';
 import { classifyFile, isSupportedFile, isViewableFile, VIEWABLE_EXTENSIONS } from '../shared/formats';
 import { baseName, dirname } from '../shared/paths';
 import { sortNatural } from '../shared/sort';
@@ -26,8 +26,16 @@ interface ShellState {
   recentFiles: string[];
   /** Counts folder listings, so a listing for a file opened since is dropped. */
   listing: number;
-  /** Counts open requests, so one overtaken while it waits for a folder list opens nothing. */
+  /**
+   * Counts the user's own open requests (a drop, Open, Open Recent, a launch file, a
+   * step), so one overtaken while it waits for a folder list opens nothing. A file the
+   * folder watch opens by itself doesn't count: it must never overtake the user's request.
+   */
   request: number;
+  /** A user's request is waiting for a folder list: the old folder's watch has no say meanwhile. */
+  awaiting: boolean;
+  /** The shown file went from its folder and the viewer was cleared: if it comes back, it's opened again. */
+  missing: boolean;
 }
 
 const state: ShellState = {
@@ -36,6 +44,8 @@ const state: ShellState = {
   recentFiles: [],
   listing: 0,
   request: 0,
+  awaiting: false,
+  missing: false,
 };
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
@@ -130,18 +140,50 @@ function normalizeRecent(saved: unknown): string[] {
   return [...new Set(saved.filter((p): p is string => typeof p === 'string'))].slice(0, MAX_RECENT);
 }
 
-async function saveRecent(list: string[]): Promise<void> {
+/** The saves in flight, one after another, so the store always ends with the newest list. */
+let saving: Promise<boolean> = Promise.resolve(true);
+
+/**
+ * Shows `list` as the recent files and stores it. Resolves true once it is on disk, and
+ * false if tinyjs couldn't write it (it says so with false) or the call failed; the
+ * failure is logged. Saves run in order, so a later list is never overwritten by an
+ * earlier one that finishes last.
+ */
+function saveRecent(list: string[]): Promise<boolean> {
   state.recentFiles = list;
   rebuildMenus();
-  await tiny().store.set('recentFiles', list);
+  saving = saving.then(async () => {
+    try {
+      const stored = await tiny().store.set('recentFiles', list);
+      if (stored === false) log('Saving recent files', new Error('tinyjs could not write the store'));
+      return stored !== false;
+    } catch (err) {
+      log('Saving recent files', err);
+      return false;
+    }
+  });
+  return saving;
 }
 
-function addRecent(path: string): Promise<void> {
+/**
+ * Clear Recent: the list goes from the menu at once, but if it can't be stored, the user
+ * is told (the paths would come back at the next start, a portable drive's next computer
+ * included), and the menu shows the stored list again so Clear Recent can be tried again.
+ */
+async function clearRecent(): Promise<void> {
+  const before = state.recentFiles;
+  if (await saveRecent([])) return;
+  state.recentFiles = before;
+  rebuildMenus();
+  window.alert("Prysmix couldn't save the cleared list, so your recent files would come back the next time it starts. Try File, Open Recent, Clear Recent again.");
+}
+
+function addRecent(path: string): Promise<boolean> {
   return saveRecent([path, ...state.recentFiles.filter((p) => p !== path)].slice(0, MAX_RECENT));
 }
 
-function removeRecent(path: string): Promise<void> {
-  return state.recentFiles.includes(path) ? saveRecent(state.recentFiles.filter((p) => p !== path)) : Promise.resolve();
+function removeRecent(path: string): Promise<boolean> {
+  return state.recentFiles.includes(path) ? saveRecent(state.recentFiles.filter((p) => p !== path)) : Promise.resolve(true);
 }
 
 // --- Stepping ---
@@ -194,9 +236,17 @@ async function listSiblings(path: string): Promise<void> {
  */
 function onFolderChanged({ folder, files }: BackendEvents['folder-changed']): void {
   const shown = state.currentPath;
-  if (shown === null || folder !== dirname(shown)) return;
-  const change = folderChange(state.siblings, files, shown);
+  // A user's request waiting for a folder list wins over the old folder's watch.
+  if (shown === null || state.awaiting || folder !== dirname(shown)) return;
   state.listing += 1; // A listing still in flight is older than this list.
+  if (state.missing) {
+    state.siblings = files;
+    updateChevrons();
+    // The file that went is back (restored from the Recycle Bin, say): show it again, once.
+    if (files.includes(shown)) void openFile(shown, false, false, true);
+    return;
+  }
+  const change = folderChange(state.siblings, files, shown);
   state.siblings = files;
   if (change.action === 'keep') {
     updateChevrons();
@@ -204,10 +254,12 @@ function onFolderChanged({ folder, files }: BackendEvents['folder-changed']): vo
   }
   void removeRecent(shown);
   if (change.action === 'open') {
-    void openFile(change.path, false);
+    void openFile(change.path, false, false, true);
     return;
   }
   host.clear();
+  state.missing = true;
+  void tiny().api.call('noteShown', { path: null }).catch(() => undefined);
   updateChevrons();
   showError(shown, 'not-found');
 }
@@ -229,9 +281,10 @@ async function fileStatus(path: string): Promise<FileStatus> {
  * checks the file is still there and readable first; otherwise the viewer
  * reports a missing or unreadable file itself.
  */
-async function openFile(path: string, fromOutside: boolean, checkExists = false): Promise<void> {
-  state.request += 1;
+async function openFile(path: string, fromOutside: boolean, checkExists = false, byWatch = false): Promise<void> {
+  if (!byWatch) state.request += 1;
   state.currentPath = path;
+  state.missing = false;
   setTitle(path);
   btnEdit.disabled = false;
   if (fromOutside) {
@@ -252,6 +305,7 @@ async function openFile(path: string, fromOutside: boolean, checkExists = false)
   if (outcome.status === 'shown') {
     hud?.prepend(...(outcome.viewer.hudControls ?? []));
     showState('viewer');
+    void tiny().api.call('noteShown', { path }).catch(() => undefined);
     await addRecent(path);
     return;
   }
@@ -277,23 +331,51 @@ async function listFolder(path: string): Promise<string[]> {
  */
 async function openFirstOf(paths: readonly string[]): Promise<void> {
   const request = ++state.request;
-  const viewable = paths.find(isViewableFile);
-  if (viewable !== undefined) return openFile(viewable, true);
-  for (const path of paths) {
-    if (isSupportedFile(path)) continue;
-    const [first] = await listFolder(path);
+  state.awaiting = true;
+  const settle = (): void => { if (request === state.request) state.awaiting = false; };
+  try {
+    // A folder can be named like a file (docs.txt): ask what each path is, not its extension.
+    const kinds = await pathKinds(paths);
     if (request !== state.request) return; // Something newer was opened meanwhile.
-    if (first !== undefined) return openFile(first, true);
+    const isFolder = (index: number): boolean => kinds[index] === 'directory';
+    const viewable = paths.find((p, i) => !isFolder(i) && isViewableFile(p));
+    if (viewable !== undefined) {
+      settle();
+      await openFile(viewable, true);
+      return;
+    }
+    for (const [i, path] of paths.entries()) {
+      if (!isFolder(i)) continue;
+      const [first] = await listFolder(path);
+      if (request !== state.request) return;
+      if (first !== undefined) {
+        settle();
+        await openFile(first, true);
+        return;
+      }
+    }
+    const target = paths.find((p, i) => !isFolder(i) && isSupportedFile(p)) ?? paths.find((_, i) => !isFolder(i)) ?? paths[0];
+    settle();
+    if (target !== undefined) await openFile(target, true);
+  } finally {
+    settle();
   }
-  const target = paths.find(isSupportedFile) ?? paths[0];
-  if (target !== undefined) await openFile(target, true);
 }
 
-/** Opens what the backend queued: files from the command line, Open with, or a second launch. */
-async function openLaunchFiles(): Promise<void> {
+/**
+ * Opens what the backend queued: files from the command line, Open with, or a second
+ * launch. At boot with nothing queued, a page that WebView2's recovery reloaded gets
+ * back the file it showed (the backend gives it once, never on a fresh start or after
+ * another restore within a minute).
+ */
+async function openLaunchFiles(atBoot = false): Promise<void> {
   let files: string[] = [];
   try {
     files = await tiny().api.call('consumeLaunchFiles');
+    if (!files.length && atBoot) {
+      const restored = await tiny().api.call('restoreAfterReload');
+      if (restored) files = [restored];
+    }
   } catch (err) {
     log('Reading launch files', err);
   }
@@ -375,7 +457,7 @@ async function onMenu(id: string): Promise<void> {
     const target = state.recentFiles[Number(id.slice('recent:'.length))];
     if (target) await openFile(target, true, true);
   } else if (id === 'recent-clear') {
-    await saveRecent([]);
+    await clearRecent();
   } else if (id === 'file-exit') {
     tiny().quit();
   } else if (id === 'coffee') {
@@ -466,7 +548,7 @@ async function boot(): Promise<void> {
   }
   rebuildMenus();
   booted = true;
-  await openLaunchFiles();
+  await openLaunchFiles(true);
   if (earlyDrop) await openFirstOf(earlyDrop);
 }
 

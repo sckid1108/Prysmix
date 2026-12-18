@@ -14,9 +14,10 @@ const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rec
 const paper = (page: Page) => page.locator('#stage .paper');
 const region = (page: Page) => page.locator('#stage .document');
 const viewing = (page: Page) => expect(page.locator('#viewport')).toHaveAttribute('data-state', 'viewer');
-/** The files the page asked the backend to read. */
+/** The files the page asked the backend for: the document itself, and the files it refers to (each looked for, then read). */
 const readFiles = async (page: Page): Promise<string[]> =>
-  (await readTinyCalls(page)).backend.filter((c) => c.startsWith('readFileBytes ')).map((c) => c.slice('readFileBytes '.length));
+  [...new Set((await readTinyCalls(page)).backend
+    .flatMap((c) => /^(readFileBytes|siblingSize|readSiblingBytes) (.*)$/s.exec(c)?.[2] ?? []))];
 
 /** Opens `path` as a launch file, serving the bytes of the real file. */
 async function open(page: Page, path: string, sizes?: Record<string, number>): Promise<void> {

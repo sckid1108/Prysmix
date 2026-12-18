@@ -57,7 +57,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 | Library | What it does in Prysmix | Release | Version | Licence |
 |:--|:--|:--|:--|:--|
-| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, direct file reads (`tiny.files`), portable mode, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.82.0 (from 2026-12-13, first shipped in 1.5.1; 1.0.0 to 1.5.0 used v0.78.0) | MIT |
+| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, direct file reads (`tiny.files`), portable mode, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.83.1 with `patches/tinyjs` on Windows (from 2026-12-18; 1.5.1 shipped v0.82.0; 1.0.0 to 1.5.0 used v0.78.0) | MIT |
 | **txiki.js** | The JavaScript runtime behind tinyjs: file reading, folder listing | First pass | bundled with tinyjs | MIT |
 | **WebView2** (Windows) | Renders the frontend and plays audio and video natively | First pass | built into Windows 11 | Microsoft runtime licence, redistributable |
 | **WebKitGTK 4.1** (Linux) | Renders the frontend and plays audio and video through GStreamer | First pass | system package (`libwebkit2gtk-4.1-0` on Debian/Ubuntu) | LGPL-2.1 |
@@ -104,7 +104,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 ## Decided
 
-- **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), both at the owner's request.
+- **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), and to v0.83.1 on 2026-12-18 with Prysmix's own patch on Windows (`patches/tinyjs`: WebView2 browser-process recovery, and nothing under `AppData\Roaming`), all at the owner's request.
   - 0.81.0's security hardening has two breaking changes, a slow `onNavigate` and Windows build paths with shell characters. Neither applies to Prysmix.
   - 0.81.0 also caps a backend-to-launcher message at 16 MiB on Linux. Built apps read file bytes through `tiny.files`, so no backend result comes near it.
 - **WebKitGTK 4.1** isn't bundled. It's the one thing Linux users need, which desktop distributions normally include, and README.txt names it.

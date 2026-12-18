@@ -1,6 +1,6 @@
 import './cad2d.css';
 import * as THREE from 'three';
-import { readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { fileSize, readFileBytes, readFileErrorOf } from '../../shared/bridge';
 import * as view from '../cad2d/camera';
 import { applySheet, type CadControls, collectLayers, createControls, layerVisibility, SHEETS } from '../cad2d/controls';
 import { load2DCADFromBuffer } from '../cad2d/loader';
@@ -15,13 +15,19 @@ export type CadRenderer = Pick<THREE.WebGLRenderer, 'domElement' | 'setPixelRati
 /** Where the viewer gets the file and the means to draw it. Unit tests pass their own. */
 export interface Cad2dDeps {
   readBytes(path: string): Promise<Uint8Array>;
+  /** The file's size, checked against MAX_DRAWING_BYTES before it's read. Left out, nothing is checked. */
+  sizeOf?(path: string): Promise<number>;
   /** The drawing as a Three.js group, one child group per layer. Rejects with ViewerError('damaged'). */
   loadDrawing(bytes: Uint8Array, path: string): Promise<THREE.Group>;
   createRenderer(): CadRenderer;
 }
 
+/** The most bytes a DWG or DXF file may have: LibreDWG reads it whole into its heap. */
+export const MAX_DRAWING_BYTES = 200 * 1024 * 1024;
+
 const DEFAULT_DEPS: Cad2dDeps = {
   readBytes: readFileBytes,
+  sizeOf: fileSize,
   loadDrawing: load2DCADFromBuffer,
   // preserveDrawingBuffer lets Snip read the drawing back.
   createRenderer: () => new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }),
@@ -153,6 +159,13 @@ export function createCad2dViewer(host: HTMLElement, deps: Cad2dDeps = DEFAULT_D
 
   const viewer: Viewer = {
     async load(file, signal) {
+      if (deps.sizeOf) {
+        const size = await deps.sizeOf(file.path).catch((err: unknown) => {
+          throw new ViewerError(readFileErrorOf(err) ?? 'damaged');
+        });
+        if (size > MAX_DRAWING_BYTES) throw new ViewerError('too-large');
+        signal.throwIfAborted();
+      }
       const bytes = await deps.readBytes(file.path).catch((err: unknown) => {
         throw new ViewerError(readFileErrorOf(err) ?? 'damaged');
       });

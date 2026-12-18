@@ -1,9 +1,18 @@
-# tinyjs v0.82.0, copied for reference
+# tinyjs v0.83.1, copied for reference
 
-- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.82.0.zip
-- Tag: v0.82.0, released 2026-12-11 (https://github.com/tarwin/tinyjsapp/releases/tag/v0.82.0)
-- Downloaded: 2026-12-13 (UTC), as one archive
-- Archive SHA-256: 369eead95c953e6ae6413be7975f5db697acba05190ea3f268677ba7e3966407
+> Prysmix runs a **patched** tinyjs v0.83.1 on Windows. `native/launcher-win.cc` and
+> `runtime/bridge.js` here have
+> `patches/tinyjs/0001-webview2-recovery-and-self-contained-data.patch` applied; every
+> other file is stock upstream. The patch also changes the vendored webview backend
+> (`native/include/webview/`), which isn't copied here. For what differs and how to
+> rebuild the patched launcher, see `patches/tinyjs/README.md`.
+
+- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.83.1.zip
+- Tag: v0.83.1, released 2026-12-17 (https://github.com/tarwin/tinyjsapp/releases/tag/v0.83.1)
+- Downloaded: 2026-12-18 (UTC), as one archive
+- Archive SHA-256: babcb0a0584c78709ecc69f324f092648fc4e412c1a7a9659e1f1439472bc5c2
+- From v0.82.0, only `CHANGELOG.md`, `docs/docs/backend.md`, `docs/docs/site-wrappers.md`,
+  `native/launcher-win.cc` and `template/types/tiny.d.ts` changed among the files copied here.
 - License: MIT, see LICENSE in this folder (Copyright (c) 2026 Tarwin Stroh-Spijer)
 
 These files are here for reference only, so agents can read tinyjs's docs and
@@ -12,7 +21,7 @@ or runs them: eslint ignores this folder, and neither tsconfig includes it.
 
 ## What was copied
 
-The archive's layout is kept, without its top folder `tinyjsapp-0.82.0/`.
+The archive's layout is kept, without its top folder `tinyjsapp-0.83.1/`.
 
 - `LICENSE`, `README.md`, `CHANGELOG.md`
 - `docs/docs/*.md`: the documentation pages, markdown only (`docs/changelog.md`
@@ -52,7 +61,7 @@ The archive's layout is kept, without its top folder `tinyjsapp-0.82.0/`.
   files. `docs/docs/config.md` describes the same tinyjs.json fields as the schema.
 - `docs/docs/secrets.md`, tinyjs's keychain API page: the commit tool skips any
   file named like a secrets file. Read it at
-  https://github.com/tarwin/tinyjsapp/blob/v0.82.0/docs/docs/secrets.md if needed.
+  https://github.com/tarwin/tinyjsapp/blob/v0.83.1/docs/docs/secrets.md if needed.
 - Tests, examples and CI: `test/`, `native/combo_test.cc`, `template/` apart
   from `tiny.d.ts` (including `tjs.d.ts`, the txiki.js runtime types),
   `.github/` and `scripts/`.

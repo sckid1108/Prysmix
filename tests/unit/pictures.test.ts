@@ -1,12 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPictureLoader, MAX_PICTURE_BYTES, MAX_PICTURES_BYTES, MAX_STYLESHEET_BYTES } from '../../src/frontend/documents/pictures';
-import { fileSize, readFileBytes } from '../../src/shared/bridge';
+import { fileSize, openSibling, readFileBytes } from '../../src/shared/bridge';
 
-vi.mock('../../src/shared/bridge', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/shared/bridge')>()),
-  fileSize: vi.fn(),
-  readFileBytes: vi.fn(),
-}));
+/**
+ * The bridge as the loader sees it: openSibling opens a file in the document's folder,
+ * its size from `fileSize` and its bytes from `readFileBytes`, or null if it can't be
+ * opened, as the real one does (it refuses, with null, a file a link leads out to).
+ */
+vi.mock('../../src/shared/bridge', async (importOriginal) => {
+  const bridge = {
+    ...(await importOriginal<typeof import('../../src/shared/bridge')>()),
+    fileSize: vi.fn<(path: string) => Promise<number>>(),
+    readFileBytes: vi.fn<(path: string) => Promise<Uint8Array>>(),
+  };
+  return {
+    ...bridge,
+    openSibling: vi.fn(async (_document: string, path: string) => {
+      try {
+        const size = await bridge.fileSize(path);
+        return { size, read: () => bridge.readFileBytes(path) };
+      } catch {
+        return null;
+      }
+    }),
+  };
+});
 
 const DOC = 'C:\\Docs\\notes\\notes.md';
 const PNG = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
@@ -156,6 +174,13 @@ describe('createPictureLoader: what it skips', () => {
     vi.mocked(readFileBytes).mockRejectedValue('no-permission');
     expect(await loader.load('locked.png')).toBeNull();
     expect(blobs.size).toBe(0);
+  });
+
+  it('skips a file the bridge refuses as not really in the folder (a link out of it), without reading it', async () => {
+    vi.mocked(openSibling).mockResolvedValueOnce(null);
+    expect(await createPictureLoader(DOC, signal).load('linked.png')).toBeNull();
+    expect(openSibling).toHaveBeenCalledWith(DOC, 'C:\\Docs\\notes\\linked.png');
+    expect(readFileBytes).not.toHaveBeenCalled();
   });
 
   it('skips a picture over the limit without reading it', async () => {

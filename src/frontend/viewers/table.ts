@@ -2,8 +2,8 @@ import './table.css';
 import { getExtension } from '../../shared/formats';
 import { baseName } from '../../shared/paths';
 import { readTextFile } from '../documents/read-text';
-import { parseTable, type Table } from '../documents/table';
-import { COPY_HINT, type Viewer, type ViewerFactory } from './types';
+import { parseTable, type Table, TableTooLarge } from '../documents/table';
+import { COPY_HINT, type Viewer, ViewerError, type ViewerFactory } from './types';
 
 /** A row's height in CSS pixels: every row is this tall, so a row's place is its number times this. */
 const ROW_HEIGHT = 46;
@@ -42,7 +42,14 @@ export const createTableViewer: ViewerFactory = (host) => {
     noSnip: COPY_HINT,
 
     async load(file, signal) {
-      const table = parseTable(await readTextFile(file.path, signal), getExtension(file.path) === 'tsv' ? 'tsv' : 'csv');
+      const text = await readTextFile(file.path, signal);
+      let table: Table;
+      try {
+        table = parseTable(text, getExtension(file.path) === 'tsv' ? 'tsv' : 'csv');
+      } catch (err) {
+        // Too many columns or cells to draw: the "too large" card, not a page the WebView chokes on.
+        throw err instanceof TableTooLarge ? new ViewerError('too-large') : err;
+      }
       const columns = Math.max(table.columns, 1);
 
       const headerRow = doc.createElement('tr');

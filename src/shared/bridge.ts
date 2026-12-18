@@ -10,6 +10,7 @@
  */
 
 import { decodeBase64 } from './bytes';
+import { baseName, dirname } from './paths';
 
 /** Why `readFileBytes` rejects, as its error's message. Any other failure keeps the runtime's own error. */
 export type ReadFileError = 'not-found' | 'no-permission';
@@ -28,6 +29,9 @@ export const READ_ERROR_CODES: Readonly<Record<string, ReadFileError>> = {
 
 /** Whether a file can be opened: 'ok', or why not. */
 export type FileStatus = 'ok' | ReadFileError;
+
+/** What is at a path. */
+export type PathKind = 'file' | 'directory' | 'missing';
 
 /**
  * Why a bridge call failed, as text. tinyjs rejects a page's `api.call` with the
@@ -59,11 +63,34 @@ export interface BackendApi {
    */
   readFileRange(args: { path: string; offset: number; length: number }): Promise<string>;
   /**
-   * Lets the calling window read the file at `path` itself, read-only: a token the
-   * page opens with `tiny.files.fromGrant`. Rejects as `readFileBytes` does. tinyjs
-   * passes its app handle and the call's meta after the page's params.
+   * Lets the calling window read the folder at `path` itself, read-only: a token the
+   * page opens with `tiny.files.fromGrant`. Files are then opened inside it by name,
+   * and tinyjs refuses a symlink, junction or mount point on the way (ELOOP), so a
+   * folder grant keeps a document's reads inside its folder. One native handle per
+   * folder, however many of its files are read (tinyjs gives the same token again).
+   * Rejects as `readFileBytes` does. tinyjs passes its app handle and the call's meta
+   * after the page's params.
    */
-  grantFileRead(args: { path: string }, app: { files: TinyAppFiles }, meta: TinyApiMeta): Promise<string>;
+  grantFolderRead(args: { path: string }, app: { files: TinyAppFiles }, meta: TinyApiMeta): Promise<string>;
+  /**
+   * The size of `path`, a file a document at `document` refers to, if it really is
+   * in that document's folder or below it once every link is resolved; rejects with
+   * 'not-found' if it isn't, else as `readFileBytes` does. For when the page can't
+   * read through a folder grant.
+   */
+  siblingSize(args: { document: string; path: string }): Promise<number>;
+  /** `path`'s bytes, base64, on the same terms as `siblingSize`. */
+  readSiblingBytes(args: { document: string; path: string }): Promise<string>;
+  /** What each path is: 'file', 'directory', or 'missing' (nothing there, or not readable). */
+  pathKinds(args: { paths: string[] }): Promise<PathKind[]>;
+  /**
+   * The file the page last showed, once, for a page reloaded by a WebView2 recovery:
+   * null on a fresh start, after a restore in the last minute (a crash loop), or if
+   * nothing was shown.
+   */
+  restoreAfterReload(): string | null;
+  /** The page tells the backend which file it shows, for `restoreAfterReload`. */
+  noteShown(args: { path: string | null }): void;
   /** The files the running release can show in the file's folder, as full paths, in natural order. */
   listSiblingFiles(args: { path: string }): Promise<string[]>;
   /**
@@ -135,7 +162,8 @@ export interface TinyFrontend {
   };
   store: {
     get(key: string): Promise<unknown>;
-    set(key: string, value: unknown): Promise<void>;
+    /** Resolves false when tinyjs couldn't write the store to disk. */
+    set(key: string, value: unknown): Promise<boolean | undefined>;
   };
   menu: {
     set(menus: Menu[]): void;
@@ -191,13 +219,23 @@ export interface TinyFrontend {
  */
 export interface TinyFiles {
   /** A token from the backend's `app.files.grant`, opened as a handle. */
-  fromGrant(token: string): Promise<TinyFileHandle | { readonly kind: 'directory' }>;
+  fromGrant(token: string): Promise<TinyFileHandle | TinyDirectoryHandle>;
 }
 
 export interface TinyFileHandle {
   readonly kind: 'file';
   /** A File-shaped view of the file that reads only the ranges asked for. */
   getFile(opts: { lazy: true }): Promise<TinyLazyFile>;
+  /** An app:// URL for the file: read-only, with byte ranges, valid while the grant lives. */
+  url(): Promise<string>;
+}
+
+export interface TinyDirectoryHandle {
+  readonly kind: 'directory';
+  /** The file named `name` in this folder. A link there is refused (errno 'ELOOP'). */
+  getFileHandle(name: string): Promise<TinyFileHandle>;
+  /** The folder named `name` in this folder. A link there is refused (errno 'ELOOP'). */
+  getDirectoryHandle(name: string): Promise<TinyDirectoryHandle>;
 }
 
 export interface TinyLazyFile {
@@ -210,8 +248,8 @@ export interface TinyLazyFile {
 
 /** The part of tinyjs's backend `app.files` Prysmix uses. */
 export interface TinyAppFiles {
-  /** A token the window opens the file with. Rejects with "files: can't grant <path>: <code>". */
-  grant(win: string, path: string, opts: { kind: 'file'; mode: 'read' }): Promise<string>;
+  /** A token the window opens the folder with. Rejects with "files: can't grant <path>: <code>". */
+  grant(win: string, path: string, opts: { kind: 'directory'; mode: 'read' }): Promise<string>;
 }
 
 /** What tinyjs passes a backend call after its app handle. */
@@ -247,6 +285,8 @@ export interface TjsFileWatcher {
 /** The part of the txiki.js `tjs` global the backend uses. */
 export interface TjsRuntime {
   readFile(path: string): Promise<Uint8Array>;
+  /** The path with every link and `.`/`..` resolved. Rejects if nothing is there. */
+  realPath(path: string): Promise<string>;
   readDir(path: string): Promise<AsyncIterable<TjsDirEntry>>;
   stat(path: string): Promise<TjsStat>;
   open(path: string, flags: 'r'): Promise<TjsFileHandle>;
@@ -288,12 +328,32 @@ export function fileUrl(path: string): string {
  */
 let directReads: boolean | undefined;
 
+/**
+ * The most folders this page asks tinyjs for. Each folder grant holds one native
+ * directory handle until the page goes away (tinyjs can't give one back), so past
+ * this many folders, files in new folders are read by the backend instead, which
+ * opens and closes them per read. Folders already granted keep being read directly.
+ */
+export const MAX_FOLDER_GRANTS = 64;
+
+/** Folder grants by path, opened or being opened; null for a folder tinyjs wouldn't grant. */
+const folderGrants = new Map<string, Promise<TinyDirectoryHandle | null>>();
+
+/** Forgets every folder grant: for tests, as a new page would. */
+export function resetFolderGrants(): void {
+  folderGrants.clear();
+  directReads = undefined;
+}
+
 /** A failure of `tiny.files` as callers know it: a `ReadFileError` where its code means one. */
 function asReadFailure(err: unknown): unknown {
   const code = (err as { errno?: unknown } | null)?.errno;
   const reason = typeof code === 'string' && Object.hasOwn(READ_ERROR_CODES, code) ? READ_ERROR_CODES[code] : undefined;
   return reason ? new Error(reason) : err;
 }
+
+const isNotSupported = (err: unknown): boolean => (err as { name?: unknown } | null)?.name === 'NotSupportedError';
+const isLink = (err: unknown): boolean => (err as { errno?: unknown } | null)?.errno === 'ELOOP';
 
 /** The bytes of a lazy file, or of a slice of it, failing as `readFileBytes` does. */
 async function readLazy(file: TinyLazyFile): Promise<Uint8Array> {
@@ -305,24 +365,62 @@ async function readLazy(file: TinyLazyFile): Promise<Uint8Array> {
 }
 
 /**
- * The file at `path`, opened for the page to read itself (read-only, through a grant
- * from the backend), reading none of it yet. Null where tinyjs can't give the page
- * its files, for the caller to ask the backend instead.
+ * The folder at `dir`, granted to this page for reading, or null where the page
+ * can't read it itself: tinyjs doesn't give `tiny.files` (tinyjs dev, the browser
+ * tests), the folder can't be granted, or MAX_FOLDER_GRANTS folders are already
+ * granted. A folder is granted once per page.
  */
-async function openDirect(path: string): Promise<TinyLazyFile | null> {
+function folderHandle(dir: string): Promise<TinyDirectoryHandle | null> {
   const files = tiny().files;
-  if (!files || directReads === false) return null;
-  try {
-    const handle = await files.fromGrant(await tiny().api.call('grantFileRead', { path }));
-    if (handle.kind !== 'file') throw new Error('not-found');
-    const file = await handle.getFile({ lazy: true });
-    directReads = true;
-    return file;
-  } catch (err) {
-    if ((err as { name?: unknown } | null)?.name === 'NotSupportedError') {
-      directReads = false;
-      return null;
+  if (!files || directReads === false) return Promise.resolve(null);
+  const known = folderGrants.get(dir);
+  if (known) return known;
+  if (folderGrants.size >= MAX_FOLDER_GRANTS) return Promise.resolve(null);
+  const granted = (async (): Promise<TinyDirectoryHandle | null> => {
+    try {
+      const handle = await files.fromGrant(await tiny().api.call('grantFolderRead', { path: dir }));
+      directReads = true;
+      return handle.kind === 'directory' ? handle : null;
+    } catch (err) {
+      if (isNotSupported(err)) directReads = false;
+      return null; // The backend reads this folder's files instead.
     }
+  })();
+  folderGrants.set(dir, granted);
+  return granted;
+}
+
+/**
+ * The file `names` leads to under `root`, opened by name a folder at a time, so tinyjs
+ * refuses any link on the way (ELOOP).
+ */
+async function openUnder(root: TinyDirectoryHandle, names: readonly string[]): Promise<TinyFileHandle> {
+  let dir = root;
+  for (const name of names.slice(0, -1)) dir = await dir.getDirectoryHandle(name);
+  return dir.getFileHandle(names[names.length - 1] ?? '');
+}
+
+/**
+ * The file at `path`, the user's own choice, opened for the page to read itself
+ * (read-only, through its folder's grant), reading none of it yet. Null where the
+ * page can't read it itself, or where the file is a link (the backend follows it,
+ * as the user chose it), for the caller to ask the backend instead.
+ */
+async function openDirect(path: string): Promise<TinyFileHandle | null> {
+  const folder = await folderHandle(dirname(path));
+  if (!folder) return null;
+  try {
+    return await folder.getFileHandle(baseName(path));
+  } catch (err) {
+    if (isLink(err)) return null;
+    throw asReadFailure(err);
+  }
+}
+
+async function lazyOf(handle: TinyFileHandle): Promise<TinyLazyFile> {
+  try {
+    return await handle.getFile({ lazy: true });
+  } catch (err) {
     throw asReadFailure(err);
   }
 }
@@ -332,9 +430,24 @@ async function openDirect(path: string): Promise<TinyLazyFile | null> {
  * reads them and carries them across the bridge as base64.
  */
 export async function readFileBytes(path: string): Promise<Uint8Array> {
-  const file = await openDirect(path);
-  if (file) return readLazy(file);
+  const handle = await openDirect(path);
+  if (handle) return readLazy(await lazyOf(handle));
   return decodeBase64(await tiny().api.call('readFileBytes', { path }));
+}
+
+/**
+ * A URL a `<video>`, `<audio>` or `<img>` can load the file at `path` from, with byte
+ * ranges: through its folder's grant where the page has one, which works on any drive,
+ * else tinyjs's file URL, which tinyjs serves only inside the home folder.
+ */
+export async function mediaUrl(path: string): Promise<string> {
+  try {
+    const handle = await openDirect(path);
+    if (handle) return await handle.url();
+  } catch {
+    // The file URL below reports the failure as the WebView sees it.
+  }
+  return fileUrl(path);
 }
 
 /** A file's size in bytes, without reading it. Rejects as `readFileBytes` does. */
@@ -346,7 +459,10 @@ export function fileSize(path: string): Promise<number> {
 export interface FileSource {
   /** In bytes, when the file was opened. */
   readonly size: number;
-  /** Up to `length` bytes from `offset`: fewer near the end, none past it. Rejects as `readFileBytes` does. */
+  /**
+   * Up to `length` bytes from `offset`: fewer near the end, none past it. Rejects as
+   * `readFileBytes` does. A caller that needs exactly the bytes asked for checks.
+   */
   read(offset: number, length: number): Promise<Uint8Array>;
 }
 
@@ -355,13 +471,72 @@ export interface FileSource {
  * tinyjs lets it, else by the backend. Rejects as `readFileBytes` does.
  */
 export async function openFileSource(path: string): Promise<FileSource> {
-  const file = await openDirect(path);
-  if (file) return { size: file.size, read: (offset, length) => readLazy(file.slice(offset, offset + length)) };
+  const handle = await openDirect(path);
+  if (handle) {
+    const file = await lazyOf(handle);
+    return { size: file.size, read: (offset, length) => readLazy(file.slice(offset, offset + length)) };
+  }
   const size = await fileSize(path);
   return {
     size,
     read: async (offset, length) => decodeBase64(await tiny().api.call('readFileRange', { path, offset, length })),
   };
+}
+
+/** A file a document refers to, opened but not yet read. */
+export interface SiblingFile {
+  /** In bytes. */
+  readonly size: number;
+  read(): Promise<Uint8Array>;
+}
+
+/**
+ * The names from `document`'s folder down to `path`, or null if `path` isn't below it.
+ * `path` is as src/shared/siblings.ts's resolveSibling made it: the folder's own
+ * spelling, then names joined with the folder's separator.
+ */
+function namesBelow(document: string, path: string): string[] | null {
+  const folder = dirname(document).replace(/\\/g, '/').replace(/\/+$/, '');
+  const target = path.replace(/\\/g, '/');
+  if (!target.startsWith(`${folder}/`)) return null;
+  const names = target.slice(folder.length + 1).split('/');
+  return names.length && names.every((n) => n !== '' && n !== '.' && n !== '..') ? names : null;
+}
+
+/**
+ * A file the document at `document` refers to (a picture, style sheet, font, buffer
+ * or texture), only if it really is in the document's folder or below it: null if it
+ * isn't (a link on the way leads out, or `path` was never inside), or it can't be read.
+ * The page opens it through the folder's grant, a name at a time, where tinyjs refuses
+ * every link; where it can't, the backend checks the resolved path before each read.
+ */
+export async function openSibling(document: string, path: string): Promise<SiblingFile | null> {
+  const names = namesBelow(document, path);
+  if (!names) return null;
+  const folder = await folderHandle(dirname(document));
+  if (folder) {
+    try {
+      const file = await lazyOf(await openUnder(folder, names));
+      return { size: file.size, read: () => readLazy(file) };
+    } catch {
+      return null; // A link (ELOOP), a missing file or one that can't be read: skipped.
+    }
+  }
+  try {
+    const size = await tiny().api.call('siblingSize', { document, path });
+    return { size, read: async () => decodeBase64(await tiny().api.call('readSiblingBytes', { document, path })) };
+  } catch {
+    return null;
+  }
+}
+
+/** What is at each of `paths`; 'file' for each if the backend can't tell. */
+export async function pathKinds(paths: readonly string[]): Promise<PathKind[]> {
+  try {
+    return await tiny().api.call('pathKinds', { paths: [...paths] });
+  } catch {
+    return paths.map(() => 'file');
+  }
 }
 
 /** The backend runtime. Throws if Prysmix isn't running inside txiki.js (or a mock). */

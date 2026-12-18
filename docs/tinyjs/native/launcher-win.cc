@@ -242,6 +242,7 @@ struct TinyWin;
 static std::map<std::string, TinyWin *> g_windows;
 static TinyWin *win_for_id(const std::string &id);
 static HWND hwnd_for_win(const std::string &id);
+static bool is_frameless(HWND h);             // flag, not the style (#130)
 static ICoreWebView2 *wv2_for_id(const std::string &id);
 // focused: -1 derive from GetForegroundWindow(); 0/1 the WM_ACTIVATE truth
 // (during deactivation the foreground handoff hasn't happened yet, so
@@ -250,6 +251,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
 static void route_ret(webview_t w, const std::string &composite, int status,
                       const std::string &json);
 static void secwin_eval(const std::string &id, const std::string &js);
+// WebView2 browser-process recovery (defined before run()): true if a new
+// main webview exists afterwards. recovery_schedule posts it instead, for
+// callers that may be inside a WebView2 event or completion handler.
+static bool recover_browser(const char *why);
+static void recovery_schedule(const char *why);
 // A closed window's pending NAV re-issue state (#32), defined with NAVQ/NAVR.
 static void nav_forget_window(const std::string &id);
 // '' / "main" = the main webview; otherwise that secondary window's, so
@@ -1737,6 +1743,11 @@ static LnkInfo read_shortcut(const std::wstring &lnk) {
 
 static void create_start_menu_shortcut(const std::wstring &aumid,
                                        const std::wstring &name) {
+  // A portable copy writes nothing under %APPDATA%, and the Start Menu is
+  // there. Its toasts still carry the AUMID (SetCurrentProcessExplicit...);
+  // without a shortcut Windows may not show them, which is the price.
+  if (is_portable())
+    return;
   wchar_t appdata[MAX_PATH];
   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata)))
     return;
@@ -2258,6 +2269,10 @@ static std::string run_file_dialog(const std::string &op,
     opts |= FOS_PICKFOLDERS;
   if (op == "openmulti")
     opts |= FOS_ALLOWMULTISELECT;
+  // Windows adds each pick to Recent (%APPDATA%\Microsoft\Windows\Recent)
+  // unless told not to; a portable copy leaves no such trace.
+  if (is_portable())
+    opts |= FOS_DONTADDTORECENT;
   dlg->SetOptions(opts);
   // types: comma-separated extensions from the bridge (pre-normalized). One
   // combined filter plus an explicit "All files" — a lone filter would
@@ -2464,6 +2479,11 @@ static void set_fullscreen(bool on) {
                  mi.rcMonitor.bottom - mi.rcMonitor.top,
                  SWP_FRAMECHANGED | SWP_SHOWWINDOW);
   } else {
+    // Clear the flag BEFORE the caption style comes back: SetWindowPlacement
+    // re-asks WM_NCCALCSIZE, and while g_fullscreen is set a frameless main
+    // gets the default answer, a title bar's worth of frame the page never
+    // got back (a white band under the page after leaving fullscreen, #130).
+    g_fullscreen = false;
     SetWindowLongW(g_hwnd, GWL_STYLE, g_fs_style);
     SetWindowLongW(g_hwnd, GWL_EXSTYLE, g_fs_exstyle);
     SetWindowPlacement(g_hwnd, &g_fs_placement);
@@ -3480,7 +3500,7 @@ static LRESULT CALLBACK cap_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 static void cap_sync(HWND top) {
   CapBar *b = cap_bar(top, false);
   int want = b ? b->want : CAP_ALL;
-  bool frameless = !(GetWindowLongW(top, GWL_STYLE) & WS_CAPTION);
+  bool frameless = is_frameless(top);
   // g_host is main itself in a windowed app; only a windowless app's host is
   // plumbing that never shows.
   bool show = frameless && want && !(top == g_hwnd && g_fullscreen) &&
@@ -3588,6 +3608,8 @@ static void apply_window_controls(HWND hwnd, const std::string &c) {
   set_style_bits_keep_client(hwnd, WS_MAXIMIZEBOX, (mask & CAP_MAX) != 0);
 }
 
+static void set_frameless_flag(HWND hwnd, const std::string &win, bool on);
+
 struct ChromeReq {
   std::string win, frame, traffic, transparent, vibrancy, square, first_mouse,
       menu;
@@ -3608,9 +3630,7 @@ static void do_chrome(webview_t, void *arg) {
   bool remenu = !req->menu.empty();
   if (!req->frame.empty()) {
     bool frameless = req->frame == "0";
-    if (main)
-      g_frameless = frameless;
-    set_style_bits_keep_client(hwnd, WS_CAPTION, !frameless);
+    set_frameless_flag(hwnd, req->win, frameless);
     remenu = true;  // the caption going away takes the bar's strip with it
   }
   if (!req->menu.empty()) {
@@ -3625,13 +3645,7 @@ static void do_chrome(webview_t, void *arg) {
       g_square = square;
     if (square) {
       // Borderless like macOS: square corners, no titlebar; resize edges kept.
-      if (main)
-        g_frameless = true;
-      // keep_client here too: g_square/g_frameless flip what WM_NCCALCSIZE
-      // hands back, so even when WS_CAPTION is already off the FRAMECHANGED
-      // re-calc donates the border inset to the page (main came out +12 wide
-      // and +6 tall — exactly the left/right and bottom resize borders).
-      set_style_bits_keep_client(hwnd, WS_CAPTION, false);
+      set_frameless_flag(hwnd, req->win, true);
     }
     DWORD pref = square ? 1 /* DWMWCP_DONOTROUND */ : 0 /* DEFAULT */;
     DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
@@ -6721,7 +6735,7 @@ static std::string win_state_json(HWND hwnd) {
     px_to_dip(*on, r.left, r.top, &gx, &gy);
   LONG style = GetWindowLongW(hwnd, GWL_STYLE);
   LONG ex = GetWindowLongW(hwnd, GWL_EXSTYLE);
-  bool frameless = main ? (g_frameless || g_square) : !(style & WS_CAPTION);
+  bool frameless = main ? (g_frameless || g_square) : is_frameless(hwnd);
   char buf[1280]; // truncation here would emit half a JSON object
   // Read the styles back so set -> get round-trips. WS_MINIMIZEBOX and
   // WS_MAXIMIZEBOX only mean anything while WS_SYSMENU is present.
@@ -6729,7 +6743,7 @@ static std::string win_state_json(HWND hwnd) {
   // report that; a titled one shows what its styles allow.
   std::string controls = "[";
   CapBar *cb = cap_bar(hwnd, false);
-  if (!(style & WS_CAPTION) && cb) {
+  if (is_frameless(hwnd) && cb) {
     const char *sep = "";
     for (auto kv : {std::make_pair((int)CAP_CLOSE, "close"),
                     std::make_pair((int)CAP_MIN, "minimize"),
@@ -7132,6 +7146,29 @@ struct TinyWin {
   WinMenu menu;                        // this window's bar (see WinMenu)
 };
 
+// Tell WebView2 whether anyone can see the page. It gets no message when its
+// top-level window is minimized or hidden — Microsoft's guidance is to set
+// IsVisible FALSE on SIZE_MINIMIZED / hide and TRUE on restore / show, which
+// throttles timers and rAF, drops rendering, and makes
+// document.visibilityState 'hidden' (as WebKit already does on macOS and
+// Linux). Until this, a minimized or hidden window on Windows stayed "visible"
+// to WebView2 and kept rendering. Cached per window: WM_SIZE fires
+// continuously during a resize drag.
+static std::map<HWND, bool> g_wv_visible;
+// BrowserProcessExited seen (see watch_browser_exit); a new controller means a
+// browser is running again, so it clears.
+static bool g_browser_exited = false;
+static void wv_sync_visible(HWND hwnd, ICoreWebView2Controller *ctrl) {
+  if (!ctrl || !hwnd)
+    return;
+  bool vis = IsWindowVisible(hwnd) && !IsIconic(hwnd);
+  auto it = g_wv_visible.find(hwnd);
+  if (it != g_wv_visible.end() && it->second == vis)
+    return;
+  g_wv_visible[hwnd] = vis;
+  ctrl->put_IsVisible(vis ? TRUE : FALSE);
+}
+
 static TinyWin *win_for_id(const std::string &id) {
   auto it = g_windows.find(id);
   return it == g_windows.end() ? nullptr : it->second;
@@ -7192,6 +7229,38 @@ static std::string id_for_hwnd(HWND h) {
     if (kv.second->hwnd == h)
       return kv.first;
   return "";
+}
+
+// Frameless is a FLAG, not a missing WS_CAPTION (#130). A frameless window
+// KEEPS its caption style and hides the title bar by answering WM_NCCALCSIZE
+// with no top inset, the way Electron, Tauri and Windows Terminal do. Without
+// WS_CAPTION, DWM skips the minimize / maximize / restore animations and a
+// click on the taskbar button of the active window doesn't minimize it. The
+// only window left without the style is main in fullscreen, which counts as
+// frameless as before.
+static bool is_frameless(HWND h) {
+  if (!(GetWindowLongW(h, GWL_STYLE) & WS_CAPTION))
+    return true;
+  if (h == g_hwnd)
+    return g_frameless || g_square;
+  TinyWin *tw = win_for_id(id_for_hwnd(h));
+  return tw && tw->frameless;
+}
+
+// Flip a window between titled and frameless. WS_CAPTION stays on either way
+// (is_frameless): the flag decides what WM_NCCALCSIZE hands back, and the
+// FRAMECHANGED re-asks it. keep_client because that re-calc moves the frame's
+// insets in or out of the page (main came out +12 wide and +6 tall from the
+// left/right and bottom resize borders, or short by the title bar). Main in
+// fullscreen has its caption parked in g_fs_style and picks the flag up on
+// the way out.
+static void set_frameless_flag(HWND hwnd, const std::string &win, bool on) {
+  if (hwnd == g_hwnd)
+    g_frameless = on;
+  else if (TinyWin *tw = win_for_id(win))
+    tw->frameless = on;
+  if (!(hwnd == g_hwnd && g_fullscreen))
+    set_style_bits_keep_client(hwnd, WS_CAPTION, true);
 }
 
 // --- window state events ----------------------------------------------------
@@ -7316,9 +7385,9 @@ static bool menu_allowed(HWND hwnd) {
   // No caption, no bar. A frameless (or squareCorners) window answers
   // WM_NCCALCSIZE with "the client IS the window", so there is no non-client
   // strip for GDI to draw a menu in — asked anyway, Win32 takes the row out
-  // of the page instead. Read the live style rather than the creation flag:
-  // a setChrome({ frame: false }) later is the same window either way.
-  if (!(GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CAPTION))
+  // of the page instead. is_frameless reads the live flag, not the creation
+  // one: a setChrome({ frame: false }) later is the same window either way.
+  if (is_frameless(hwnd))
     return false;
   if (hwnd == g_hwnd)
     return !g_main_transparent;
@@ -7401,7 +7470,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
                    (status == 0 ? "true" : "false") + "," +
                    json_escape(json) + ")";
   if (winid == "main") {
-    if (g_wv2) g_wv2->ExecuteScript(widen(js).c_str(), nullptr);
+    // A gone browser process took the page that made the call with it; the
+    // recovery reloads it, so there is nothing to resolve afterwards. Posted:
+    // this can run inside an ExecuteScript completion handler.
+    if (g_wv2 &&
+        g_wv2->ExecuteScript(widen(js).c_str(), nullptr) == RPC_E_DISCONNECTED)
+      recovery_schedule("RPC_E_DISCONNECTED");
   } else {
     secwin_eval(winid, js);
   }
@@ -7572,13 +7646,16 @@ struct SecCtrlHandler
     ctrl->AddRef();
     tw->ctrl = ctrl;
     ctrl->get_CoreWebView2(&tw->wv);
+    g_browser_exited = false;
     RECT rc;
     GetClientRect(tw->hwnd, &rc);
     ctrl->put_Bounds(rc);
     // show() can beat controller creation on a show: false window; the
     // WM_WINDOWPOSCHANGED catch-up in secwin_proc had no controller to wake.
-    if (IsWindowVisible(tw->hwnd))
-      ctrl->put_IsVisible(TRUE);
+    // (A new controller starts visible: forget any state a closed window on
+    // a recycled HWND left behind.)
+    g_wv_visible.erase(tw->hwnd);
+    wv_sync_visible(tw->hwnd, ctrl);
     // The WebView2 child was just created on top of the caption buttons;
     // put them back above it.
     cap_sync(tw->hwnd);
@@ -7710,11 +7787,29 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
     // `resizable`. Believing it bought hit-testing is what hid the fact that
     // frameless satellites had NO grabbable edge on Windows at all — the
     // page's grips are the whole story here (see sec_shim_js).
+    // WS_CAPTION is on even here (is_frameless, #130), so a maximized window
+    // overhangs its monitor by the caption frame on every side and the page
+    // lost that much off each edge. Hold the client to the work area instead.
     TinyWin *tw = win_for_id(id_for_hwnd(hwnd));
-    if (wp && tw && tw->frameless)
+    if (wp && tw && tw->frameless) {
+      if (IsZoomed(hwnd)) {
+        RECT *rc = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
+        MONITORINFO mi = {sizeof(mi)};
+        if (GetMonitorInfoW(MonitorFromRect(rc, MONITOR_DEFAULTTONEAREST),
+                            &mi))
+          IntersectRect(rc, rc, &mi.rcWork);
+      }
       return 0;
+    }
     break;
   }
+  case WM_NCACTIVATE:
+    // lParam -1: flip the active state without repainting the non-client
+    // area, which a frameless window doesn't have but its caption style
+    // would otherwise paint a title bar strip into on activation.
+    if (is_frameless(hwnd))
+      return DefWindowProcW(hwnd, msg, wp, -1);
+    break;
   case WM_GETMINMAXINFO: {
     // let the default fill in the usual limits, then lower-bound them
     LRESULT r = DefWindowProcW(hwnd, msg, wp, lp);
@@ -7730,6 +7825,7 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
       GetClientRect(hwnd, &rc);
       tw->ctrl->put_Bounds(rc);
     }
+    wv_sync_visible(hwnd, tw ? tw->ctrl : nullptr); // minimize / restore
     cap_sync(hwnd);      // caption buttons follow the corner (and the glyph)
     emit_winstate(hwnd); // maximize/minimize/restore land here
     geom_msg(hwnd, msg);
@@ -7739,10 +7835,11 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
     // A controller created on a never-shown HWND (win.open show: false, #102)
     // stays IsVisible = FALSE through the window's first show: the frame came
     // up black with document.visibilityState still 'hidden'. Any show route
-    // (WINOP show, the windowless app show, a maximize) passes through here.
+    // (WINOP show, the windowless app show, a maximize) passes through here,
+    // and so does every hide.
     TinyWin *tw = win_for_id(id_for_hwnd(hwnd));
-    if (tw && tw->ctrl && (((WINDOWPOS *)lp)->flags & SWP_SHOWWINDOW))
-      tw->ctrl->put_IsVisible(TRUE);
+    if (tw && (((WINDOWPOS *)lp)->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
+      wv_sync_visible(hwnd, tw->ctrl);
     break; // DefWindowProc still turns it into WM_SIZE / WM_MOVE
   }
   case WM_MOVE:
@@ -7809,6 +7906,7 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
     return 0;
   case WM_DESTROY: {
     cap_forget(hwnd);
+    g_wv_visible.erase(hwnd);
     std::string id = id_for_hwnd(hwnd);
     if (!id.empty()) {
       TinyWin *tw = g_windows[id];
@@ -7849,6 +7947,7 @@ static LRESULT CALLBACK secwin_proc(HWND hwnd, UINT msg, WPARAM wp,
 // also the moment WebView2's processes start. Controllers asked for while it
 // is being created wait here.
 static ICoreWebView2Environment *g_env = nullptr;
+static void watch_browser_exit(); // see the shutdown section
 struct EnvWaiter {
   HWND hwnd;
   SecCtrlHandler *ch;
@@ -7858,7 +7957,8 @@ static bool g_env_creating = false;
 static unsigned g_env_attempts = 0;
 
 // embed()'s user data folder (see the tinyjs patch in win32_edge.hh): the
-// bridge's TINYJS_WEBVIEW2_DATA, else stock's %APPDATA%\<exe name>.
+// bridge's TINYJS_WEBVIEW2_DATA, else data\WebView2 beside the launcher —
+// never %APPDATA% (patched: self-contained; stock used %APPDATA%\<exe>).
 static std::wstring webview2_data_dir() {
   wchar_t own[MAX_PATH];
   DWORD n = GetEnvironmentVariableW(L"TINYJS_WEBVIEW2_DATA", own, MAX_PATH);
@@ -7866,11 +7966,9 @@ static std::wstring webview2_data_dir() {
     SHCreateDirectoryExW(nullptr, own, nullptr);
     return own;
   }
-  wchar_t exe[MAX_PATH], data[MAX_PATH], dir[MAX_PATH];
-  GetModuleFileNameW(nullptr, exe, MAX_PATH);
-  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, data)))
+  wchar_t dir[MAX_PATH];
+  if (!webview::detail::tinyjs_exe_data_dir(dir))
     return L"";
-  PathCombineW(dir, data, PathFindFileNameW(exe));
   return dir;
 }
 
@@ -7935,6 +8033,7 @@ struct EnvCreatedHandler
     }
     env->AddRef();
     g_env = env;
+    watch_browser_exit();
     g_env_creating = false;
     flush_env_waiters();
     return S_OK;
@@ -8021,8 +8120,11 @@ static void do_winopen(webview_t, void *arg) {
   }
   ensure_secwin_class();
   bool frameless = wr->frame == "0" || wr->square == "1";
-  DWORD style = frameless ? (WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX |
-                             WS_MAXIMIZEBOX | WS_SYSMENU)
+  // WS_CAPTION on frameless too: it's what buys the minimize / maximize
+  // animations and taskbar-click-to-minimize (#130); secwin_proc's
+  // WM_NCCALCSIZE takes the title bar away.
+  DWORD style = frameless ? (WS_POPUP | WS_CAPTION | WS_THICKFRAME |
+                             WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU)
                           : WS_OVERLAPPEDWINDOW;
   double sc = window_scale(g_hwnd); // logical wire units -> physical pixels
   // A position is a global DIP point (screen_layout); the window is sized in
@@ -8834,21 +8936,233 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
   }
 };
 
+// `crash` means the page is gone, as on macOS/Linux (#129). WebView2 also
+// reports helper processes (GPU, utility, sandbox helpers), which it restarts
+// itself, and an iframe-only renderer dying, which leaves the page standing;
+// none of those are a crash. RENDER_PROCESS_UNRESPONSIVE repeats every ~15s
+// while a page is hung and may come back, so it isn't one either. After
+// BROWSER_PROCESS_EXITED every window is dead and Reload can't help — the
+// app has to restart; docs/docs/backend.md#crash says so.
+//
+// -- WebView2 process failure and recovery -----------------------------------
+// The browser process can go away under a running app — a crash, or killed
+// from outside. Every controller on its environment is then closed (calls on
+// the old ICoreWebView2 return RPC_E_DISCONNECTED) and has to be made again;
+// nothing comes back by itself. Both ICoreWebView2::ProcessFailed
+// (BROWSER_PROCESS_EXITED, once per webview) and the environment's
+// BrowserProcessExited (FAILED) report it, in no set order, so both only
+// SCHEDULE one recovery: recover_browser() rebuilds main in place
+// (tinyjs_recreate + main_wv_wire) and each named window from its
+// SecCtrlHandler, then reloads what each was showing. It is not done inside
+// the event handler — WebView2 asks for no message loop there, and the
+// rebuild runs one. A browser process that dies again within
+// RECOVER_WINDOW_MS of a recovery is left dead (no crash loop); the 'crash'
+// nav events still go out, so the app can say so.
+//
+// A renderer that exits (RENDER_PROCESS_EXITED) takes only its page: the
+// webview is fine, and a Reload() starts a new renderer. Same once-per-window
+// budget. Unresponsive renderers, frame-only renderers, GPU and utility
+// processes are reported and left alone (GPU and utility restart on their
+// own). The 'crash' event's error says which, and ends "(recovering)" or
+// "(reloading)" when tinyjs is dealing with it, so an app need not.
+static const ULONGLONG RECOVER_WINDOW_MS = 60000;
+static void render_reload_schedule(const std::string &winid);
+static bool render_reload_allowed(const std::string &winid);
+static bool browser_recovery_allowed();
+
+static std::string proc_failed_name(COREWEBVIEW2_PROCESS_FAILED_KIND k) {
+  switch (k) {
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
+    return "browser process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
+    return "render process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
+    return "render process unresponsive";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED:
+    return "frame render process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED:
+    return "utility process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_SANDBOX_HELPER_PROCESS_EXITED:
+    return "sandbox helper process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED:
+    return "gpu process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_PLUGIN_PROCESS_EXITED:
+    return "ppapi plugin process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_BROKER_PROCESS_EXITED:
+    return "ppapi broker process exited";
+  case COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED:
+    return "unknown process exited";
+  }
+  return "process failed";
+}
+
+// The webview a window has now: a ProcessFailed from one already replaced (a
+// late event from the dead browser process) is stale.
+static ICoreWebView2 *current_wv(const std::string &winid) {
+  return winid == "main" ? g_wv2 : wv2_for_id(winid);
+}
+
 struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
   TINY_COM_BOILERPLATE(ICoreWebView2ProcessFailedEventHandler)
   std::string winid;
   HRESULT STDMETHODCALLTYPE
-  Invoke(ICoreWebView2 *sender, ICoreWebView2ProcessFailedEventArgs *) override {
-    LPWSTR s = nullptr;
+  Invoke(ICoreWebView2 *sender, ICoreWebView2ProcessFailedEventArgs *args) override {
+    COREWEBVIEW2_PROCESS_FAILED_KIND kind =
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+    if (args && SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+        kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED &&
+        kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
+      return S_OK;
+    bool stale = sender != current_wv(winid);
     std::string url;
-    if (SUCCEEDED(sender->get_Source(&s)) && s) {
+    LPWSTR s = nullptr;
+    // A dead browser process can't say what the page was: fall back to what
+    // this window last started loading (else nav_url_visible drops the event).
+    if (sender && SUCCEEDED(sender->get_Source(&s)) && s) {
       url = narrow(s);
       CoTaskMemFree(s);
     }
-    nav_event(winid, "crash", url);
+    if (url.empty() || url == "about:blank") {
+      auto lu = g_nav_last_url.find(winid);
+      if (lu != g_nav_last_url.end())
+        url = lu->second;
+    }
+    std::string err = proc_failed_name(kind);
+    bool browser = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+    bool render = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
+    if (!stale && browser && browser_recovery_allowed())
+      err += " (recovering)";
+    else if (!stale && render && render_reload_allowed(winid))
+      err += " (reloading)";
+    if (!stale)
+      nav_event(winid, "crash", url, err);
+    if (stale)
+      return S_OK;
+    if (browser)
+      recovery_schedule("ProcessFailed");
+    else if (render)
+      render_reload_schedule(winid);
     return S_OK;
   }
 };
+
+// -- shutdown (#129) -----------------------------------------------------------
+// ExitProcess with live controllers leaves WebView2's browser process to
+// notice on its own that the host is gone; until it does it holds the
+// profile folder (a quick relaunch of a single-instance app then fails to
+// create its environment), and orphans were seen staying behind. So on the
+// way out: hide everything (quitting should look instant), Close every
+// controller, and wait — bounded — for BrowserProcessExited. wry does the
+// Close half too.
+static ICoreWebView2Environment5 *g_exit_env = nullptr;
+static EventRegistrationToken g_exit_tok{};
+
+// The browser process for g_env is gone: at quit (NORMAL, after every
+// controller closed; webviews_wait_exit waits for this) or mid-session
+// (FAILED: recover, see above). An environment a recovery already replaced
+// is stale.
+struct BrowserExitedHandler
+    : public ICoreWebView2BrowserProcessExitedEventHandler {
+  TINY_COM_BOILERPLATE(ICoreWebView2BrowserProcessExitedEventHandler)
+  HRESULT STDMETHODCALLTYPE
+  Invoke(ICoreWebView2Environment *sender,
+         ICoreWebView2BrowserProcessExitedEventArgs *args) override {
+    if (sender && g_env && sender != g_env)
+      return S_OK;
+    g_browser_exited = true;
+    COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND kind =
+        COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL;
+    if (args)
+      args->get_BrowserProcessExitKind(&kind);
+    if (kind == COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED)
+      recovery_schedule("BrowserProcessExited");
+    return S_OK;
+  }
+};
+
+// Listen for BrowserProcessExited as soon as there is an environment — main's
+// webview is up (run), or the windowless one is created — not at quit: by
+// then the close button has destroyed main's HWND, which closes its webview,
+// and a closed webview can't hand over its environment, so a main-only app
+// had nothing to wait on (seen on Windows 11, 2026-12-17). Listening early
+// also means a browser that died mid-session is already known at quit, and
+// the wait is skipped instead of running out its full bound.
+static void watch_browser_exit() {
+  if (g_exit_env || !g_env)
+    return;
+  if (FAILED(g_env->QueryInterface(IID_ICoreWebView2Environment5,
+                                   (void **)&g_exit_env)) ||
+      !g_exit_env) {
+    g_exit_env = nullptr;
+    return;
+  }
+  BrowserExitedHandler *h = new BrowserExitedHandler();
+  if (FAILED(g_exit_env->add_BrowserProcessExited(h, &g_exit_tok))) {
+    g_exit_env->Release();
+    g_exit_env = nullptr;
+  }
+  h->Release();
+}
+
+// UI thread, after the message loop ends and g_stopping is set. Closes the
+// named windows' controllers; main's is closed by webview_destroy (the
+// engine's destructor), which must come next.
+static void webviews_close() {
+  watch_browser_exit(); // normally already listening (see above)
+  if (g_hwnd && IsWindow(g_hwnd))
+    ShowWindow(g_hwnd, SW_HIDE);
+  for (auto &kv : g_windows) {
+    TinyWin *tw = kv.second;
+    if (tw->hwnd && IsWindow(tw->hwnd))
+      ShowWindow(tw->hwnd, SW_HIDE);
+    // Close only: the TinyWin is never destroyed now (ExitProcess follows),
+    // and a closed controller's calls just fail.
+    if (tw->ctrl)
+      tw->ctrl->Close();
+  }
+  if (g_wv2) { // our reference from get_CoreWebView2
+    g_wv2->Release();
+    g_wv2 = nullptr;
+  }
+}
+
+// Pump until WebView2's processes for this profile are gone, at most
+// `ms`. No environment (it never started, or a runtime too old for
+// Environment5) means nothing to wait for.
+static void webviews_wait_exit(DWORD ms) {
+  if (!g_exit_env)
+    return;
+  ULONGLONG deadline = GetTickCount64() + ms;
+  while (!g_browser_exited) {
+    ULONGLONG now = GetTickCount64();
+    if (now >= deadline)
+      break;
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, (DWORD)(deadline - now),
+                              QS_ALLINPUT);
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      if (msg.message == WM_QUIT)
+        continue;
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  g_exit_env->remove_BrowserProcessExited(g_exit_tok);
+  g_exit_env->Release();
+  g_exit_env = nullptr;
+}
+
+// After a recovery: the old environment is dead. Stop listening on it and
+// listen on the new one (g_env, already replaced by the caller).
+static void rewatch_browser_exit() {
+  if (g_exit_env) {
+    g_exit_env->remove_BrowserProcessExited(g_exit_tok);
+    g_exit_env->Release();
+    g_exit_env = nullptr;
+  }
+  g_browser_exited = false;
+  watch_browser_exit();
+}
 
 // popup windows adopt the page's own title once it has one (macOS twin:
 // didFinishNavigation's popup branch)
@@ -9718,11 +10032,12 @@ static LRESULT CALLBACK tiny_wndproc(HWND hwnd, UINT msg, WPARAM wp,
     return r;
   }
   case WM_NCCALCSIZE:
-    // Frameless polish: WS_CAPTION removal leaves a top frame sliver; extend
-    // the client to the true top while keeping left/right/bottom resize
-    // borders (top-edge resize is traded away — the standard frameless
-    // compromise, since the WebView2 child owns all client hit-testing).
-    if (wp && (g_frameless || g_square)) {
+    // Frameless: WS_CAPTION stays on (is_frameless, #130), so the default
+    // puts a title bar's height above the client; extend the client to the
+    // true top while keeping left/right/bottom resize borders (top-edge
+    // resize is traded away — the standard frameless compromise, since the
+    // WebView2 child owns all client hit-testing).
+    if (wp && (g_frameless || g_square) && !g_fullscreen) {
       RECT *rc = &((NCCALCSIZE_PARAMS *)lp)->rgrc[0];
       LONG top = rc->top;
       LRESULT r = CallWindowProcW(g_orig_wndproc, hwnd, msg, wp, lp);
@@ -9755,7 +10070,10 @@ static LRESULT CALLBACK tiny_wndproc(HWND hwnd, UINT msg, WPARAM wp,
     return r;
   }
   case WM_TINY_DISPATCH: // windowless tiny_dispatch
-    ((tiny_fn)wp)(g_w, (void *)lp);
+    // Not once shutdown has closed the controllers (webviews_wait_exit
+    // still pumps); arg leaks, as in tiny_dispatch_run.
+    if (!g_stopping)
+      ((tiny_fn)wp)(g_w, (void *)lp);
     return 0;
   case WM_CLOSE:
     // The windowless host is plumbing, not a window anyone closes — it can be
@@ -9784,6 +10102,10 @@ static LRESULT CALLBACK tiny_wndproc(HWND hwnd, UINT msg, WPARAM wp,
     }
     break;
   }
+  case WM_NCACTIVATE: // see secwin_proc
+    if (hwnd == g_hwnd && is_frameless(hwnd))
+      return CallWindowProcW(g_orig_wndproc, hwnd, msg, wp, -1);
+    break;
   case WM_SYSCOMMAND:
     // Minimize with no taskbar button (accessory / presence('menubar')): the
     // tray or the app is the way back, so hide rather than leave an owned
@@ -9799,9 +10121,16 @@ static LRESULT CALLBACK tiny_wndproc(HWND hwnd, UINT msg, WPARAM wp,
     if (g_ctrl)
       g_ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     break;
+  case WM_WINDOWPOSCHANGED: // main hidden or shown (see wv_sync_visible)
+    if (hwnd == g_hwnd &&
+        (((WINDOWPOS *)lp)->flags & (SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
+      wv_sync_visible(hwnd, g_ctrl);
+    break;
   case WM_SIZE:
     // The webview library's own proc does the bounds work for main; this is
     // only the state event (maximize/minimize/restore, deduped in the emit).
+    if (hwnd == g_hwnd)
+      wv_sync_visible(hwnd, g_ctrl); // minimize / restore
     emit_winstate(hwnd);
     if (hwnd == g_hwnd)
       geom_msg(hwnd, msg);
@@ -9995,9 +10324,11 @@ static void do_title_win(webview_t, void *arg) {
 }
 
 static void do_reload(webview_t w, void *) {
-  if (g_wv2)
-    g_wv2->Reload();
-  else if (w)
+  if (g_wv2) {
+    // Browser process gone: the recovery reloads the page itself.
+    if (g_wv2->Reload() == RPC_E_DISCONNECTED)
+      recover_browser("RPC_E_DISCONNECTED");
+  } else if (w)
     webview_eval(w, "location.reload()");
   else // windowless: app.reload() means the named windows that are open
     for (auto &kv : g_windows)
@@ -11689,6 +12020,206 @@ static void ensure_start_menu_shortcut() {
   }
 }
 
+// -- WebView2 recovery (see the process-failure section) ----------------------
+
+// Everything the main ICoreWebView2 needs once the engine has made it: at
+// startup, and again on the new one after a recovery. first=false skips what
+// belongs to the window or the process rather than the webview — the OLE drop
+// target (already registered on g_hwnd), the browser-policy env, the test
+// auto-dialog thread. The engine replays the document-start scripts
+// (webview_init) itself, DROP_FORWARD_JS included.
+static void main_wv_wire(bool first) {
+  g_ctrl = (ICoreWebView2Controller *)webview_get_native_handle(
+      g_w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
+  if (g_ctrl)
+    g_ctrl->get_CoreWebView2(&g_wv2);
+  if (g_wv2) {
+    SecMsgHandler *mh = new SecMsgHandler;
+    mh->winid = "main";
+    EventRegistrationToken mtok;
+    g_wv2->add_WebMessageReceived(mh, &mtok);
+    mh->Release();
+  }
+  apply_webview_policy(g_wv2);
+  if (g_debug_open && g_wv2)
+    g_wv2->OpenDevToolsWindow();
+  // Browser affordances for wrapped sites: the handlers must be registered
+  // BEFORE the first navigation.
+  if (first)
+    read_browser_policy_env();
+  install_browser_affordances(g_wv2, "main");
+  if (first)
+    autodlg_arm();
+  install_ctx_handler();
+  if (first) {
+    install_drop_target();
+  } else if (g_wv2) {
+    EventRegistrationToken tok;
+    g_wv2->add_WebMessageReceived(new DropMsgHandler(), &tok);
+  }
+  install_accel_handler();
+  install_unc_handler();
+  // Main's environment, while its webview is alive to hand it over: named
+  // windows share it, the quit wait listens on it, and so does the recovery
+  // (watch_browser_exit).
+  if (g_wv2 && !g_env) {
+    ICoreWebView2_2 *wv22 = nullptr;
+    if (SUCCEEDED(g_wv2->QueryInterface(IID_ICoreWebView2_2, (void **)&wv22)) &&
+        wv22) {
+      wv22->get_Environment(&g_env);
+      wv22->Release();
+    }
+  }
+  if (first)
+    watch_browser_exit();
+  else
+    rewatch_browser_exit();
+}
+
+static bool g_recovering = false;
+static bool g_recover_queued = false;
+static ULONGLONG g_recovered_at = 0;
+static std::map<std::string, ULONGLONG> g_render_reload_at;
+
+static bool browser_recovery_allowed() {
+  return !g_stopping &&
+         (!g_recovered_at || GetTickCount64() - g_recovered_at >= RECOVER_WINDOW_MS);
+}
+
+static bool render_reload_allowed(const std::string &winid) {
+  auto it = g_render_reload_at.find(winid);
+  return !g_stopping && (it == g_render_reload_at.end() ||
+                         GetTickCount64() - it->second >= RECOVER_WINDOW_MS);
+}
+
+// Rebuild every webview after the browser process has gone. UI thread, never
+// from inside a WebView2 event handler. Returns true if main has a new webview
+// (or there is no main window), so a call that failed with
+// RPC_E_DISCONNECTED can be made once more.
+static bool recover_browser(const char *why) {
+  if (g_recovering || g_stopping)
+    return false;
+  if (!browser_recovery_allowed()) {
+    std::fprintf(stderr,
+                 "launcher: WebView2 browser process lost again within %us of "
+                 "a recovery (%s); not recreating\n",
+                 (unsigned)(RECOVER_WINDOW_MS / 1000), why);
+    return false;
+  }
+  g_recovering = true;
+  g_recovered_at = GetTickCount64();
+  std::fprintf(stderr,
+               "launcher: WebView2 browser process lost (%s); recreating the "
+               "webviews\n", why);
+  // The environment died with its browser process. The next one comes from
+  // the new main webview (main_wv_wire) or, windowless, from
+  // create_sec_controller (EnvCreatedHandler re-watches it).
+  if (g_env) {
+    g_env->Release();
+    g_env = nullptr;
+  }
+  if (g_exit_env) {
+    g_exit_env->remove_BrowserProcessExited(g_exit_tok);
+    g_exit_env->Release();
+    g_exit_env = nullptr;
+  }
+  g_browser_exited = false;
+
+  // Named windows: drop the dead controllers now, make new ones after main
+  // (they go on main's new environment).
+  std::vector<std::string> secs;
+  for (auto &kv : g_windows) {
+    TinyWin *tw = kv.second;
+    if (!tw->ctrl && !tw->wv)
+      continue;
+    secs.push_back(kv.first);
+    if (tw->wv) {
+      g_wv_winid.erase(tw->wv);
+      tw->wv->Release();
+      tw->wv = nullptr;
+    }
+    if (tw->ctrl) {
+      tw->ctrl->Close();
+      tw->ctrl->Release();
+      tw->ctrl = nullptr;
+    }
+  }
+
+  bool ok = true;
+  if (g_w) {
+    if (g_wv2) {
+      g_wv_winid.erase(g_wv2);
+      g_wv2->Release();
+      g_wv2 = nullptr;
+    }
+    g_ctrl = nullptr; // the engine's; tinyjs_recreate closes it
+    ok = webview::detail::cast_to_webview(g_w)->tinyjs_recreate();
+    if (ok) {
+      main_wv_wire(false);
+      g_wv_visible.erase(g_hwnd); // a new controller: re-tell it (minimized?)
+      wv_sync_visible(g_hwnd, g_ctrl);
+      if (g_ctrl)
+        g_ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+      apply_user_agent(g_wv2);
+      auto lu = g_nav_last_url.find("main");
+      std::string url = lu != g_nav_last_url.end() && !lu->second.empty()
+                            ? lu->second
+                            : (g_target_is_url ? g_target : page_url_for(g_target));
+      if (g_wv2)
+        g_wv2->Navigate(widen(url).c_str());
+    } else {
+      std::fprintf(stderr, "launcher: could not recreate the main webview\n");
+    }
+  }
+
+  for (auto &id : secs) {
+    TinyWin *tw = win_for_id(id);
+    if (!tw)
+      continue;
+    auto lu = g_nav_last_url.find(id);
+    if (lu != g_nav_last_url.end() && !lu->second.empty())
+      tw->url = lu->second;
+    SecCtrlHandler *ch = new SecCtrlHandler();
+    ch->winid = id;
+    ch->transparent = tw->transparent;
+    ch->frameless = tw->frameless;
+    create_sec_controller(tw->hwnd, ch);
+    ch->Release();
+  }
+  g_recovering = false;
+  return ok;
+}
+
+static void do_recover(webview_t, void *arg) {
+  g_recover_queued = false;
+  recover_browser(static_cast<const char *>(arg));
+}
+
+static void recovery_schedule(const char *why) {
+  if (g_recover_queued || g_recovering || g_stopping)
+    return;
+  g_recover_queued = true;
+  tiny_dispatch(do_recover, const_cast<char *>(why)); // why: a literal
+}
+
+static void do_render_reload(webview_t, void *arg) {
+  std::string *id = static_cast<std::string *>(arg);
+  ICoreWebView2 *wv = current_wv(*id);
+  if (wv && wv->Reload() == RPC_E_DISCONNECTED)
+    recover_browser("RPC_E_DISCONNECTED"); // the recovery reloads it
+  delete id;
+}
+
+static void render_reload_schedule(const std::string &winid) {
+  if (!render_reload_allowed(winid))
+    return; // died again right after a reload: the 'crash' event is the app's
+  g_render_reload_at[winid] = GetTickCount64();
+  tiny_dispatch(do_render_reload, new std::string(winid));
+}
+
+// The engine's hook for a navigate/eval/set_html that met RPC_E_DISCONNECTED.
+static bool on_wv_disconnected() { return recover_browser("RPC_E_DISCONNECTED"); }
+
 // "mainWindow": false. No webview library instance, no main window, no
 // WebView2 environment yet (the first named window creates it, see
 // create_sec_controller) — just a hidden host window for the tray, hotkeys,
@@ -11742,10 +12273,16 @@ static int run_windowless() {
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
+  {
+    std::lock_guard<std::mutex> lk(g_dispatch_mx); // see tiny_dispatch
+    g_stopping = true;
+  }
+  webviews_close();
   if (g_tray_added) {
     tray_ensure_icon_struct();
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
   }
+  webviews_wait_exit(1000);
   // The pipe thread may still be blocked in ReadFile; exit hard.
   ExitProcess(0);
 }
@@ -11935,30 +12472,11 @@ static int run(int argc, char **argv) {
   }
 
   // Stash the controller + ICoreWebView2 for Reload()/settings/context-menu
-  // interception/drag-drop/accelerators.
-  g_ctrl = (ICoreWebView2Controller *)webview_get_native_handle(
-      g_w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
-  if (g_ctrl)
-    g_ctrl->get_CoreWebView2(&g_wv2);
-  if (g_wv2) {
-    SecMsgHandler *mh = new SecMsgHandler;
-    mh->winid = "main";
-    EventRegistrationToken mtok;
-    g_wv2->add_WebMessageReceived(mh, &mtok);
-    mh->Release();
-  }
-  apply_webview_policy(g_wv2);
-  if (g_debug_open && g_wv2)
-    g_wv2->OpenDevToolsWindow();
-  // Browser affordances for wrapped sites: the handlers must be registered
-  // BEFORE the first navigation below.
-  read_browser_policy_env();
-  install_browser_affordances(g_wv2, "main");
-  autodlg_arm();
-  install_ctx_handler();
-  install_drop_target();
-  install_accel_handler();
-  install_unc_handler();
+  // interception/drag-drop/accelerators, and wire them (again after a
+  // browser-process recovery: see main_wv_wire).
+  main_wv_wire(true);
+  webview::detail::cast_to_webview(g_w)->tinyjs_on_disconnected =
+      on_wv_disconnected;
   // Give the page the keyboard from the start, the way a mac window's webview
   // is first responder the moment it opens. Without it document.hasFocus() is
   // false until the first click in the page — and an app that gates on it
@@ -12094,13 +12612,26 @@ static int run(int argc, char **argv) {
     std::lock_guard<std::mutex> lk(g_dispatch_mx); // see tiny_dispatch
     g_stopping = true;
   }
-  webview_destroy(g_w);
+  webviews_close();
+  webview_destroy(g_w); // closes main's controller (win32_edge.hh)
+  g_ctrl = nullptr;     // freed with it; webviews_wait_exit still pumps
   if (g_tray_added) {
     tray_ensure_icon_struct();
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
   }
+  webviews_wait_exit(1000);
   // The pipe thread may still be blocked in ReadFile; exit hard.
   ExitProcess(0);
+}
+
+// `launcher.exe --fatal <title> <text>`: a message box and exit 1. The bridge
+// uses it when it refuses to start (a portable copy whose data folder can't be
+// used), since a built app has no console to print to.
+static int fatal_box(int argc, LPWSTR *wargv) {
+  const wchar_t *title = argc > 2 ? wargv[2] : L"tinyjs";
+  const wchar_t *text = argc > 3 ? wargv[3] : L"Can't start.";
+  MessageBoxW(nullptr, text, title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+  return 1;
 }
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
@@ -12113,5 +12644,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     args.push_back(narrow(wargv[i]));
   for (auto &a : args)
     argv.push_back(&a[0]);
+  if (argc >= 2 && wcscmp(wargv[1], L"--fatal") == 0)
+    return fatal_box(argc, wargv); // wide: the text may be any language
   return run(argc, argv.data());
 }

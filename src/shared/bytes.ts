@@ -1,7 +1,7 @@
 /**
  * Base64 for file bytes crossing tinyjs's bridge.
  *
- * The bridge carries JSON only (tinyjs v0.82.0: "The result must be JSON too"),
+ * The bridge carries JSON only (tinyjs v0.83.1: "The result must be JSON too"),
  * so an ArrayBuffer can't cross it. A base64 string is a third larger than the
  * bytes and is one JSON string: no per-byte number to format, parse or box, as a
  * JSON array of numbers needs.

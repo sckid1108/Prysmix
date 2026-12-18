@@ -199,6 +199,9 @@ describe('CadReader', () => {
     const whole = new Uint8Array(8);
     void cad.read(whole, 'brp', never).catch(() => undefined);
     void cad.read(new Uint8Array(new ArrayBuffer(16), 4, 8), 'brep', never).catch(() => undefined);
+    // One file at a time: the second is sent once the first is answered.
+    expect(workers[0]?.sent).toHaveLength(1);
+    workers[0]?.reply({ id: 1, parts: [] });
     expect(workers[0]?.sent.map((s) => s.transfer)).toEqual([[whole.buffer], []]);
   });
 
@@ -226,13 +229,52 @@ describe('CadReader', () => {
     expect(workers[1]?.terminate).toHaveBeenCalled();
   });
 
-  it('drops a file overtaken by a newer one, ignoring its late answer', async () => {
+  it('drops a file overtaken by a newer one, stopping the worker busy with it, and ignores its late answer', async () => {
     const { cad, workers } = reader();
     const controller = new AbortController();
     const read = cad.read(new Uint8Array(4), 'step', controller.signal);
     controller.abort(new Error('Overtaken'));
     await expect(read).rejects.toThrow('Overtaken');
+    expect(workers[0]?.terminate).toHaveBeenCalled();
     expect(() => { workers[0]?.reply({ id: 1, parts: [PART] }); }).not.toThrow();
+  });
+
+  it("reads the newer file once on a fresh worker, never failing it with the abandoned one's late restart", async () => {
+    const { cad, workers, make } = reader();
+    const controller = new AbortController();
+    const a = cad.read(new Uint8Array(4), 'step', controller.signal);
+    controller.abort(new Error('Overtaken'));
+    await expect(a).rejects.toThrow('Overtaken');
+    const b = cad.read(new Uint8Array(4), 'step', never);
+    expect(make).toHaveBeenCalledTimes(2);
+    // A's worker answers late, asking for a restart: B is on another worker and doesn't hear it.
+    workers[0]?.reply({ id: 1, failed: true, restart: true });
+    workers[1]?.reply({ id: 2, parts: [PART] });
+    await expect(b).resolves.toEqual([PART]);
+    expect(workers[1]?.sent).toHaveLength(1);
+  });
+
+  it('drops a waiting file overtaken before the worker reaches it, without sending it', async () => {
+    const { cad, workers } = reader();
+    const first = cad.read(new Uint8Array(4), 'step', never);
+    const controller = new AbortController();
+    const second = cad.read(new Uint8Array(4), 'step', controller.signal);
+    const third = cad.read(new Uint8Array(4), 'igs', never);
+    controller.abort(new Error('Overtaken'));
+    await expect(second).rejects.toThrow('Overtaken');
+    expect(workers[0]?.terminate).not.toHaveBeenCalled();
+    workers[0]?.reply({ id: 1, parts: [PART] });
+    await expect(first).resolves.toEqual([PART]);
+    workers[0]?.reply({ id: 3, parts: [] });
+    await expect(third).resolves.toEqual([]);
+    expect(workers[0]?.sent.map((s) => s.request.id)).toEqual([1, 3]);
+  });
+
+  it("still fails the newer file with its own real error", async () => {
+    const { cad, workers } = reader();
+    const b = cad.read(new Uint8Array(4), 'step', never);
+    workers[0]?.reply({ id: 1, failed: true, restart: false });
+    await expect(b).rejects.toEqual(new ViewerError('damaged'));
   });
 
   it('says a file type OpenCascade does not read is not supported, without starting the worker', async () => {

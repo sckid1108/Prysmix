@@ -8,7 +8,7 @@ import {
   MagickReadSettings,
 } from '@imagemagick/magick-wasm';
 import magickWasmUrl from '@imagemagick/magick-wasm/magick.wasm?url';
-import { readFileBytes, readFileErrorOf } from '../../shared/bridge';
+import { fileSize, readFileBytes, readFileErrorOf } from '../../shared/bridge';
 import { getExtension } from '../../shared/formats';
 import type { Picture } from './image';
 import { ViewerError } from './types';
@@ -81,12 +81,22 @@ function readError(err: unknown): ViewerError {
   return new ViewerError(readFileErrorOf(err) ?? 'damaged');
 }
 
+/** The most bytes a file may have for ImageMagick to read it whole: checked before any of it is read. */
+export const MAX_MAGICK_SOURCE_BYTES = 256 * 1024 * 1024;
+
+/** The whole file, if it's within MAX_MAGICK_SOURCE_BYTES. Rejects with a ViewerError. */
+async function readWithin(path: string): Promise<Uint8Array> {
+  const size = await fileSize(path).catch((err: unknown) => { throw readError(err); });
+  if (size > MAX_MAGICK_SOURCE_BYTES) throw new ViewerError('too-large');
+  return readFileBytes(path).catch((err: unknown) => { throw readError(err); });
+}
+
 /**
  * The file decoded by ImageMagick, as a blob URL for the image viewer to load.
  * Its release frees the blob.
  */
-export async function magickPicture(path: string, signal: AbortSignal): Promise<Picture> {
-  const bytes = await readFileBytes(path).catch((err: unknown) => { throw readError(err); });
+export async function magickPicture(path: string, signal: AbortSignal, read?: () => Promise<Uint8Array>): Promise<Picture> {
+  const bytes = await (read ? read() : readWithin(path));
   signal.throwIfAborted();
   const png = await decodeToPng(bytes, getExtension(path));
   signal.throwIfAborted();

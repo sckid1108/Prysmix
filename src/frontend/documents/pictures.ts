@@ -1,4 +1,4 @@
-import { fileSize, readFileBytes } from '../../shared/bridge';
+import { openSibling } from '../../shared/bridge';
 import { getExtension } from '../../shared/formats';
 import { resolveSibling } from '../../shared/siblings';
 import { decodeText } from '../../shared/text';
@@ -66,14 +66,19 @@ export function createPictureLoader(documentPath: string, signal: AbortSignal): 
   const urls: string[] = [];
   let budget = MAX_PICTURES_BYTES;
 
-  /** The file's bytes, or null if it is over `max` or the budget left, or can't be read. */
+  /**
+   * The file's bytes, or null if it is over `max` or the budget left, or can't be read, or
+   * isn't really in the document's folder: openSibling follows no link out of it.
+   */
   const readLimited = async (path: string, max: number): Promise<Uint8Array | null> => {
     try {
-      const size = await fileSize(path);
+      const file = await openSibling(documentPath, path);
       signal.throwIfAborted();
+      if (!file) return null;
+      const { size } = file;
       if (size > max || size > budget) return null;
       budget -= size;
-      const bytes = await readFileBytes(path);
+      const bytes = await file.read();
       signal.throwIfAborted();
       return bytes;
     } catch {

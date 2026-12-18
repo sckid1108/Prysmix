@@ -187,6 +187,26 @@ function wrapDocument(doc: PDFDocumentProxy, links: object): PdfDocument {
 const RANGE_CHUNK_SIZE = 64 * 1024;
 
 /**
+ * Exactly `length` bytes from `offset` of `source`, read in as many pieces as the reads
+ * give. Rejects with ViewerError('damaged') if a read gives nothing before they're all
+ * read: the file is shorter than when it was opened (cut short while it was shown).
+ */
+export async function readExactly(source: FileSource, offset: number, length: number): Promise<Uint8Array> {
+  const first = await source.read(offset, length);
+  if (first.length === length) return first;
+  const out = new Uint8Array(length);
+  out.set(first.subarray(0, length));
+  let filled = first.length;
+  while (filled < length) {
+    const piece = await source.read(offset + filled, length - filled);
+    if (piece.length === 0) throw new ViewerError('damaged');
+    out.set(piece.subarray(0, length - filled), filled);
+    filled += piece.length;
+  }
+  return out;
+}
+
+/**
  * Hands pdf.js the pieces of the file it asks for, read from `source`. Once aborted (as
  * destroying the document does), pieces still on their way are dropped: pdf.js has let
  * go of what asked for them. A read that fails goes to `onFailure`.
@@ -203,7 +223,8 @@ class SourceTransport extends PDFDataRangeTransport {
   }
 
   override requestDataRange(begin: number, end: number): void {
-    this.#source.read(begin, end - begin).then(
+    // pdf.js takes what it's given as the whole range: a short piece would leave it waiting for good.
+    readExactly(this.#source, begin, Math.min(end, this.#source.size) - begin).then(
       (chunk) => { if (!this.#aborted) this.onDataRange(begin, chunk); },
       (err: unknown) => { if (!this.#aborted) this.#onFailure(err); },
     );
@@ -241,7 +262,7 @@ export function openPdf(
   const links = linkService(openLink);
 
   const promise = (async () => {
-    const initialData = await source.read(0, Math.min(chunkSize, source.size));
+    const initialData = await readExactly(source, 0, Math.min(chunkSize, source.size));
     // Destroyed while the first piece was read: nothing was started, so nothing is left to end.
     if (state.destroyed) throw letGo;
     transport = new SourceTransport(source, initialData, (err) => {

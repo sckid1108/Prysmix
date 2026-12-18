@@ -17,6 +17,8 @@ import basisWasmUrl from 'three/examples/jsm/libs/basis/basis_transcoder.wasm?ur
 import dracoWasmUrl from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url';
 import dracoWrapperUrl from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import { getExtension } from '../../shared/formats';
+import type { SiblingFile } from '../../shared/bridge';
+import { dirname } from '../../shared/paths';
 import { resolveSibling } from '../../shared/siblings';
 import { ViewerError } from '../viewers/types';
 import { disposeObject } from './dispose';
@@ -31,6 +33,19 @@ const MAX_SIBLINGS = 256;
 export interface FolderReader {
   readBytes(path: string): Promise<Uint8Array>;
   fileSize(path: string): Promise<number>;
+  /**
+   * A file the model at `model` refers to, only if it really is in the model's folder or
+   * below it, no link on the way followed (the bridge's openSibling); null if not, or if it
+   * can't be read. Left out (unit tests), files beside the model are read with the two above.
+   */
+  openSibling?(model: string, path: string): Promise<SiblingFile | null>;
+}
+
+/** The folder of `path` below the model's own folder, as `a/b/` with a trailing slash, or '' for the model's folder. */
+function folderBelow(modelPath: string, path: string): string {
+  const root = dirname(modelPath).replace(/\\/g, '/').replace(/\/+$/, '');
+  const dir = dirname(path).replace(/\\/g, '/').replace(/\/+$/, '');
+  return dir.startsWith(`${root}/`) ? `${dir.slice(root.length + 1)}/` : '';
 }
 
 /** Where a URL a model refers to goes when it isn't one of the files read for it: nowhere, at once. */
@@ -102,6 +117,11 @@ export class SiblingFiles {
   readonly manager = new THREE.LoadingManager();
   /** Each file read, by its full path. */
   private readonly byPath = new Map<string, { url: string; bytes: Uint8Array }>();
+  /**
+   * A texture a .mtl names relative to its own folder that was found relative to the
+   * model's folder instead (as some exporters write it): the path asked for, to the path read.
+   */
+  private readonly alias = new Map<string, string>();
   private pending = 0;
   private idleWaiters: (() => void)[] = [];
 
@@ -109,7 +129,7 @@ export class SiblingFiles {
     this.manager.setURLModifier((url) => {
       if (/^(data|blob):/i.test(url)) return url;
       const ref = resolveSibling(this.modelPath, url);
-      return ref?.kind === 'file' ? (this.byPath.get(ref.path)?.url ?? NOWHERE) : NOWHERE;
+      return ref?.kind === 'file' ? (this.entry(ref.path)?.url ?? NOWHERE) : NOWHERE;
     });
     // Counts loads in flight, so `idle` can wait for textures that load after the model is parsed.
     const itemStart = this.manager.itemStart.bind(this.manager);
@@ -130,17 +150,34 @@ export class SiblingFiles {
     const files = new SiblingFiles(modelPath);
     try {
       let budget = MAX_MODEL_BYTES - bytes.length;
-      let refs = referencesIn(getExtension(modelPath), bytes);
+      // Each reference with the folder it is relative to, below the model's: a .mtl's
+      // textures are relative to the .mtl, as MTLLoader reads them.
+      let refs = referencesIn(getExtension(modelPath), bytes).map((ref) => ({ ref, base: '' }));
       while (refs.length) {
-        const next: string[] = [];
-        for (const ref of refs) {
-          const target = resolveSibling(modelPath, ref);
+        const next: { ref: string; base: string }[] = [];
+        for (const { ref, base } of refs) {
+          const target = resolveSibling(modelPath, base + ref);
           if (target?.kind !== 'file' || files.byPath.has(target.path) || files.byPath.size >= MAX_SIBLINGS) continue;
-          const read = await files.read(target.path, budget, folder);
+          let path = target.path;
+          let read = await files.read(path, budget, folder);
           signal.throwIfAborted();
+          if (!read && base) {
+            // Not beside the .mtl: some exporters write texture names relative to the model.
+            const flat = resolveSibling(modelPath, ref);
+            if (flat?.kind === 'file' && !files.byPath.has(flat.path)) {
+              read = await files.read(flat.path, budget, folder);
+              signal.throwIfAborted();
+              if (read) {
+                files.alias.set(target.path, flat.path);
+                path = flat.path;
+              }
+            } else if (flat?.kind === 'file' && files.byPath.has(flat.path)) {
+              files.alias.set(target.path, flat.path);
+            }
+          }
           if (!read) continue;
           budget -= read.length;
-          if (getExtension(target.path) === 'mtl') next.push(...referencesIn('mtl', read));
+          if (getExtension(path) === 'mtl') next.push(...referencesIn('mtl', read).map((r) => ({ ref: r, base: folderBelow(modelPath, path) })));
         }
         refs = next;
       }
@@ -154,7 +191,21 @@ export class SiblingFiles {
   /** The bytes read for `ref`, a reference as the model wrote it, or null. */
   bytesFor(ref: string): Uint8Array | null {
     const target = resolveSibling(this.modelPath, ref);
-    return target?.kind === 'file' ? (this.byPath.get(target.path)?.bytes ?? null) : null;
+    return target?.kind === 'file' ? (this.entry(target.path)?.bytes ?? null) : null;
+  }
+
+  /**
+   * The folder, below the model's, of the file `ref` names, as MTLLoader takes a base for
+   * the textures a .mtl names: `mat/` for `mat/sub.mtl`, '' beside the model.
+   */
+  folderOf(ref: string): string {
+    const target = resolveSibling(this.modelPath, ref);
+    return target?.kind === 'file' ? folderBelow(this.modelPath, target.path) : '';
+  }
+
+  private entry(path: string): { url: string; bytes: Uint8Array } | undefined {
+    const alias = this.alias.get(path);
+    return this.byPath.get(path) ?? (alias === undefined ? undefined : this.byPath.get(alias));
   }
 
   /** Resolves once every load the manager started has ended. */
@@ -169,8 +220,16 @@ export class SiblingFiles {
 
   private async read(path: string, budget: number, folder: FolderReader): Promise<Uint8Array | null> {
     try {
-      if ((await folder.fileSize(path)) > budget) return null;
-      const bytes = await folder.readBytes(path);
+      let bytes: Uint8Array;
+      if (folder.openSibling) {
+        // Only inside the model's folder: a link that leads out is never followed.
+        const file = await folder.openSibling(this.modelPath, path);
+        if (!file || file.size > budget) return null;
+        bytes = await file.read();
+      } else {
+        if ((await folder.fileSize(path)) > budget) return null;
+        bytes = await folder.readBytes(path);
+      }
       this.byPath.set(path, { url: URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>])), bytes });
       return bytes;
     } catch {
@@ -263,9 +322,11 @@ async function parse(ext: string, bytes: Uint8Array, files: SiblingFiles, render
     }
     case 'obj': {
       const loader = new OBJLoader(manager);
-      const library = referencesIn('obj', bytes).map((ref) => files.bytesFor(ref)).find(Boolean);
-      if (library) {
-        const materials = new MTLLoader(manager).parse(utf8.decode(library), '');
+      const libraryRef = referencesIn('obj', bytes).find((ref) => files.bytesFor(ref));
+      const library = libraryRef === undefined ? null : files.bytesFor(libraryRef);
+      if (library && libraryRef !== undefined) {
+        // Its textures are relative to the .mtl's own folder (mat/sub.mtl's color.png is mat/color.png).
+        const materials = new MTLLoader(manager).parse(utf8.decode(library), files.folderOf(libraryRef));
         materials.preload();
         loader.setMaterials(materials);
       }

@@ -10,6 +10,11 @@ playwright-report/
 .claude/
 .tenuvah/
 tools/
+# Dev runs' data folder: tinyjs (patched, patches/tinyjs) keeps the store and
+# WebView2 profile here instead of AppData\Roaming
+/data/
+# The built app's data folder (dist/data), kept here while npm run app rebuilds dist
+/.prysmix-data-keep/
 # tinyjs build output (generated app, resources and sidecars)
 .build/
 release-out/

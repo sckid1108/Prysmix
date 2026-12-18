@@ -152,7 +152,7 @@ test.describe('each state, as in the design reference', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Prysmix' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('VERSION 1.5.1');
+    await expect(dialog).toContainText('VERSION 1.6.0');
     await expect(dialog).toContainText('Built by Tenuvah Designs');
     await expect(dialog.locator('dt:text-is("tinyjs") + dd')).toHaveText('MIT');
     await expect(dialog.locator('dt:text-is("txiki.js") + dd')).toHaveText('MIT');
@@ -475,6 +475,22 @@ test.describe('menus', () => {
 
     await chooseMenu(page, 'recent-clear');
     await expect.poll(recentLabels).toEqual(['No Recent Files']);
+  });
+
+  test('a Clear Recent that cannot be saved says so, and keeps the list to try again', async ({ page }) => {
+    await installTinyMock(page, { recentFiles: ['C:\\Pics\\old.png'], unwritableKeys: ['recentFiles'] });
+    await openApp(page);
+    const recentLabels = async (): Promise<(string | undefined)[]> => {
+      const menu = (await readTinyCalls(page)).menus.at(-1);
+      return menu?.[0]?.items?.[1]?.submenu?.map((item) => item.label) ?? [];
+    };
+    await expect.poll(recentLabels).toEqual(['old.png', undefined, 'Clear Recent']);
+    const alerts: string[] = [];
+    page.on('dialog', (dialog) => { alerts.push(dialog.message()); void dialog.dismiss(); });
+    await chooseMenu(page, 'recent-clear');
+    await expect.poll(() => alerts.length).toBe(1);
+    expect(alerts[0]).toContain("couldn't save the cleared list");
+    await expect.poll(recentLabels).toEqual(['old.png', undefined, 'Clear Recent']);
   });
 
   test('choosing a file in Open Recent opens that file', async ({ page }) => {

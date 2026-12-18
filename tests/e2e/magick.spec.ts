@@ -144,7 +144,8 @@ test.describe('bridge read failures, as the plain strings tinyjs rejects with', 
         await installTinyMock(page, { launchFiles: [path], [option]: [path] });
         await openApp(page);
         await expect(card(page)).toHaveText(sentence);
-        expect((await readTinyCalls(page)).backend).toContain(`readFileBytes ${path}`);
+        // The size is asked for before any byte is read, and it is that call which fails.
+        expect((await readTinyCalls(page)).backend).toContain(`fileSize ${path}`);
         await expect(picture(page)).toHaveCount(0);
       });
     }

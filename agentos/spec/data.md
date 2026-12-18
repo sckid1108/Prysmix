@@ -39,13 +39,13 @@ verified:
 
 `tinyjs.json` has `"portable": true`. When a built Prysmix starts, tinyjs looks for a data folder beside it:
 
-- **Windows:** `data`, next to `prysmix.exe`.
+- **Windows:** `data`, next to `prysmix.exe`. On Windows Prysmix is always portable (patched tinyjs, `patches/tinyjs`): the folder is created if it's missing, `tinyjs dev` uses `data` in the repo, and nothing is written under `AppData\Roaming`. If the folder can't be used, Prysmix shows why and doesn't start; it never falls back to the app-data folder. So on Windows there are no Open with entries and no Start Menu shortcut, and the Open dialog doesn't add picks to Windows' Recent.
 - **macOS:** `Prysmix Data`, next to `Prysmix.app`.
 - **Linux:** `Prysmix Data`, next to the Prysmix folder.
 
-If the folder is there, the store, the webview's storage and tinyjs's cache and logs go into it. If not, they go in the user's own app-data folder, as before. Prysmix never creates the folder itself: the user does, as README.txt describes. Existing data isn't moved, so a portable copy starts empty.
+If the folder is there, the store, the webview's storage and tinyjs's cache and logs go into it. If not, on Linux and macOS they go in the user's own app-data folder, as before, and Prysmix doesn't create the folder: the user does, as README.txt describes. (Windows: see above.) Existing data isn't moved, so a portable copy starts empty.
 
-On Windows and Linux a portable copy writes no Open with entries, no Start Menu shortcut and no `.desktop` entry. If the folder can't be used (a folder Prysmix can't write to, a link, a network drive), Prysmix still runs and uses the usual place. `tinyjs dev` is never portable.
+On Windows and Linux a portable copy writes no Open with entries, no Start Menu shortcut and no `.desktop` entry. On Linux, if the folder can't be used (a folder Prysmix can't write to, a link, a network drive), Prysmix still runs and uses the usual place, and `tinyjs dev` is never portable.
 
 Nothing else is written: no caches, thumbnails, settings files, logs on disk or telemetry beyond tinyjs's own, in the data folder. Deleting the Prysmix folder (on macOS, `Prysmix.app`) and its data folder, and on Windows and Linux its Open with entries, as README.txt describes, leaves no trace.
 

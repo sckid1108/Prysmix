@@ -146,6 +146,8 @@ describe('media viewer', () => {
   it('loads a video from the URL tinyjs gives for its path, with controls, and starts playing', async () => {
     const { doc, host, viewer } = setUp();
     const loading = viewer.load(VIDEO, new AbortController().signal);
+    // The URL comes from the file's folder grant where there is one, else tinyjs's file URL.
+    await settle();
     const video = doc.player;
     expect(video.tagName).toBe('VIDEO');
     expect(fileURL).toHaveBeenCalledExactlyOnceWith(VIDEO.path);
@@ -163,6 +165,8 @@ describe('media viewer', () => {
   it('shows audio in a card under its file name, and has nothing to snip', async () => {
     const { doc, host, viewer } = setUp();
     const loading = viewer.load(AUDIO, new AbortController().signal);
+    // The URL comes from the file's folder grant where there is one, else tinyjs's file URL.
+    await settle();
     const audio = doc.player;
     expect(audio.tagName).toBe('AUDIO');
     expect(audio.src).toBe('app://localhost/__tiny/file/%2Fhome%2Fana%2FRoom%20Tone.ogg');

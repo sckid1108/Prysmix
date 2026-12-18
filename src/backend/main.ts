@@ -1,10 +1,16 @@
-import { READ_ERROR_CODES, tjs, type BackendApi, type ReadFileError, type TinyBackendApp, type TjsFileWatcher } from '../shared/bridge';
+import { READ_ERROR_CODES, tjs, type BackendApi, type PathKind, type ReadFileError, type TinyBackendApp, type TjsFileWatcher } from '../shared/bridge';
 import { encodeBase64 } from '../shared/bytes';
 import { isSupportedFile, isViewableFile } from '../shared/formats';
 import { dirname, joinPath } from '../shared/paths';
 import { sortNatural } from '../shared/sort';
 
 let launchQueue: string[] = [];
+/** The file the page last showed, kept here so a page that WebView2's recovery reloads can show it again. */
+let lastShown: string | null = null;
+/** When `restoreAfterReload` last gave a file back, in ms; 0 if never. */
+let restoredAt = 0;
+/** A page reloaded again within this long of a restore gets nothing back: it may be the file that crashes it. */
+export const RESTORE_COOLDOWN_MS = 60_000;
 
 /** The `ReadFileError` a failed read means, or null if it's neither. */
 function readFileError(err: unknown): ReadFileError | null {
@@ -13,6 +19,27 @@ function readFileError(err: unknown): ReadFileError | null {
   // Without a code, the code may still lead the message, as in "ENOENT: no such file or directory".
   const lead = err instanceof Error ? /^[A-Z]+/.exec(err.message)?.[0] : undefined;
   return lead && Object.hasOwn(READ_ERROR_CODES, lead) ? (READ_ERROR_CODES[lead] ?? null) : null;
+}
+
+/** A path as compared for containment: `/` separators, and no case on a Windows drive path. */
+function comparable(path: string): string {
+  const slashed = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[A-Za-z]:/.test(slashed) || slashed.startsWith('//') ? slashed.toLowerCase() : slashed;
+}
+
+/**
+ * `path` itself, if, with every link resolved, it is in the folder of the document at
+ * `document` or below it; else an Error 'not-found', so a link that leads out of the
+ * folder reads as nothing there. Checked again before every read.
+ */
+async function siblingPath(document: string, path: string): Promise<string> {
+  const [folder, target] = await Promise.all([tjs().realPath(dirname(document)), tjs().realPath(path)]).catch((err: unknown) => {
+    const reason = readFileError(err);
+    throw reason ? new Error(reason) : err;
+  });
+  const root = comparable(folder);
+  if (!comparable(target).startsWith(`${root}/`)) throw new Error('not-found');
+  return path;
 }
 
 async function listFolder(dir: string): Promise<string[]> {
@@ -61,19 +88,43 @@ function onFolderEvent(watch: FolderWatch, filename: string): void {
   watch.deadlineTimer ??= setTimeout(() => { sendFolder(watch); }, FOLDER_MAX_WAIT_MS);
 }
 
-/** Lists the folder once for the batch, and pushes the list unless the watch has moved on. */
-function sendFolder(watch: FolderWatch): void {
+/** How many times a listing that fails for a reason other than the folder being gone is tried again. */
+export const LISTING_RETRIES = 3;
+/** Wait before the first retry, in ms; each later one waits this much longer. */
+export const LISTING_RETRY_MS = 250;
+
+/** Whether a failed listing means the folder is gone, rather than a passing failure. */
+function folderGone(err: unknown): boolean {
+  return readFileError(err) === 'not-found';
+}
+
+/**
+ * Lists the folder once for the batch, and pushes the list unless the watch has moved on.
+ * A folder that is gone pushes `[]`. Any other failure (a busy network drive, EIO) is
+ * tried again a few times, and if it still fails nothing is pushed: the page keeps the
+ * last good list rather than reading the failure as every file deleted.
+ */
+function sendFolder(watch: FolderWatch, attempt = 0): void {
   clearTimeout(watch.quietTimer);
   clearTimeout(watch.deadlineTimer);
   watch.quietTimer = watch.deadlineTimer = undefined;
   const listing = ++watch.listings;
-  void listFolder(watch.folder)
-    .catch(() => [])
-    .then((files) => {
-      if (folderWatch === watch && listing === watch.listings) {
-        watch.app.push('folder-changed', { folder: watch.folder, files });
+  const current = (): boolean => folderWatch === watch && listing === watch.listings;
+  void listFolder(watch.folder).then(
+    (files) => {
+      if (current()) watch.app.push('folder-changed', { folder: watch.folder, files });
+    },
+    (err: unknown) => {
+      if (!current()) return;
+      if (folderGone(err)) {
+        watch.app.push('folder-changed', { folder: watch.folder, files: [] });
+      } else if (attempt < LISTING_RETRIES) {
+        watch.quietTimer = setTimeout(() => { sendFolder(watch, attempt + 1); }, LISTING_RETRY_MS * (attempt + 1));
+      } else {
+        console.log(`Prysmix can't list ${watch.folder}: ${err instanceof Error ? err.message : String(err)}`);
       }
-    });
+    }
+  );
 }
 
 export const api: BackendApi = {
@@ -116,15 +167,58 @@ export const api: BackendApi = {
     return encodeBase64(bytes.subarray(0, filled));
   },
 
-  async grantFileRead({ path }, app, meta) {
+  async grantFolderRead({ path }, app, meta) {
     try {
-      return await app.files.grant(meta.window, path, { kind: 'file', mode: 'read' });
+      return await app.files.grant(meta.window, path, { kind: 'directory', mode: 'read' });
     } catch (err) {
       // tinyjs rejects with the system's code at the end: "files: can't grant <path>: ENOENT".
       const code = err instanceof Error ? /: ([A-Z]+)$/.exec(err.message)?.[1] : undefined;
       const reason = readFileError({ code });
       throw reason ? new Error(reason) : err;
     }
+  },
+
+  async siblingSize({ document, path }) {
+    try {
+      return (await tjs().stat(await siblingPath(document, path))).size;
+    } catch (err) {
+      const reason = err instanceof Error && (err.message === 'not-found' || err.message === 'no-permission') ? null : readFileError(err);
+      throw reason ? new Error(reason) : err;
+    }
+  },
+
+  async readSiblingBytes({ document, path }) {
+    const inside = await siblingPath(document, path);
+    let bytes: Uint8Array;
+    try {
+      bytes = await tjs().readFile(inside);
+    } catch (err) {
+      const reason = readFileError(err);
+      throw reason ? new Error(reason) : err;
+    }
+    return encodeBase64(bytes);
+  },
+
+  async pathKinds({ paths }) {
+    return Promise.all(paths.map(async (path): Promise<PathKind> => {
+      try {
+        const st = await tjs().stat(path);
+        return st.isDirectory ? 'directory' : st.isFile ? 'file' : 'missing';
+      } catch {
+        return 'missing';
+      }
+    }));
+  },
+
+  restoreAfterReload() {
+    const now = Date.now();
+    if (lastShown === null || (restoredAt && now - restoredAt < RESTORE_COOLDOWN_MS)) return null;
+    restoredAt = now;
+    return lastShown;
+  },
+
+  noteShown({ path }) {
+    lastShown = path;
   },
 
   listSiblingFiles({ path }) {
@@ -174,6 +268,9 @@ export const api: BackendApi = {
         if (folderWatch?.watcher === watcher) onFolderEvent(folderWatch, filename);
       });
       folderWatch = { folder, app, watcher, listings: 0 };
+      // The page listed the folder before this watch began: a change in between has no
+      // event of its own, so the watch sends the folder's list once now to catch it.
+      sendFolder(folderWatch);
     } catch (err) {
       console.log(`Prysmix can't watch ${folder} for changes: ${err instanceof Error ? err.message : String(err)}`);
       return Promise.resolve(false);

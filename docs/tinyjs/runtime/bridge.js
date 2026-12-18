@@ -1598,13 +1598,26 @@ async function makePrivateLinux(bundle, dir) {
 export async function portableDataDir(bundle, portable, {
   secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
   beside = IS_LINUX, title = 'tinyjs',
+  // Patched (self-contained Windows apps): make the folder if it isn't there,
+  // and report why it can't be used through onRefuse instead of quietly
+  // falling back to %APPDATA%.
+  create = false, onRefuse = null,
 } = {}) {
   if (!bundle || !portable) return null;
   let base = bundle.replace(/\\/g, '/').replace(/\/+$/, '');
   if (beside) base = base.replace(/\/[^/]*$/, '') || '/';
   const name = portable === true ? (beside ? title + ' Data' : 'data') : String(portable).replace(/\\/g, '/');
   const dir = (base === '/' ? '' : base) + '/' + name;
-  try { if (!(await tjs.stat(dir)).isDirectory) return null; } catch { return null; }
+  if (create) await tjs.makeDir(dir, { recursive: true }).catch(() => {});
+  try {
+    if (!(await tjs.stat(dir)).isDirectory) {
+      onRefuse?.(dir, 'not a folder');
+      return null;
+    }
+  } catch (e) {
+    onRefuse?.(dir, e?.message ?? String(e));
+    return null;
+  }
   // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
   // would fall back to the profile every tinyjs app shares.
   let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
@@ -1618,7 +1631,51 @@ export async function portableDataDir(bundle, portable, {
     } catch (e) { why = e?.message ?? String(e); }
   }
   if (!why) return dir;
+  if (onRefuse) {
+    onRefuse(dir, why);
+    return null;
+  }
   console.log(`tinyjs: "portable" can't use ${dir} (${why}); using ${IS_WIN ? '%APPDATA%' : 'the usual folder'} instead`);
+  return null;
+}
+
+// Patched: on Windows a "portable" app is self-contained — its data lives in
+// the app's folder (built) or the project's (dev), made if missing, and
+// nothing goes under %APPDATA%. A folder that can't be used stops the app
+// with the reason, rather than falling back to AppData\Roaming.
+async function windowsPortableDir({ built, bp, portable, title }) {
+  let refused = null;
+  const onRefuse = (dir, why) => { refused = { dir, why }; };
+  let dir = null;
+  if (built) {
+    dir = await portableDataDir(bp, portable, { title, create: true, onRefuse });
+  } else {
+    // Dev: TINYJS_PORTABLE_DIR, else <project>/data (or the folder named in
+    // "portable"). No privacy/write checks beyond the probe: it's the
+    // developer's own checkout.
+    const name = portable === true ? 'data' : String(portable).replace(/\\/g, '/');
+    dir = (tjs.env.TINYJS_PORTABLE_DIR || tjs.cwd + '/' + name).replace(/\\/g, '/');
+    await tjs.makeDir(dir, { recursive: true }).catch(() => {});
+    try {
+      const probe = dir + '/.write-test-' + crypto.randomUUID();
+      await tjs.writeFile(probe, new Uint8Array(0));
+      await tjs.remove(probe);
+    } catch (e) { refused = { dir, why: e?.message ?? String(e) }; dir = null; }
+  }
+  if (dir) return dir;
+  const r = refused ?? { dir: '(none)', why: 'unknown' };
+  const text = `${title} keeps all of its data in its own folder and writes nothing to ` +
+    `AppData\\Roaming, but it can't use\n\n${r.dir.replace(/\//g, '\\')}\n\n(${r.why}).\n\n` +
+    `Move ${title} to a folder you can write to, such as one in Documents or on a USB stick, and start it again.`;
+  console.log('tinyjs: ' + text.replace(/\n+/g, ' '));
+  if (built) {
+    try {
+      const p = tjs.spawn([bp.replace(/\//g, '\\').replace(/\\+$/, '') + '\\launcher.exe', '--fatal', title, text],
+                          { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
+      await p.wait();
+    } catch {}
+  }
+  tjs.exit(1);
   return null;
 }
 
@@ -1856,7 +1913,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
   // exe is the shared tjs runtime), so it keeps the usual place. A packaged
   // .app's launcher drops inherited TINYJS_* before setting this one.
   portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
-    : (IS_WIN || IS_LINUX) && built ? await portableDataDir(bp, portable, { title }) : null;
+    : IS_WIN && portable ? await windowsPortableDir({ built, bp, portable, title })
+    : IS_LINUX && built ? await portableDataDir(bp, portable, { title }) : null;
   const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
   let proc = null;
   let readable, writable;

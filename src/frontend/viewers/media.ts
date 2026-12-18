@@ -1,5 +1,5 @@
 import './media.css';
-import { fileUrl, tiny } from '../../shared/bridge';
+import { mediaUrl, tiny } from '../../shared/bridge';
 import { baseName } from '../../shared/paths';
 import { type DemuxedSource, isDemuxed, playDemuxed } from './transport';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFactory } from './types';
@@ -23,7 +23,7 @@ const OWN_SPACE = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
 /**
  * The audio and video viewer: the WebView's own player, streaming the file from
- * disk by its file URL, or for a transport stream or FLV, through mpegts.js. Video fills the viewer, keeping its proportions; audio
+ * disk by its folder grant's URL (else tinyjs's file URL), or for a transport stream or FLV, through mpegts.js. Video fills the viewer, keeping its proportions; audio
  * sits in a centred card under its file name.
  */
 export const createMediaViewer: ViewerFactory = (host) => {
@@ -142,8 +142,13 @@ export const createMediaViewer: ViewerFactory = (host) => {
         el.addEventListener('error', onError);
         signal.addEventListener('abort', onAbort);
         if (!video || !isDemuxed(file.path)) {
-          el.src = fileUrl(file.path);
-          void play(el);
+          // Through the file's folder grant, which tinyjs serves on any drive with byte
+          // ranges (seeking), not only inside the home folder as its file URL is.
+          void mediaUrl(file.path).then((url) => {
+            if (el !== media || signal.aborted) return;
+            el.src = url;
+            void play(el);
+          });
           return;
         }
         const fail = (err: unknown): void => {

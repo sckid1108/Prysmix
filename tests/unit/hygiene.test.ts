@@ -21,7 +21,7 @@ function trackedFiles(): string[] {
   } catch {
     // Not a checkout.
   }
-  const skip = new Set(['.git', 'node_modules', 'dist', 'dist-backend', '.build', 'release-out', 'tools']);
+  const skip = new Set(['.git', 'node_modules', 'dist', 'dist-backend', '.build', 'release-out', 'tools', 'data', '.prysmix-data-keep']);
   const walk = (dir: string): string[] => readdirSync(join(root, dir), { withFileTypes: true }).flatMap((entry) => {
     const path = dir ? `${dir}/${entry.name}` : entry.name;
     if (skip.has(path)) return [];

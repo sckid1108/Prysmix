@@ -7,6 +7,7 @@ interface Proc {
   pid: number;
   ppid: number;
   created: number;
+  name?: string;
 }
 
 interface ReaperOptions {
@@ -17,7 +18,7 @@ interface ReaperOptions {
   waitMs?: number;
 }
 
-const { track, survivors, parseWindowsList, parsePsList, reaper, listProcesses } = reapModule as unknown as {
+const { track, survivors, parseWindowsList, parsePsList, reaper, listProcesses, imageName } = reapModule as unknown as {
   track: (
     processes: Proc[],
     tracked: Map<number, number>,
@@ -30,6 +31,7 @@ const { track, survivors, parseWindowsList, parsePsList, reaper, listProcesses }
   parseWindowsList: (text: string) => Proc[];
   parsePsList: (text: string, now: number) => Proc[];
   listProcesses: () => Promise<Proc[]>;
+  imageName: (name: string) => string;
   reaper: (
     rootPid: number | undefined,
     options?: ReaperOptions,
@@ -51,8 +53,8 @@ describe('track and survivors', () => {
   it('follows descendants through a parent that has already exited', () => {
     const tracked = new Map<number, number>();
     // 10 (root) started 11 (npm), which started 12 (vite); then 11 exited.
-    track([{ pid: 11, ppid: 10, created: 1000 }, { pid: 12, ppid: 11, created: 1100 }], tracked, 10, 900);
-    const after: Proc[] = [{ pid: 12, ppid: 11, created: 1100 }, { pid: 50, ppid: 1, created: 1200 }];
+    track([{ pid: 11, ppid: 10, created: 1000, name: 'node' }, { pid: 12, ppid: 11, created: 1100, name: 'node' }], tracked, 10, 900);
+    const after: Proc[] = [{ pid: 12, ppid: 11, created: 1100, name: 'node' }, { pid: 50, ppid: 1, created: 1200, name: 'node' }];
     track(after, tracked, 10, 900);
     expect(survivors(after, tracked).map((p: Proc) => p.pid)).toEqual([12]);
   });
@@ -61,10 +63,10 @@ describe('track and survivors', () => {
     const tracked = new Map<number, number>();
     track(
       [
-        { pid: 20, ppid: 10, created: 20000 },
-        { pid: 21, ppid: 99, created: 20000 }, // another tree
-        { pid: 22, ppid: 10, created: 100 }, // started before the launch
-        { pid: 23, ppid: 20, created: 10000 }, // PID 20 was reused: this child predates it
+        { pid: 20, ppid: 10, created: 20000, name: 'node' },
+        { pid: 21, ppid: 99, created: 20000, name: 'node' }, // another tree
+        { pid: 22, ppid: 10, created: 100, name: 'node' }, // started before the launch
+        { pid: 23, ppid: 20, created: 10000, name: 'node' }, // PID 20 was reused: this child predates it
       ],
       tracked,
       10,
@@ -75,17 +77,17 @@ describe('track and survivors', () => {
 
   it('does not count a reused PID as a survivor', () => {
     const tracked = new Map([[30, 1000]]);
-    expect(survivors([{ pid: 30, ppid: 1, created: 90000 }], tracked)).toEqual([]);
+    expect(survivors([{ pid: 30, ppid: 1, created: 90000, name: 'node' }], tracked)).toEqual([]);
   });
 
   it('does not adopt an unrelated child when a tracked parent PID was reused by a live process', () => {
     const tracked = new Map<number, number>();
     const gone = new Map<number, number>();
-    track([{ pid: 20, ppid: 10, created: 20000 }], tracked, 10, 19000, gone, 20500);
+    track([{ pid: 20, ppid: 10, created: 20000, name: 'node' }], tracked, 10, 19000, gone, 20500);
     // 20 exited; its PID now belongs to an unrelated process created much later, which has a child.
     const later: Proc[] = [
-      { pid: 20, ppid: 1, created: 60000 },
-      { pid: 77, ppid: 20, created: 61000 },
+      { pid: 20, ppid: 1, created: 60000, name: 'node' },
+      { pid: 77, ppid: 20, created: 61000, name: 'node' },
     ];
     track(later, tracked, 10, 19000, gone, 62000);
     expect([...tracked.keys()]).toEqual([20]);
@@ -95,21 +97,21 @@ describe('track and survivors', () => {
   it('does not adopt a child created after its tracked parent exited, even if the PID is free again', () => {
     const tracked = new Map<number, number>();
     const gone = new Map<number, number>();
-    track([{ pid: 20, ppid: 10, created: 20000 }], tracked, 10, 19000, gone, 20500);
+    track([{ pid: 20, ppid: 10, created: 20000, name: 'node' }], tracked, 10, 19000, gone, 20500);
     track([], tracked, 10, 19000, gone, 25000); // 20 is first seen gone at 25000
     expect(gone.get(20)).toBe(25000);
     // PID 20 is not in this snapshot (so no live reuse is visible), but 78 claims it as parent.
-    track([{ pid: 78, ppid: 20, created: 40000 }], tracked, 10, 19000, gone, 41000);
+    track([{ pid: 78, ppid: 20, created: 40000, name: 'node' }], tracked, 10, 19000, gone, 41000);
     expect(tracked.has(78)).toBe(false);
   });
 
   it('does not adopt a child of a reused root PID after the root exited', () => {
     const tracked = new Map<number, number>();
     const gone = new Map<number, number>();
-    track([{ pid: 10, ppid: 1, created: 19500 }], tracked, 10, 19000, gone, 20000);
+    track([{ pid: 10, ppid: 1, created: 19500, name: 'node' }], tracked, 10, 19000, gone, 20000);
     expect(tracked.get(10)).toBe(19500);
     track([], tracked, 10, 19000, gone, 21000); // root exited
-    track([{ pid: 10, ppid: 1, created: 50000 }, { pid: 90, ppid: 10, created: 50500 }], tracked, 10, 19000, gone, 51000);
+    track([{ pid: 10, ppid: 1, created: 50000, name: 'node' }, { pid: 90, ppid: 10, created: 50500, name: 'node' }], tracked, 10, 19000, gone, 51000);
     expect(tracked.has(90)).toBe(false);
   });
 
@@ -117,26 +119,67 @@ describe('track and survivors', () => {
     const tracked = new Map<number, number>();
     const gone = new Map<number, number>();
     // The root (pid 10, started at 19000) exited before any snapshot; pid 10 now is another process.
-    track([{ pid: 10, ppid: 1, created: 50000 }, { pid: 90, ppid: 10, created: 50500 }], tracked, 10, 19000, gone, 51000);
+    track([{ pid: 10, ppid: 1, created: 50000, name: 'node' }, { pid: 90, ppid: 10, created: 50500, name: 'node' }], tracked, 10, 19000, gone, 51000);
     expect(tracked.size).toBe(0);
     expect(gone.get(10)).toBe(51000);
-    expect(survivors([{ pid: 10, ppid: 1, created: 50000 }], tracked)).toEqual([]);
+    expect(survivors([{ pid: 10, ppid: 1, created: 50000, name: 'node' }], tracked)).toEqual([]);
   });
 });
 
 describe('parsers', () => {
-  it('reads the PowerShell and ps listings', () => {
-    expect(parseWindowsList('4,0,1700000000000\r\nnoise\r\n8,4,1700000000500\r\n')).toEqual([
-      { pid: 4, ppid: 0, created: 1700000000000 },
-      { pid: 8, ppid: 4, created: 1700000000500 },
+  it('reads the PowerShell and ps listings, with each process\'s image name', () => {
+    expect(parseWindowsList('4,0,1700000000000,System\r\nnoise\r\n8,4,1700000000500,node.exe\r\n')).toEqual([
+      { pid: 4, ppid: 0, created: 1700000000000, name: 'System' },
+      { pid: 8, ppid: 4, created: 1700000000500, name: 'node.exe' },
     ]);
-    expect(parsePsList('  7   1  60\n', 100000)).toEqual([{ pid: 7, ppid: 1, created: 40000 }]);
+    expect(parsePsList('  7   1  60 node\n  9 7 5 /Applications/Visual Studio Code.app/Contents/MacOS/Electron\n', 100000)).toEqual([
+      { pid: 7, ppid: 1, created: 40000, name: 'node' },
+      { pid: 9, ppid: 7, created: 95000, name: '/Applications/Visual Studio Code.app/Contents/MacOS/Electron' },
+    ]);
   });
 
   it('skips lines with empty or missing CSV fields instead of reading them as 0', () => {
-    expect(parseWindowsList('0,0,\n5,,100\n,5,100\n6,5\n7,5,100,9\n9,5,100\n')).toEqual([
-      { pid: 9, ppid: 5, created: 100 },
+    expect(parseWindowsList('0,0,,x\n5,,100,x\n,5,100,x\n6,5\n7,5,100\n8,5,100,\n9,5,100,a,b.exe\n')).toEqual([
+      { pid: 9, ppid: 5, created: 100, name: 'a,b.exe' },
     ]);
+  });
+});
+
+describe('which survivors are ended', () => {
+  it('ends only the kinds of process a launch runs, never an editor a launch process started', () => {
+    const tracked = new Map<number, number>();
+    const tree: Proc[] = [
+      { pid: 10, ppid: 1, created: 1000, name: 'cmd.exe' },
+      { pid: 11, ppid: 10, created: 1100, name: 'node.exe' }, // the dev server
+      { pid: 12, ppid: 11, created: 1200, name: 'launcher.exe' },
+      { pid: 13, ppid: 12, created: 1300, name: 'msedgewebview2.exe' },
+      { pid: 14, ppid: 12, created: 1400, name: 'Code.exe' }, // opened by Edit
+      { pid: 15, ppid: 14, created: 1500, name: 'node.exe' }, // the editor's own helper
+      { pid: 16, ppid: 12, created: 1600, name: 'notepad.exe' },
+    ];
+    track(tree, tracked, 10, 1000);
+    expect(survivors(tree, tracked).map((p) => p.pid)).toEqual([10, 11, 12, 13, 15]);
+    expect(imageName('C:\\Windows\\System32\\CMD.EXE')).toBe('cmd');
+  });
+
+  it('kills the dev server but leaves the editor running, on a normal exit and on an interrupt', async () => {
+    const now = Date.now();
+    const tree: Proc[] = [
+      { pid: 20, ppid: 1, created: now, name: 'cmd.exe' },
+      { pid: 21, ppid: 20, created: now + 100, name: 'node.exe' },
+      { pid: 22, ppid: 21, created: now + 200, name: 'notepad.exe' },
+    ];
+    for (const rootExited of [true, false]) {
+      const killed: number[] = [];
+      const alive = new Set(tree.map((p) => p.pid));
+      const list = (): Promise<Proc[]> => Promise.resolve(tree.filter((p) => alive.has(p.pid)));
+      const watch = reaper(20, { pollMs: 1000, since: now, list, kill: (pid) => { killed.push(pid); alive.delete(pid); }, waitMs: 100 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (rootExited) alive.delete(20);
+      await watch.finish({ rootExited });
+      expect(killed.sort()).toEqual(rootExited ? [21] : [20, 21]);
+      expect(alive.has(22)).toBe(true);
+    }
   });
 });
 
@@ -180,8 +223,8 @@ describe('reaper loop', () => {
   it('does not kill a root PID reused after the root exited, but kills a hung root on interrupt', async () => {
     const now = Date.now();
     // Root 10 was seen alive, then its PID was reused by a process created within the slack.
-    const list = (): Promise<Proc[]> => Promise.resolve([{ pid: 10, ppid: 1, created: now + 1000 }]);
-    const first = [{ pid: 10, ppid: 1, created: now }];
+    const list = (): Promise<Proc[]> => Promise.resolve([{ pid: 10, ppid: 1, created: now + 1000, name: 'node' }]);
+    const first = [{ pid: 10, ppid: 1, created: now, name: 'node' }];
     let n = 0;
     const seq = (): Promise<Proc[]> => (n++ === 0 ? Promise.resolve(first) : list());
     const killed: number[] = [];

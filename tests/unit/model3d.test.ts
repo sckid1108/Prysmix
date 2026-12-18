@@ -82,6 +82,42 @@ describe('files beside a model', () => {
     files.release();
   });
 
+  /** A folder holding `files` (by name below FOLDER, with / between folders), recording every path asked for. */
+  function memoryFolder(files: Record<string, string>): FolderReader & { asked: string[] } {
+    const asked: string[] = [];
+    const byPath = new Map(Object.entries(files).map(([name, text]) => [at(name.replace(/\//g, '\\')), new TextEncoder().encode(text)]));
+    const find = (path: string): Uint8Array => {
+      asked.push(path);
+      const bytes = byPath.get(path);
+      if (!bytes) throw new Error('not-found');
+      return bytes;
+    };
+    return {
+      asked,
+      readBytes: (path) => Promise.resolve().then(() => find(path)),
+      fileSize: (path) => Promise.resolve().then(() => find(path).length),
+    };
+  }
+
+  it("reads a texture a nested .mtl names from the .mtl's own folder, as MTLLoader resolves it", async () => {
+    const disk = memoryFolder({ 'ship.obj': 'mtllib mat/sub.mtl\n', 'mat/sub.mtl': 'newmtl m\nmap_Kd color.png\n', 'mat/color.png': 'png', 'color.png': 'wrong' });
+    const files = await SiblingFiles.gather(at('ship.obj'), new TextEncoder().encode('mtllib mat/sub.mtl\n'), disk, never);
+    expect(disk.asked).toContain(at('mat\\color.png'));
+    expect(disk.asked).not.toContain(at('color.png'));
+    expect(files.folderOf('mat/sub.mtl')).toBe('mat/');
+    expect(files.manager.resolveURL('mat/color.png')).toMatch(/^blob:/);
+    files.release();
+  });
+
+  it("falls back to the model's folder for a nested .mtl's texture written relative to the model", async () => {
+    const disk = memoryFolder({ 'mat/sub.mtl': 'newmtl m\nmap_Kd tex/color.png\n', 'tex/color.png': 'png' });
+    const files = await SiblingFiles.gather(at('ship.obj'), new TextEncoder().encode('mtllib mat/sub.mtl\n'), disk, never);
+    // MTLLoader asks for it from the .mtl's folder; it is served from the model's.
+    expect(files.manager.resolveURL('mat/tex/color.png')).toMatch(/^blob:/);
+    expect(files.manager.resolveURL('mat/tex/color.png')).toBe(files.manager.resolveURL('tex/color.png'));
+    files.release();
+  });
+
   it('skips a file that would take the model past the size limit', async () => {
     const disk = folder();
     disk.fileSize = () => Promise.resolve(MAX_MODEL_BYTES);

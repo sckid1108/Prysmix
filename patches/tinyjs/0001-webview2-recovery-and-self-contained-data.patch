@@ -1,0 +1,930 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 17 Dec 2026 17:46:01 -0800
+Subject: [PATCH] Windows: WebView2 browser-process recovery, and nothing under
+ AppData\Roaming (on v0.83.1)
+
+v0.83.1 already Close()s every controller at quit and waits for
+BrowserProcessExited (#129); this builds on that.
+
+- win32_edge.hh: tinyjs_recreate() rebuilds the environment + controller in
+  the same widget and replays every document-start script; navigate/eval/
+  set_html retry once after a recovery when a call returns
+  RPC_E_DISCONNECTED; null-webview guards.
+- launcher-win.cc: BROWSER_PROCESS_EXITED (ProcessFailed) or a FAILED
+  BrowserProcessExited (on #129's listener) queues one recovery, run outside
+  the event handlers: main rebuilt in place (main_wv_wire), named windows
+  through SecCtrlHandler, each reloads its last page, the exit listener
+  moves to the new environment. RENDER_PROCESS_EXITED reloads that page.
+  One recovery / reload per 60 s (no crash loops). 'crash' events carry the
+  kind in error, with '(recovering)' / '(reloading)' when tinyjs handles it.
+- Self-contained on Windows: a "portable" app always uses its data folder
+  (made if missing; dev uses <project>/data), never falls back to %APPDATA%
+  (launcher --fatal box instead); WebView2 data fallback beside the exe; no
+  Start Menu shortcut and FOS_DONTADDTORECENT when portable.
+---
+ .../webview/detail/backends/win32_edge.hh     | 166 +++++--
+ native/include/webview/detail/engine_base.hh  |  11 +
+ native/launcher-win.cc                        | 408 +++++++++++++++---
+ runtime/bridge.js                             |  62 ++-
+ 4 files changed, 565 insertions(+), 82 deletions(-)
+
+diff --git a/native/include/webview/detail/backends/win32_edge.hh b/native/include/webview/detail/backends/win32_edge.hh
+index b161b55..774060c 100644
+--- a/native/include/webview/detail/backends/win32_edge.hh
++++ b/native/include/webview/detail/backends/win32_edge.hh
+@@ -256,6 +256,19 @@ inline std::wstring tinyjs_take_msg_source(const std::string &id) {
+   return std::wstring();
+ }
+ 
++// tinyjs patch: <exe folder>\data\WebView2, the WebView2 user data folder
++// when the bridge gave none (TINYJS_WEBVIEW2_DATA). False if it won't fit.
++inline bool tinyjs_exe_data_dir(wchar_t (&out)[MAX_PATH]) {
++  wchar_t exe[MAX_PATH];
++  DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
++  if (n == 0 || n >= MAX_PATH) {
++    return false;
++  }
++  PathRemoveFileSpecW(exe);
++  return PathCombineW(out, exe, L"data\\WebView2") != nullptr &&
++         lstrlenW(out) + 1 < MAX_PATH;
++}
++
+ using msg_cb_t = std::function<void(const std::string)>;
+ 
+ class webview2_com_handler
+@@ -577,6 +590,56 @@ public:
+   win32_edge_engine(win32_edge_engine &&other) = delete;
+   win32_edge_engine &operator=(win32_edge_engine &&other) = delete;
+ 
++  // tinyjs patch: recovery after the WebView2 browser process has gone.
++  //
++  // When the browser process exits (a crash, or killed from outside), every
++  // controller on its environment is closed and must be made again: the old
++  // ICoreWebView2 answers each call with RPC_E_DISCONNECTED from then on.
++  // tinyjs_recreate() closes what is left, creates a new environment and
++  // controller in the same widget (same user data folder and options as at
++  // startup), and puts back every document-start script, bind script
++  // included. It does not navigate: the caller re-wires its own handlers on
++  // the new webview first, then navigates. False = no webview could be made;
++  // the engine then has none, and navigate/eval/set_html do nothing.
++  //
++  // Runs a nested message loop, as embed() does. Call it from the UI thread
++  // and never from inside a WebView2 event handler (post the work instead).
++  bool tinyjs_recreate() {
++    if (m_controller) {
++      m_controller->Close();
++      m_controller->Release();
++      m_controller = nullptr;
++    }
++    if (m_webview) {
++      m_webview->Release();
++      m_webview = nullptr;
++    }
++    if (m_com_handler) {
++      m_com_handler->Release();
++      m_com_handler = nullptr;
++    }
++    tinyjs_msg_sources.clear();
++    auto res = create_webview(m_widget, m_debug, m_msg_cb);
++    if (!res.ok()) {
++      if (res.error().code() == WEBVIEW_ERROR_CANCELED) {
++        PostQuitMessage(0); // create_webview's loop took the app's WM_QUIT
++      }
++      return false;
++    }
++    readd_all_user_scripts();
++    resize_webview();
++    m_controller->put_IsVisible(TRUE);
++    focus_webview();
++    return true;
++  }
++
++  // Called when a call on the webview fails with RPC_E_DISCONNECTED (the
++  // browser process is gone). It should recover — tinyjs_recreate() plus the
++  // host's own wiring — and return true if there is a new webview, on which
++  // the call is then made once more. Unset, or false: no retry.
++  std::function<bool()> tinyjs_on_disconnected;
++  // end tinyjs patch
++
+ protected:
+   noresult run_impl() override {
+     MSG msg;
+@@ -647,28 +710,59 @@ protected:
+     return window_show();
+   }
+ 
++  // tinyjs patch: no webview (a recovery that failed) = nothing to call; a
++  // call that finds the browser process gone recovers and is made once more.
++  bool tinyjs_retry_after(HRESULT hr) {
++    return hr == RPC_E_DISCONNECTED && tinyjs_on_disconnected &&
++           tinyjs_on_disconnected() && m_webview;
++  }
++
+   noresult navigate_impl(const std::string &url) override {
++    if (!m_webview) {
++      return {};
++    }
+     auto wurl = widen_string(url);
+-    m_webview->Navigate(wurl.c_str());
++    if (tinyjs_retry_after(m_webview->Navigate(wurl.c_str()))) {
++      m_webview->Navigate(wurl.c_str());
++    }
+     return {};
+   }
+ 
+   noresult eval_impl(const std::string &js) override {
+     // TODO: Skip if no content has begun loading yet. Can't check with
+     //       ICoreWebView2::get_Source because it returns "about:blank".
++    if (!m_webview) {
++      return {};
++    }
+     auto wjs = widen_string(js);
+-    m_webview->ExecuteScript(wjs.c_str(), nullptr);
++    if (tinyjs_retry_after(m_webview->ExecuteScript(wjs.c_str(), nullptr))) {
++      m_webview->ExecuteScript(wjs.c_str(), nullptr);
++    }
+     return {};
+   }
+ 
+   noresult set_html_impl(const std::string &html) override {
+-    m_webview->NavigateToString(widen_string(html).c_str());
++    if (!m_webview) {
++      return {};
++    }
++    auto whtml = widen_string(html);
++    if (tinyjs_retry_after(m_webview->NavigateToString(whtml.c_str()))) {
++      m_webview->NavigateToString(whtml.c_str());
++    }
+     return {};
+   }
++  // end tinyjs patch
+ 
+   user_script add_user_script_impl(const std::string &js) override {
+     auto wjs = widen_string(js);
+     std::wstring script_id;
++    if (!m_webview) {
++      // tinyjs patch: no webview right now (a recovery that failed, or one
++      // under way). Kept in the list; tinyjs_recreate() adds it for real.
++      return user_script{
++          js, user_script::impl_ptr{new user_script::impl{script_id, wjs},
++                                    [](user_script::impl *p) { delete p; }}};
++    }
+     bool done{};
+     webview2_user_script_added_handler handler{[&](HRESULT res, LPCWSTR id) {
+       if (SUCCEEDED(res)) {
+@@ -699,6 +793,9 @@ protected:
+ 
+   void
+   remove_all_user_scripts_impl(const std::list<user_script> &scripts) override {
++    if (!m_webview) {
++      return; // tinyjs patch: see add_user_script_impl
++    }
+     for (const auto &script : scripts) {
+       const auto &id = script.get_impl().get_id();
+       m_webview->RemoveScriptToExecuteOnDocumentCreated(id.c_str());
+@@ -941,6 +1038,8 @@ private:
+   void window_settings(bool debug) {
+     auto cb =
+         std::bind(&win32_edge_engine::on_message, this, std::placeholders::_1);
++    m_debug = debug;  // tinyjs patch: kept for tinyjs_recreate()
++    m_msg_cb = cb;
+     embed(m_widget, debug, cb).ensure_ok();
+   }
+ 
+@@ -954,20 +1053,42 @@ private:
+     return {};
+   }
+   noresult embed(HWND wnd, bool debug, msg_cb_t cb) {
++    // tinyjs patch: the environment/controller half is create_webview(), so
++    // tinyjs_recreate() can run it again without re-adding these scripts.
++    auto res = create_webview(wnd, debug, cb);
++    if (!res.ok()) {
++      return res;
++    }
++    // tinyjs patch: capture postMessage in a document-start script — a
++    // page-level `function chrome() {}` overwrites window.chrome (seen in
++    // the wild), and the bind template re-evaluates its post expression on
++    // EVERY call, so a lazy chrome.webview read breaks all binds afterwards.
++    add_user_script("window.__tinyjsPost = "
++                    "window.chrome.webview.postMessage.bind("
++                    "window.chrome.webview);");
++    add_init_script("function(message) {\n\
++  return window.__tinyjsPost(message);\n\
++}");
++    resize_webview();
++    m_controller->put_IsVisible(TRUE);
++    ShowWindow(m_widget, SW_SHOW);
++    UpdateWindow(m_widget);
++    if (owns_window()) {
++      focus_webview();
++    }
++    return {};
++  }
++
++  noresult create_webview(HWND wnd, bool debug, msg_cb_t cb) {
+     std::atomic_flag flag = ATOMIC_FLAG_INIT;
+     flag.test_and_set();
+ 
+-    wchar_t currentExePath[MAX_PATH];
+-    GetModuleFileNameW(nullptr, currentExePath, MAX_PATH);
+-    wchar_t *currentExeName = PathFindFileNameW(currentExePath);
+-
+-    wchar_t dataPath[MAX_PATH];
+-    if (!SUCCEEDED(
+-            SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, dataPath))) {
+-      return error_info{WEBVIEW_ERROR_UNSPECIFIED, "SHGetFolderPathW failed"};
+-    }
++    // tinyjs patch: the fallback is data\WebView2 beside the exe, never
++    // %APPDATA%\<exe name> (stock) — nothing goes under AppData\Roaming.
+     wchar_t userDataFolder[MAX_PATH];
+-    PathCombineW(userDataFolder, dataPath, currentExeName);
++    if (!tinyjs_exe_data_dir(userDataFolder)) {
++      return error_info{WEBVIEW_ERROR_UNSPECIFIED, "no WebView2 data folder"};
++    }
+     // tinyjs patch: a per-app profile. Stock keys it on the exe name, and
+     // every tinyjs app's window belongs to launcher.exe — so all of them
+     // shared one profile: localStorage (file:// is one origin under
+@@ -1035,23 +1156,6 @@ private:
+       return error_info{WEBVIEW_ERROR_UNSPECIFIED,
+                         "settings (dev tools / status bar) failed"};
+     }
+-    // tinyjs patch: capture postMessage in a document-start script — a
+-    // page-level `function chrome() {}` overwrites window.chrome (seen in
+-    // the wild), and the bind template re-evaluates its post expression on
+-    // EVERY call, so a lazy chrome.webview read breaks all binds afterwards.
+-    add_user_script("window.__tinyjsPost = "
+-                    "window.chrome.webview.postMessage.bind("
+-                    "window.chrome.webview);");
+-    add_init_script("function(message) {\n\
+-  return window.__tinyjsPost(message);\n\
+-}");
+-    resize_webview();
+-    m_controller->put_IsVisible(TRUE);
+-    ShowWindow(m_widget, SW_SHOW);
+-    UpdateWindow(m_widget);
+-    if (owns_window()) {
+-      focus_webview();
+-    }
+     return {};
+   }
+ 
+@@ -1146,6 +1250,8 @@ private:
+   mswebview2::loader m_webview2_loader;
+   int m_dpi{};
+   bool m_is_window_shown{};
++  bool m_debug{};    // tinyjs patch: what window_settings() embedded with,
++  msg_cb_t m_msg_cb; // for tinyjs_recreate()
+ };
+ 
+ } // namespace detail
+diff --git a/native/include/webview/detail/engine_base.hh b/native/include/webview/detail/engine_base.hh
+index 01c8d29..e2e623d 100644
+--- a/native/include/webview/detail/engine_base.hh
++++ b/native/include/webview/detail/engine_base.hh
+@@ -194,6 +194,17 @@ protected:
+     return old_script_ptr;
+   }
+ 
++  // tinyjs patch: put every document-start script back, in order, on a
++  // backend that has just made a new webview (win32_edge's tinyjs_recreate
++  // after the WebView2 browser process died). The list entries stay where
++  // they are, so m_bind_script keeps pointing at the bind script.
++  void readd_all_user_scripts() {
++    for (auto &script : m_user_scripts) {
++      script = add_user_script_impl(script.get_code());
++    }
++  }
++  // end tinyjs patch
++
+   void replace_bind_script() {
+     if (m_bind_script) {
+       m_bind_script = replace_user_script(*m_bind_script, create_bind_script());
+diff --git a/native/launcher-win.cc b/native/launcher-win.cc
+index 65e55fb..ccd8e6c 100644
+--- a/native/launcher-win.cc
++++ b/native/launcher-win.cc
+@@ -251,6 +251,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
+ static void route_ret(webview_t w, const std::string &composite, int status,
+                       const std::string &json);
+ static void secwin_eval(const std::string &id, const std::string &js);
++// WebView2 browser-process recovery (defined before run()): true if a new
++// main webview exists afterwards. recovery_schedule posts it instead, for
++// callers that may be inside a WebView2 event or completion handler.
++static bool recover_browser(const char *why);
++static void recovery_schedule(const char *why);
+ // A closed window's pending NAV re-issue state (#32), defined with NAVQ/NAVR.
+ static void nav_forget_window(const std::string &id);
+ // '' / "main" = the main webview; otherwise that secondary window's, so
+@@ -1738,6 +1743,11 @@ static LnkInfo read_shortcut(const std::wstring &lnk) {
+ 
+ static void create_start_menu_shortcut(const std::wstring &aumid,
+                                        const std::wstring &name) {
++  // A portable copy writes nothing under %APPDATA%, and the Start Menu is
++  // there. Its toasts still carry the AUMID (SetCurrentProcessExplicit...);
++  // without a shortcut Windows may not show them, which is the price.
++  if (is_portable())
++    return;
+   wchar_t appdata[MAX_PATH];
+   if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata)))
+     return;
+@@ -2259,6 +2269,10 @@ static std::string run_file_dialog(const std::string &op,
+     opts |= FOS_PICKFOLDERS;
+   if (op == "openmulti")
+     opts |= FOS_ALLOWMULTISELECT;
++  // Windows adds each pick to Recent (%APPDATA%\Microsoft\Windows\Recent)
++  // unless told not to; a portable copy leaves no such trace.
++  if (is_portable())
++    opts |= FOS_DONTADDTORECENT;
+   dlg->SetOptions(opts);
+   // types: comma-separated extensions from the bridge (pre-normalized). One
+   // combined filter plus an explicit "All files" — a lone filter would
+@@ -7456,7 +7470,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
+                    (status == 0 ? "true" : "false") + "," +
+                    json_escape(json) + ")";
+   if (winid == "main") {
+-    if (g_wv2) g_wv2->ExecuteScript(widen(js).c_str(), nullptr);
++    // A gone browser process took the page that made the call with it; the
++    // recovery reloads it, so there is nothing to resolve afterwards. Posted:
++    // this can run inside an ExecuteScript completion handler.
++    if (g_wv2 &&
++        g_wv2->ExecuteScript(widen(js).c_str(), nullptr) == RPC_E_DISCONNECTED)
++      recovery_schedule("RPC_E_DISCONNECTED");
+   } else {
+     secwin_eval(winid, js);
+   }
+@@ -7938,7 +7957,8 @@ static bool g_env_creating = false;
+ static unsigned g_env_attempts = 0;
+ 
+ // embed()'s user data folder (see the tinyjs patch in win32_edge.hh): the
+-// bridge's TINYJS_WEBVIEW2_DATA, else stock's %APPDATA%\<exe name>.
++// bridge's TINYJS_WEBVIEW2_DATA, else data\WebView2 beside the launcher —
++// never %APPDATA% (patched: self-contained; stock used %APPDATA%\<exe>).
+ static std::wstring webview2_data_dir() {
+   wchar_t own[MAX_PATH];
+   DWORD n = GetEnvironmentVariableW(L"TINYJS_WEBVIEW2_DATA", own, MAX_PATH);
+@@ -7946,11 +7966,9 @@ static std::wstring webview2_data_dir() {
+     SHCreateDirectoryExW(nullptr, own, nullptr);
+     return own;
+   }
+-  wchar_t exe[MAX_PATH], data[MAX_PATH], dir[MAX_PATH];
+-  GetModuleFileNameW(nullptr, exe, MAX_PATH);
+-  if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, data)))
++  wchar_t dir[MAX_PATH];
++  if (!webview::detail::tinyjs_exe_data_dir(dir))
+     return L"";
+-  PathCombineW(dir, data, PathFindFileNameW(exe));
+   return dir;
+ }
+ 
+@@ -8925,23 +8943,105 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
+ // while a page is hung and may come back, so it isn't one either. After
+ // BROWSER_PROCESS_EXITED every window is dead and Reload can't help — the
+ // app has to restart; docs/docs/backend.md#crash says so.
++//
++// -- WebView2 process failure and recovery -----------------------------------
++// The browser process can go away under a running app — a crash, or killed
++// from outside. Every controller on its environment is then closed (calls on
++// the old ICoreWebView2 return RPC_E_DISCONNECTED) and has to be made again;
++// nothing comes back by itself. Both ICoreWebView2::ProcessFailed
++// (BROWSER_PROCESS_EXITED, once per webview) and the environment's
++// BrowserProcessExited (FAILED) report it, in no set order, so both only
++// SCHEDULE one recovery: recover_browser() rebuilds main in place
++// (tinyjs_recreate + main_wv_wire) and each named window from its
++// SecCtrlHandler, then reloads what each was showing. It is not done inside
++// the event handler — WebView2 asks for no message loop there, and the
++// rebuild runs one. A browser process that dies again within
++// RECOVER_WINDOW_MS of a recovery is left dead (no crash loop); the 'crash'
++// nav events still go out, so the app can say so.
++//
++// A renderer that exits (RENDER_PROCESS_EXITED) takes only its page: the
++// webview is fine, and a Reload() starts a new renderer. Same once-per-window
++// budget. Unresponsive renderers, frame-only renderers, GPU and utility
++// processes are reported and left alone (GPU and utility restart on their
++// own). The 'crash' event's error says which, and ends "(recovering)" or
++// "(reloading)" when tinyjs is dealing with it, so an app need not.
++static const ULONGLONG RECOVER_WINDOW_MS = 60000;
++static void render_reload_schedule(const std::string &winid);
++static bool render_reload_allowed(const std::string &winid);
++static bool browser_recovery_allowed();
++
++static std::string proc_failed_name(COREWEBVIEW2_PROCESS_FAILED_KIND k) {
++  switch (k) {
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED:
++    return "browser process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED:
++    return "render process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE:
++    return "render process unresponsive";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED:
++    return "frame render process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_UTILITY_PROCESS_EXITED:
++    return "utility process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_SANDBOX_HELPER_PROCESS_EXITED:
++    return "sandbox helper process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED:
++    return "gpu process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_PLUGIN_PROCESS_EXITED:
++    return "ppapi plugin process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_PPAPI_BROKER_PROCESS_EXITED:
++    return "ppapi broker process exited";
++  case COREWEBVIEW2_PROCESS_FAILED_KIND_UNKNOWN_PROCESS_EXITED:
++    return "unknown process exited";
++  }
++  return "process failed";
++}
++
++// The webview a window has now: a ProcessFailed from one already replaced (a
++// late event from the dead browser process) is stale.
++static ICoreWebView2 *current_wv(const std::string &winid) {
++  return winid == "main" ? g_wv2 : wv2_for_id(winid);
++}
++
+ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
+   TINY_COM_BOILERPLATE(ICoreWebView2ProcessFailedEventHandler)
+   std::string winid;
+   HRESULT STDMETHODCALLTYPE
+   Invoke(ICoreWebView2 *sender, ICoreWebView2ProcessFailedEventArgs *args) override {
+-    COREWEBVIEW2_PROCESS_FAILED_KIND kind;
++    COREWEBVIEW2_PROCESS_FAILED_KIND kind =
++        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+     if (args && SUCCEEDED(args->get_ProcessFailedKind(&kind)) &&
+         kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED &&
+         kind != COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
+       return S_OK;
+-    LPWSTR s = nullptr;
++    bool stale = sender != current_wv(winid);
+     std::string url;
+-    if (SUCCEEDED(sender->get_Source(&s)) && s) {
++    LPWSTR s = nullptr;
++    // A dead browser process can't say what the page was: fall back to what
++    // this window last started loading (else nav_url_visible drops the event).
++    if (sender && SUCCEEDED(sender->get_Source(&s)) && s) {
+       url = narrow(s);
+       CoTaskMemFree(s);
+     }
+-    nav_event(winid, "crash", url);
++    if (url.empty() || url == "about:blank") {
++      auto lu = g_nav_last_url.find(winid);
++      if (lu != g_nav_last_url.end())
++        url = lu->second;
++    }
++    std::string err = proc_failed_name(kind);
++    bool browser = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
++    bool render = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED;
++    if (!stale && browser && browser_recovery_allowed())
++      err += " (recovering)";
++    else if (!stale && render && render_reload_allowed(winid))
++      err += " (reloading)";
++    if (!stale)
++      nav_event(winid, "crash", url, err);
++    if (stale)
++      return S_OK;
++    if (browser)
++      recovery_schedule("ProcessFailed");
++    else if (render)
++      render_reload_schedule(winid);
+     return S_OK;
+   }
+ };
+@@ -8957,13 +9057,25 @@ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
+ static ICoreWebView2Environment5 *g_exit_env = nullptr;
+ static EventRegistrationToken g_exit_tok{};
+ 
++// The browser process for g_env is gone: at quit (NORMAL, after every
++// controller closed; webviews_wait_exit waits for this) or mid-session
++// (FAILED: recover, see above). An environment a recovery already replaced
++// is stale.
+ struct BrowserExitedHandler
+     : public ICoreWebView2BrowserProcessExitedEventHandler {
+   TINY_COM_BOILERPLATE(ICoreWebView2BrowserProcessExitedEventHandler)
+   HRESULT STDMETHODCALLTYPE
+-  Invoke(ICoreWebView2Environment *,
+-         ICoreWebView2BrowserProcessExitedEventArgs *) override {
++  Invoke(ICoreWebView2Environment *sender,
++         ICoreWebView2BrowserProcessExitedEventArgs *args) override {
++    if (sender && g_env && sender != g_env)
++      return S_OK;
+     g_browser_exited = true;
++    COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND kind =
++        COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_NORMAL;
++    if (args)
++      args->get_BrowserProcessExitKind(&kind);
++    if (kind == COREWEBVIEW2_BROWSER_PROCESS_EXIT_KIND_FAILED)
++      recovery_schedule("BrowserProcessExited");
+     return S_OK;
+   }
+ };
+@@ -9040,6 +9152,18 @@ static void webviews_wait_exit(DWORD ms) {
+   g_exit_env = nullptr;
+ }
+ 
++// After a recovery: the old environment is dead. Stop listening on it and
++// listen on the new one (g_env, already replaced by the caller).
++static void rewatch_browser_exit() {
++  if (g_exit_env) {
++    g_exit_env->remove_BrowserProcessExited(g_exit_tok);
++    g_exit_env->Release();
++    g_exit_env = nullptr;
++  }
++  g_browser_exited = false;
++  watch_browser_exit();
++}
++
+ // popup windows adopt the page's own title once it has one (macOS twin:
+ // didFinishNavigation's popup branch)
+ struct PopupTitleHandler
+@@ -10200,9 +10324,11 @@ static void do_title_win(webview_t, void *arg) {
+ }
+ 
+ static void do_reload(webview_t w, void *) {
+-  if (g_wv2)
+-    g_wv2->Reload();
+-  else if (w)
++  if (g_wv2) {
++    // Browser process gone: the recovery reloads the page itself.
++    if (g_wv2->Reload() == RPC_E_DISCONNECTED)
++      recover_browser("RPC_E_DISCONNECTED");
++  } else if (w)
+     webview_eval(w, "location.reload()");
+   else // windowless: app.reload() means the named windows that are open
+     for (auto &kv : g_windows)
+@@ -11894,6 +12020,206 @@ static void ensure_start_menu_shortcut() {
+   }
+ }
+ 
++// -- WebView2 recovery (see the process-failure section) ----------------------
++
++// Everything the main ICoreWebView2 needs once the engine has made it: at
++// startup, and again on the new one after a recovery. first=false skips what
++// belongs to the window or the process rather than the webview — the OLE drop
++// target (already registered on g_hwnd), the browser-policy env, the test
++// auto-dialog thread. The engine replays the document-start scripts
++// (webview_init) itself, DROP_FORWARD_JS included.
++static void main_wv_wire(bool first) {
++  g_ctrl = (ICoreWebView2Controller *)webview_get_native_handle(
++      g_w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
++  if (g_ctrl)
++    g_ctrl->get_CoreWebView2(&g_wv2);
++  if (g_wv2) {
++    SecMsgHandler *mh = new SecMsgHandler;
++    mh->winid = "main";
++    EventRegistrationToken mtok;
++    g_wv2->add_WebMessageReceived(mh, &mtok);
++    mh->Release();
++  }
++  apply_webview_policy(g_wv2);
++  if (g_debug_open && g_wv2)
++    g_wv2->OpenDevToolsWindow();
++  // Browser affordances for wrapped sites: the handlers must be registered
++  // BEFORE the first navigation.
++  if (first)
++    read_browser_policy_env();
++  install_browser_affordances(g_wv2, "main");
++  if (first)
++    autodlg_arm();
++  install_ctx_handler();
++  if (first) {
++    install_drop_target();
++  } else if (g_wv2) {
++    EventRegistrationToken tok;
++    g_wv2->add_WebMessageReceived(new DropMsgHandler(), &tok);
++  }
++  install_accel_handler();
++  install_unc_handler();
++  // Main's environment, while its webview is alive to hand it over: named
++  // windows share it, the quit wait listens on it, and so does the recovery
++  // (watch_browser_exit).
++  if (g_wv2 && !g_env) {
++    ICoreWebView2_2 *wv22 = nullptr;
++    if (SUCCEEDED(g_wv2->QueryInterface(IID_ICoreWebView2_2, (void **)&wv22)) &&
++        wv22) {
++      wv22->get_Environment(&g_env);
++      wv22->Release();
++    }
++  }
++  if (first)
++    watch_browser_exit();
++  else
++    rewatch_browser_exit();
++}
++
++static bool g_recovering = false;
++static bool g_recover_queued = false;
++static ULONGLONG g_recovered_at = 0;
++static std::map<std::string, ULONGLONG> g_render_reload_at;
++
++static bool browser_recovery_allowed() {
++  return !g_stopping &&
++         (!g_recovered_at || GetTickCount64() - g_recovered_at >= RECOVER_WINDOW_MS);
++}
++
++static bool render_reload_allowed(const std::string &winid) {
++  auto it = g_render_reload_at.find(winid);
++  return !g_stopping && (it == g_render_reload_at.end() ||
++                         GetTickCount64() - it->second >= RECOVER_WINDOW_MS);
++}
++
++// Rebuild every webview after the browser process has gone. UI thread, never
++// from inside a WebView2 event handler. Returns true if main has a new webview
++// (or there is no main window), so a call that failed with
++// RPC_E_DISCONNECTED can be made once more.
++static bool recover_browser(const char *why) {
++  if (g_recovering || g_stopping)
++    return false;
++  if (!browser_recovery_allowed()) {
++    std::fprintf(stderr,
++                 "launcher: WebView2 browser process lost again within %us of "
++                 "a recovery (%s); not recreating\n",
++                 (unsigned)(RECOVER_WINDOW_MS / 1000), why);
++    return false;
++  }
++  g_recovering = true;
++  g_recovered_at = GetTickCount64();
++  std::fprintf(stderr,
++               "launcher: WebView2 browser process lost (%s); recreating the "
++               "webviews\n", why);
++  // The environment died with its browser process. The next one comes from
++  // the new main webview (main_wv_wire) or, windowless, from
++  // create_sec_controller (EnvCreatedHandler re-watches it).
++  if (g_env) {
++    g_env->Release();
++    g_env = nullptr;
++  }
++  if (g_exit_env) {
++    g_exit_env->remove_BrowserProcessExited(g_exit_tok);
++    g_exit_env->Release();
++    g_exit_env = nullptr;
++  }
++  g_browser_exited = false;
++
++  // Named windows: drop the dead controllers now, make new ones after main
++  // (they go on main's new environment).
++  std::vector<std::string> secs;
++  for (auto &kv : g_windows) {
++    TinyWin *tw = kv.second;
++    if (!tw->ctrl && !tw->wv)
++      continue;
++    secs.push_back(kv.first);
++    if (tw->wv) {
++      g_wv_winid.erase(tw->wv);
++      tw->wv->Release();
++      tw->wv = nullptr;
++    }
++    if (tw->ctrl) {
++      tw->ctrl->Close();
++      tw->ctrl->Release();
++      tw->ctrl = nullptr;
++    }
++  }
++
++  bool ok = true;
++  if (g_w) {
++    if (g_wv2) {
++      g_wv_winid.erase(g_wv2);
++      g_wv2->Release();
++      g_wv2 = nullptr;
++    }
++    g_ctrl = nullptr; // the engine's; tinyjs_recreate closes it
++    ok = webview::detail::cast_to_webview(g_w)->tinyjs_recreate();
++    if (ok) {
++      main_wv_wire(false);
++      g_wv_visible.erase(g_hwnd); // a new controller: re-tell it (minimized?)
++      wv_sync_visible(g_hwnd, g_ctrl);
++      if (g_ctrl)
++        g_ctrl->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
++      apply_user_agent(g_wv2);
++      auto lu = g_nav_last_url.find("main");
++      std::string url = lu != g_nav_last_url.end() && !lu->second.empty()
++                            ? lu->second
++                            : (g_target_is_url ? g_target : page_url_for(g_target));
++      if (g_wv2)
++        g_wv2->Navigate(widen(url).c_str());
++    } else {
++      std::fprintf(stderr, "launcher: could not recreate the main webview\n");
++    }
++  }
++
++  for (auto &id : secs) {
++    TinyWin *tw = win_for_id(id);
++    if (!tw)
++      continue;
++    auto lu = g_nav_last_url.find(id);
++    if (lu != g_nav_last_url.end() && !lu->second.empty())
++      tw->url = lu->second;
++    SecCtrlHandler *ch = new SecCtrlHandler();
++    ch->winid = id;
++    ch->transparent = tw->transparent;
++    ch->frameless = tw->frameless;
++    create_sec_controller(tw->hwnd, ch);
++    ch->Release();
++  }
++  g_recovering = false;
++  return ok;
++}
++
++static void do_recover(webview_t, void *arg) {
++  g_recover_queued = false;
++  recover_browser(static_cast<const char *>(arg));
++}
++
++static void recovery_schedule(const char *why) {
++  if (g_recover_queued || g_recovering || g_stopping)
++    return;
++  g_recover_queued = true;
++  tiny_dispatch(do_recover, const_cast<char *>(why)); // why: a literal
++}
++
++static void do_render_reload(webview_t, void *arg) {
++  std::string *id = static_cast<std::string *>(arg);
++  ICoreWebView2 *wv = current_wv(*id);
++  if (wv && wv->Reload() == RPC_E_DISCONNECTED)
++    recover_browser("RPC_E_DISCONNECTED"); // the recovery reloads it
++  delete id;
++}
++
++static void render_reload_schedule(const std::string &winid) {
++  if (!render_reload_allowed(winid))
++    return; // died again right after a reload: the 'crash' event is the app's
++  g_render_reload_at[winid] = GetTickCount64();
++  tiny_dispatch(do_render_reload, new std::string(winid));
++}
++
++// The engine's hook for a navigate/eval/set_html that met RPC_E_DISCONNECTED.
++static bool on_wv_disconnected() { return recover_browser("RPC_E_DISCONNECTED"); }
++
+ // "mainWindow": false. No webview library instance, no main window, no
+ // WebView2 environment yet (the first named window creates it, see
+ // create_sec_controller) — just a hidden host window for the tray, hotkeys,
+@@ -12146,41 +12472,11 @@ static int run(int argc, char **argv) {
+   }
+ 
+   // Stash the controller + ICoreWebView2 for Reload()/settings/context-menu
+-  // interception/drag-drop/accelerators.
+-  g_ctrl = (ICoreWebView2Controller *)webview_get_native_handle(
+-      g_w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
+-  if (g_ctrl)
+-    g_ctrl->get_CoreWebView2(&g_wv2);
+-  // Main's environment, while its webview is alive to hand it over: named
+-  // windows share it, and the quit wait listens on it (watch_browser_exit).
+-  if (g_wv2 && !g_env) {
+-    ICoreWebView2_2 *wv22 = nullptr;
+-    if (SUCCEEDED(g_wv2->QueryInterface(IID_ICoreWebView2_2, (void **)&wv22)) &&
+-        wv22) {
+-      wv22->get_Environment(&g_env);
+-      wv22->Release();
+-    }
+-  }
+-  watch_browser_exit();
+-  if (g_wv2) {
+-    SecMsgHandler *mh = new SecMsgHandler;
+-    mh->winid = "main";
+-    EventRegistrationToken mtok;
+-    g_wv2->add_WebMessageReceived(mh, &mtok);
+-    mh->Release();
+-  }
+-  apply_webview_policy(g_wv2);
+-  if (g_debug_open && g_wv2)
+-    g_wv2->OpenDevToolsWindow();
+-  // Browser affordances for wrapped sites: the handlers must be registered
+-  // BEFORE the first navigation below.
+-  read_browser_policy_env();
+-  install_browser_affordances(g_wv2, "main");
+-  autodlg_arm();
+-  install_ctx_handler();
+-  install_drop_target();
+-  install_accel_handler();
+-  install_unc_handler();
++  // interception/drag-drop/accelerators, and wire them (again after a
++  // browser-process recovery: see main_wv_wire).
++  main_wv_wire(true);
++  webview::detail::cast_to_webview(g_w)->tinyjs_on_disconnected =
++      on_wv_disconnected;
+   // Give the page the keyboard from the start, the way a mac window's webview
+   // is first responder the moment it opens. Without it document.hasFocus() is
+   // false until the first click in the page — and an app that gates on it
+@@ -12328,6 +12624,16 @@ static int run(int argc, char **argv) {
+   ExitProcess(0);
+ }
+ 
++// `launcher.exe --fatal <title> <text>`: a message box and exit 1. The bridge
++// uses it when it refuses to start (a portable copy whose data folder can't be
++// used), since a built app has no console to print to.
++static int fatal_box(int argc, LPWSTR *wargv) {
++  const wchar_t *title = argc > 2 ? wargv[2] : L"tinyjs";
++  const wchar_t *text = argc > 3 ? wargv[3] : L"Can't start.";
++  MessageBoxW(nullptr, text, title, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
++  return 1;
++}
++
+ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+   int argc = 0;
+@@ -12338,5 +12644,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+     args.push_back(narrow(wargv[i]));
+   for (auto &a : args)
+     argv.push_back(&a[0]);
++  if (argc >= 2 && wcscmp(wargv[1], L"--fatal") == 0)
++    return fatal_box(argc, wargv); // wide: the text may be any language
+   return run(argc, argv.data());
+ }
+diff --git a/runtime/bridge.js b/runtime/bridge.js
+index f03248c..68db8f6 100644
+--- a/runtime/bridge.js
++++ b/runtime/bridge.js
+@@ -1598,13 +1598,26 @@ async function makePrivateLinux(bundle, dir) {
+ export async function portableDataDir(bundle, portable, {
+   secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
+   beside = IS_LINUX, title = 'tinyjs',
++  // Patched (self-contained Windows apps): make the folder if it isn't there,
++  // and report why it can't be used through onRefuse instead of quietly
++  // falling back to %APPDATA%.
++  create = false, onRefuse = null,
+ } = {}) {
+   if (!bundle || !portable) return null;
+   let base = bundle.replace(/\\/g, '/').replace(/\/+$/, '');
+   if (beside) base = base.replace(/\/[^/]*$/, '') || '/';
+   const name = portable === true ? (beside ? title + ' Data' : 'data') : String(portable).replace(/\\/g, '/');
+   const dir = (base === '/' ? '' : base) + '/' + name;
+-  try { if (!(await tjs.stat(dir)).isDirectory) return null; } catch { return null; }
++  if (create) await tjs.makeDir(dir, { recursive: true }).catch(() => {});
++  try {
++    if (!(await tjs.stat(dir)).isDirectory) {
++      onRefuse?.(dir, 'not a folder');
++      return null;
++    }
++  } catch (e) {
++    onRefuse?.(dir, e?.message ?? String(e));
++    return null;
++  }
+   // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
+   // would fall back to the profile every tinyjs app shares.
+   let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
+@@ -1618,10 +1631,54 @@ export async function portableDataDir(bundle, portable, {
+     } catch (e) { why = e?.message ?? String(e); }
+   }
+   if (!why) return dir;
++  if (onRefuse) {
++    onRefuse(dir, why);
++    return null;
++  }
+   console.log(`tinyjs: "portable" can't use ${dir} (${why}); using ${IS_WIN ? '%APPDATA%' : 'the usual folder'} instead`);
+   return null;
+ }
+ 
++// Patched: on Windows a "portable" app is self-contained — its data lives in
++// the app's folder (built) or the project's (dev), made if missing, and
++// nothing goes under %APPDATA%. A folder that can't be used stops the app
++// with the reason, rather than falling back to AppData\Roaming.
++async function windowsPortableDir({ built, bp, portable, title }) {
++  let refused = null;
++  const onRefuse = (dir, why) => { refused = { dir, why }; };
++  let dir = null;
++  if (built) {
++    dir = await portableDataDir(bp, portable, { title, create: true, onRefuse });
++  } else {
++    // Dev: TINYJS_PORTABLE_DIR, else <project>/data (or the folder named in
++    // "portable"). No privacy/write checks beyond the probe: it's the
++    // developer's own checkout.
++    const name = portable === true ? 'data' : String(portable).replace(/\\/g, '/');
++    dir = (tjs.env.TINYJS_PORTABLE_DIR || tjs.cwd + '/' + name).replace(/\\/g, '/');
++    await tjs.makeDir(dir, { recursive: true }).catch(() => {});
++    try {
++      const probe = dir + '/.write-test-' + crypto.randomUUID();
++      await tjs.writeFile(probe, new Uint8Array(0));
++      await tjs.remove(probe);
++    } catch (e) { refused = { dir, why: e?.message ?? String(e) }; dir = null; }
++  }
++  if (dir) return dir;
++  const r = refused ?? { dir: '(none)', why: 'unknown' };
++  const text = `${title} keeps all of its data in its own folder and writes nothing to ` +
++    `AppData\\Roaming, but it can't use\n\n${r.dir.replace(/\//g, '\\')}\n\n(${r.why}).\n\n` +
++    `Move ${title} to a folder you can write to, such as one in Documents or on a USB stick, and start it again.`;
++  console.log('tinyjs: ' + text.replace(/\n+/g, ' '));
++  if (built) {
++    try {
++      const p = tjs.spawn([bp.replace(/\//g, '\\').replace(/\\+$/, '') + '\\launcher.exe', '--fatal', title, text],
++                          { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' });
++      await p.wait();
++    } catch {}
++  }
++  tjs.exit(1);
++  return null;
++}
++
+ // A portable copy's part of the single-instance name: it and an installed copy
+ // (or two portable ones) hold different data, so they're different instances.
+ export async function portableInstance(dir) {
+@@ -1856,7 +1913,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+   // exe is the shared tjs runtime), so it keeps the usual place. A packaged
+   // .app's launcher drops inherited TINYJS_* before setting this one.
+   portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
+-    : (IS_WIN || IS_LINUX) && built ? await portableDataDir(bp, portable, { title }) : null;
++    : IS_WIN && portable ? await windowsPortableDir({ built, bp, portable, title })
++    : IS_LINUX && built ? await portableDataDir(bp, portable, { title }) : null;
+   const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
+   let proc = null;
+   let readable, writable;
+-- 
+2.56.0.windows.4
+

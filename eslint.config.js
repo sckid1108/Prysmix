@@ -16,8 +16,12 @@ export default tseslint.config(
       '.tenuvah',
       'design',
       'tools',
+      // Dev runs' data folder (store, WebView2 profile): see .gitignore.
+      'data',
+      // dist/data, kept here while npm run app rebuilds dist (scripts/tinyjs.js).
+      '.prysmix-data-keep',
       '.build',
-      // tinyjs v0.82.0's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
+      // tinyjs v0.83.1's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
       'docs/tinyjs',
     ],
   },

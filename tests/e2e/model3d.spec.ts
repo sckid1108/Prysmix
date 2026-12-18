@@ -201,7 +201,7 @@ test.describe('3D meshes', () => {
     expectFramed(await settled(page), 'references.gltf');
     // The model is there, in its plain clay: no pixel has a texture's colour.
     expect(await redderThanClay(page), 'pixels only a texture gives').toBe(0);
-    const reads = (await readTinyCalls(page)).backend.filter((call) => call.startsWith('readFileBytes') || call.startsWith('fileSize'));
+    const reads = (await readTinyCalls(page)).backend.filter((call) => /^(readFileBytes|fileSize|readSiblingBytes|siblingSize) /.test(call));
     // The one reference that's allowed was looked for; of the others, no path was asked for at all.
     const asked = new Set(reads.map((call) => call.slice(call.indexOf(' ') + 1)));
     expect([...asked].sort()).toEqual([fixture('model3d/gone.png'), fixture('model3d/references.gltf')].sort());
@@ -211,8 +211,8 @@ test.describe('3D meshes', () => {
     await open(page, 'vessel.obj');
     const shown = await settled(page);
     const calls = (await readTinyCalls(page)).backend;
-    expect(calls).toContain(`readFileBytes ${fixture('model3d/vessel.mtl')}`);
-    expect(calls).toContain(`readFileBytes ${fixture('model3d/clay.png')}`);
+    expect(calls).toContain(`readSiblingBytes ${fixture('model3d/vessel.mtl')}`);
+    expect(calls).toContain(`readSiblingBytes ${fixture('model3d/clay.png')}`);
     // And it's on the model: most of it wears clay.png's tones, which the plain clay never gives.
     expect(await redderThanClay(page), 'pixels only the texture gives').toBeGreaterThan(shown.count * 0.5);
   });

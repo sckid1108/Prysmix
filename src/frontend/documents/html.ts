@@ -51,6 +51,28 @@ const CSS_COMMENT_OR_STRING = /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\(?:\r\n|[\s\S])|[^"\
 const ABSOLUTE_REFERENCE = /^\s*(?:[a-z][a-z0-9+.-]*:|[\\/])/i;
 /** How deep sheets may import sheets, so a sheet that imports itself ends. */
 const MAX_IMPORT_DEPTH = 4;
+/** The most `@import`s one page's CSS has expanded, however they nest: past this, further imports are dropped. */
+export const MAX_CSS_IMPORTS = 64;
+/** The most characters of imported CSS one page gets in all: past this, further imports are dropped. */
+export const MAX_IMPORTED_CSS = 8 * 1024 * 1024;
+
+/** What one page's imports have used so far, shared by all its style sheets and attributes. */
+export interface CssBudget {
+  imports: number;
+  chars: number;
+}
+
+export const cssBudget = (): CssBudget => ({ imports: 0, chars: 0 });
+
+/** A sheet's reference as compared for cycles: `/` separators, no `.` steps, `..` applied, no case. */
+function sheetKey(ref: string): string {
+  const names: string[] = [];
+  for (const name of ref.replace(/\\/g, '/').split('/')) {
+    if (name === '..') names.pop();
+    else if (name !== '' && name !== '.') names.push(name);
+  }
+  return names.join('/').toLowerCase();
+}
 
 /** What `localizeCss` needs of a PictureLoader. */
 export type StyleLoader = Pick<PictureLoader, 'load' | 'loadStylesheet'>;
@@ -64,7 +86,13 @@ export type StyleLoader = Pick<PictureLoader, 'load' | 'loadStylesheet'>;
  * page ('' for CSS written in the page), because a sheet's references start from its own folder. A
  * reference that climbs above the page's folder is skipped by the loader.
  */
-export async function localizeCss(css: string, folder: string, loader: StyleLoader, depth = 0): Promise<string> {
+export async function localizeCss(
+  css: string,
+  folder: string,
+  loader: StyleLoader,
+  budget: CssBudget = cssBudget(),
+  chain: readonly string[] = []
+): Promise<string> {
   const from = (ref: string): string => (ABSOLUTE_REFERENCE.test(ref) ? ref : `${folder}${ref}`);
 
   // The CSS between imports has its references made local; an import's own, already local CSS is set
@@ -76,7 +104,7 @@ export async function localizeCss(css: string, folder: string, loader: StyleLoad
   for (const rule of source.matchAll(CSS_IMPORT)) {
     parts.push(localizeUrls(source.slice(last, rule.index), from, loader));
     const ref = rule[1] ?? rule[2] ?? rule[3] ?? rule[4] ?? rule[5] ?? '';
-    parts.push(importedCss(from(ref), (rule[6] ?? '').trim(), loader, depth));
+    parts.push(importedCss(from(ref), (rule[6] ?? '').trim(), loader, budget, chain));
     last = rule.index + rule[0].length;
   }
   parts.push(localizeUrls(source.slice(last), from, loader));
@@ -97,13 +125,23 @@ function cssString(text: string): string {
   return text.replace(/[\\"\r\n\f]/g, (char) => (char === '\\' || char === '"' ? `\\${char}` : `\\${char.charCodeAt(0).toString(16)} `));
 }
 
-/** The CSS of a style sheet imported at `ref` (from the page's folder), or nothing if it is skipped or too deep. */
-async function importedCss(ref: string, after: string, loader: StyleLoader, depth: number): Promise<string> {
+/**
+ * The CSS of a style sheet imported at `ref` (from the page's folder), or nothing if it is
+ * skipped, too deep, imports itself on the way (`chain`, the sheets importing it), or the
+ * page's imports are past MAX_CSS_IMPORTS or MAX_IMPORTED_CSS. A sheet imported twice in
+ * separate branches is expanded each time, as a browser would.
+ */
+async function importedCss(ref: string, after: string, loader: StyleLoader, budget: CssBudget, chain: readonly string[]): Promise<string> {
   // Layers and conditions are not carried over: such an import is dropped, never loaded unconditionally.
-  if (depth >= MAX_IMPORT_DEPTH || /^(?:layer|supports)\b/i.test(after)) return '';
+  if (chain.length >= MAX_IMPORT_DEPTH || /^(?:layer|supports)\b/i.test(after)) return '';
+  const key = sheetKey(ref);
+  if (chain.includes(key) || budget.imports >= MAX_CSS_IMPORTS || budget.chars > MAX_IMPORTED_CSS) return '';
+  budget.imports += 1;
   const css = await loader.loadStylesheet(ref);
   if (css === null) return '';
-  const local = await localizeCss(css, ref.replace(/[^\\/]*$/, ''), loader, depth + 1);
+  const local = await localizeCss(css, ref.replace(/[^\\/]*$/, ''), loader, budget, [...chain, key]);
+  budget.chars += local.length;
+  if (budget.chars > MAX_IMPORTED_CSS) return '';
   return after === '' ? local : `@media ${after} {\n${local}\n}`;
 }
 
@@ -113,14 +151,16 @@ async function importedCss(ref: string, after: string, loader: StyleLoader, dept
  * outside the folder or too big is left out. The page's `style` attributes are made local in place.
  */
 export async function localStyles(page: HtmlPage, loader: StyleLoader): Promise<string[]> {
+  // One budget for the whole page: imports in every sheet and attribute count together.
+  const budget = cssBudget();
   const attributes = [page.root, ...page.root.querySelectorAll('[style]')].map(async (element) => {
     const style = element.getAttribute('style');
-    if (style !== null) element.setAttribute('style', await localizeCss(style, '', loader));
+    if (style !== null) element.setAttribute('style', await localizeCss(style, '', loader, budget));
   });
   const sheets = page.styles.map(async (source) => {
-    if (source.kind === 'css') return localizeCss(source.css, '', loader);
+    if (source.kind === 'css') return localizeCss(source.css, '', loader, budget);
     const css = await loader.loadStylesheet(source.href);
-    return css === null ? null : localizeCss(css, source.href.replace(/[^\\/]*$/, ''), loader);
+    return css === null ? null : localizeCss(css, source.href.replace(/[^\\/]*$/, ''), loader, budget);
   });
   const [, ...local] = await Promise.all([Promise.all(attributes), ...sheets]);
   return local.filter((css): css is string => typeof css === 'string');

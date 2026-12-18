@@ -147,6 +147,34 @@ function publish(base: string, remote: string, options: Record<string, unknown> 
   return { code, logs: logs.join('\n'), errors: errors.join('\n') };
 }
 
+/** A commit on GitHub's master by someone else, adding or changing `files`, as an edit in GitHub's web editor would be. */
+function onGitHub(remote: string, files: Record<string, string>): void {
+  const dir = mkdtempSync(join(home, 'web-edit-'));
+  const git = runner(dir);
+  git(['init', '--quiet', '--initial-branch=web-editor']);
+  for (const [key, value] of Object.entries({ 'user.name': 'Someone Else', 'user.email': PUBLIC, 'commit.gpgsign': 'false', 'core.autocrlf': 'false' })) git(['config', key, value]);
+  git(['fetch', '--quiet', bundle(runner(remote), 'master'), 'master:refs/heads/master']);
+  git(['checkout', '--quiet', 'master']);
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), data);
+  }
+  git(['add', '--all']);
+  git(['commit', '--quiet', '-m', 'Edited on GitHub']);
+  runner(remote)(['fetch', '--quiet', bundle(git, 'master'), 'master:refs/heads/master']);
+}
+
+/** Commits `files` to the local project's master, leaving its other uncommitted work as it was. */
+function commitTo(base: string, files: Record<string, string>): void {
+  const git = runner(base);
+  for (const [path, data] of Object.entries(files)) {
+    mkdirSync(dirname(join(base, path)), { recursive: true });
+    writeFileSync(join(base, path), data);
+  }
+  git(['add', '--', ...Object.keys(files)]);
+  git(['commit', '--quiet', '-m', 'more work']);
+}
+
 /** Everything about the local repository that a publish must leave as it was. */
 function state(dir: string): string {
   const git = runner(dir);
@@ -203,6 +231,44 @@ describe('the publish', () => {
     expect(again.code).toBe(0);
     expect(pushes).toEqual([]);
     expect(again.logs).toMatch(/Nothing changed/);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('refuses to undo a file added or edited on GitHub since the last publish, unless told to, and pushes nothing', () => {
+    const base = project();
+    const remote = github();
+    expect(publish(base, remote).code).toBe(0);
+    // On GitHub: a funding file added, and the README edited, by someone else.
+    onGitHub(remote, { '.github/FUNDING.yml': 'github: someone\n', 'README.md': 'edited on GitHub\n' });
+    const tip = text(runner(remote)(['rev-parse', 'master'])).trim();
+    // Locally, master moves on without those changes.
+    commitTo(base, { 'src/new.ts': 'new' });
+
+    const { pushes, push } = recorder();
+    const refused = publish(base, remote, { push });
+    expect(refused.code).toBe(1);
+    expect(pushes).toEqual([]);
+    expect(refused.errors).toContain('.github/FUNDING.yml');
+    expect(refused.errors).toContain('README.md');
+    expect(refused.errors).not.toContain('src/new.ts');
+    expect(text(runner(remote)(['rev-parse', 'master'])).trim()).toBe(tip);
+
+    const forced = publish(base, remote, { push, args: ['--allow-remote-changes'] });
+    expect(forced.code).toBe(0);
+    expect(pushes).toHaveLength(1);
+    expect(forced.logs).toContain('.github/FUNDING.yml');
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('publishes over changes made on GitHub once the local master holds them too', () => {
+    const base = project();
+    const remote = github();
+    expect(publish(base, remote).code).toBe(0);
+    onGitHub(remote, { '.github/FUNDING.yml': 'github: someone\n' });
+    commitTo(base, { '.github/FUNDING.yml': 'github: someone\n', 'src/new.ts': 'new' });
+    const { pushes, push } = recorder();
+    const { code, errors } = publish(base, remote, { push });
+    expect(errors).toBe('');
+    expect(code).toBe(0);
+    expect(pushes).toHaveLength(1);
   }, GIT_TEST_TIMEOUT_MS);
 
   it('with --dry-run prints the commit it would push, and pushes nothing', () => {

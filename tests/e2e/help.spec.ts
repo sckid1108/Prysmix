@@ -133,9 +133,10 @@ test.describe('Make Default popup', () => {
   test('Help > Make Default shows both ways to make Prysmix the default', async ({ page }) => {
     const dialog = await openMakeDefault(page);
     await expect(page.locator('#viewport')).toHaveJSProperty('inert', true);
-    await expect(dialog.locator('h2:visible')).toHaveText(['Choose by file type', 'Start from a file']);
-    await expect(dialog).toContainText('In Windows Settings, open Apps, then Default apps. Choose a file type and select Prysmix.');
-    await expect(dialog).toContainText('Right-click the file and select Open with, then Choose another app. Select Prysmix and click Always.');
+    await expect(dialog.locator('h2:visible')).toHaveText(['Start from a file', 'Choose by file type']);
+    // Prysmix doesn't register itself on Windows: the first time, it is browsed to.
+    await expect(dialog).toContainText("Right-click the file and select Open with, then Choose another app. If Prysmix isn't listed, select Choose an app on your PC and browse to prysmix.exe. Then click Always.");
+    await expect(dialog).toContainText('Once Prysmix has opened a file that way, in Windows Settings, open Apps, then Default apps. Choose a file type and select Prysmix.');
     await expect(dialog).not.toContainText('file manager', { useInnerText: true });
     const button = dialog.getByRole('button', { name: 'Open Default apps settings' });
     await expect(button).toBeFocused();

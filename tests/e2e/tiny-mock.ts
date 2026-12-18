@@ -77,6 +77,8 @@ export interface TinyMockOptions {
   windowCentred?: boolean;
   /** Holds back reading recentFiles from the store until `releaseRecentFiles`. */
   holdRecentFiles?: boolean;
+  /** `store.set` answers false for these keys, as tinyjs does when it can't write the store. */
+  unwritableKeys?: string[];
   /** What `tiny.system.os()` says. Windows, where the project's baselines are taken, unless given. */
   os?: 'macos' | 'windows' | 'linux';
 }
@@ -158,6 +160,17 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
       // The bytes as base64, as the backend sends them: none here, so any range of them is none too.
       readFileBytes: noBytes,
       readFileRange: noBytes,
+      // A file a document refers to, read only inside its folder (the real backend resolves links).
+      siblingSize: (args) => {
+        const status = statusOf(pathOf(args));
+        return status === 'ok' ? (opts.sizes?.[pathOf(args)] ?? 0) : fail(status);
+      },
+      readSiblingBytes: noBytes,
+      // A path is a folder here if the test gave it a list of files.
+      pathKinds: (args) => (args as { paths: string[] }).paths.map((path) => (opts.folders?.[path] ? 'directory' : 'file')),
+      // A fresh page, never one WebView2's recovery reloaded.
+      restoreAfterReload: () => null,
+      noteShown: () => undefined,
       // Every folder can be watched here: a test sends its changes with pushFolderChange.
       watchFolder: () => true,
     };
@@ -205,6 +218,7 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
           },
           set: (key: string, value: unknown) => {
             calls.storeWrites.push([key, value]);
+            if (opts.unwritableKeys?.includes(key)) return Promise.resolve(false);
             store.set(key, value);
             sessionStorage.setItem(storeKey, JSON.stringify([...store]));
             return Promise.resolve();

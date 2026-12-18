@@ -124,6 +124,15 @@ test.describe('opening', () => {
     expect((await readTinyCalls(page)).backend).toContain('listFolder C:\\Pics');
   });
 
+  test('dropping a folder named like a file opens the first file in it, not the folder as a file', async ({ page }) => {
+    const inside = FOLDER.map((f) => f.replace('C:\\Pics', 'C:\\docs.txt'));
+    await installTinyMock(page, { folders: { 'C:\\docs.txt': inside }, siblings: inside });
+    await openApp(page);
+    await dropFiles(page, ['C:\\docs.txt']);
+    await expect(page).toHaveTitle('Prysmix — img1.png');
+    expect((await readTinyCalls(page)).backend).toContain('listFolder C:\\docs.txt');
+  });
+
   test('dropping only unknown files gives the first the "not supported" card', async ({ page }) => {
     await installTinyMock(page);
     await openApp(page);

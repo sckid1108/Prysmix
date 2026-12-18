@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { highlight, HIGHLIGHT_LIMIT, HIGHLIGHT_LINE_LIMIT, languageFor, parseHighlighted, prettyJson, type Run } from '../../src/frontend/documents/highlight';
+import { highlight, HIGHLIGHT_LIMIT, HIGHLIGHT_LINE_LIMIT, languageFor, parseHighlighted, PRETTY_JSON_DEPTH, PRETTY_JSON_LIMIT, prettyJson, type Run } from '../../src/frontend/documents/highlight';
 import { FORMATS } from '../../src/shared/formats';
 
 /** The text of runs, put back together. */
@@ -100,6 +100,23 @@ describe('highlight', () => {
 });
 
 describe('prettyJson', () => {
+  it('leaves a small file nested past the depth limit as it is, rather than laying it out to millions of characters', () => {
+    const deep = `${'['.repeat(1000)}1${']'.repeat(1000)}`;
+    expect(deep.length).toBe(2001);
+    expect(prettyJson(deep)).toBeNull();
+    const ok = `${'['.repeat(PRETTY_JSON_DEPTH)}1${']'.repeat(PRETTY_JSON_DEPTH)}`;
+    expect(prettyJson(ok)?.split('\n')).toHaveLength(2 * PRETTY_JSON_DEPTH + 1);
+  });
+
+  it(`leaves a file whose layout would pass ${String(PRETTY_JSON_LIMIT)} characters as it is`, () => {
+    // Shallow but wide: every element of each of the 60 nested arrays gets a deep indent.
+    const depth = 60;
+    const inner = Array.from({ length: Math.ceil(HIGHLIGHT_LIMIT / 4) }, () => '1').join(',');
+    const wide = `${'['.repeat(depth)}${inner}${']'.repeat(depth)}`;
+    expect(wide.length).toBeLessThanOrEqual(HIGHLIGHT_LIMIT);
+    expect(prettyJson(wide)).toBeNull();
+  });
+
   it('lays out nested objects and arrays with two-space indents', () => {
     expect(prettyJson('{"a":1,"b":{"c":[1,2,{"d":null}],"e":"x, y: z"}}')).toBe(
       '{\n  "a": 1,\n  "b": {\n    "c": [\n      1,\n      2,\n      {\n        "d": null\n      }\n    ],\n    "e": "x, y: z"\n  }\n}'

@@ -79,6 +79,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 | 1.4.0 | Live folder |
 | 1.5.0 | The first GitHub release built for Windows, Linux and macOS |
 | 1.5.1 | Faster file reads, the 3D CAD loading percentage, the macOS Make Default fix, tinyjs v0.82.0 and portable mode |
+| 1.6.0 | The 2026-12-17 review's fixes (link containment, media on any drive, recovery reopening the file, and more), tinyjs v0.83.1 with `patches/tinyjs` on Windows, always portable on Windows |
 
 ## Building
 
@@ -86,7 +87,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 
 It also writes `Prysmix-<version>-source.zip`. That comes from a cleaned export of the committed `HEAD`, made with the same personal-detail scrubbing and fail-closed check as the publish script (`plan/publishing`). So the source matches the built commit, with no personal details from local `agentos/` records. If the check finds a personal detail left in the export, it writes no source zip and fails.
 
-From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release runs `npm ci` and `npm run package` on three systems, each with the pinned tinyjs, and attaches the three platform zips and one source zip to that release. The pin is v0.82.0 from 2026-12-13; 1.5.0 was built with v0.78.0. The three systems are:
+From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release runs `npm ci` and `npm run package` on three systems, each with the pinned tinyjs, and attaches the three platform zips and one source zip to that release. The pin is v0.83.1 from 2026-12-17, with Prysmix's own patch built in on Windows from the pinned source commit (`patches/tinyjs`); 1.5.1 was built with v0.82.0 and 1.5.0 with v0.78.0. The three systems are:
 
 - Windows (x64);
 - Ubuntu 22.04 (x64): the oldest glibc tinyjs supports, so the Linux zip runs on older distributions too;

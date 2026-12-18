@@ -11,7 +11,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanExport, gitRunner } from '../publish/clean.js';
 import { MISSING_TINYJS, tinyjsCommand } from '../tinyjs.js';
@@ -105,7 +105,9 @@ export function plan(buildDir, releaseDir, os, appName, { title = appName, lstat
   if (missing.length) throw new Error(`tinyjs build left no ${missing.join(', ')} in ${buildDir}`);
   // On macOS only the .app ships, so the bare dist/<name> binary and anything else is left out.
   const app = os === 'macos' ? all.find((p) => p.toLowerCase() === required[0].toLowerCase()) : '';
-  const built = all.filter((p) => p.startsWith(app));
+  // On Windows a run of dist/prysmix.exe makes dist/data, its portable data folder (patched tinyjs,
+  // patches/tinyjs): the store with recent paths and a WebView2 profile. It must never ship.
+  const built = all.filter((p) => p.startsWith(app) && !(os === 'windows' && /^data\//i.test(p)));
   const clash = RELEASE_FILES.filter((f) => built.some((p) => p.toLowerCase() === f.toLowerCase()));
   if (clash.length) throw new Error(`the build output already has ${clash.join(', ')}`);
 
@@ -139,12 +141,44 @@ function build(tinyjs, dir) {
   return result.status === 0;
 }
 
+/**
+ * What in Prysmix's own tinyjs patch (patches/tinyjs) a built runtime must hold, on Windows:
+ * the bridge's portable data folder and the launcher's WebView2 recovery.
+ */
+export const PATCH_MARKERS = [
+  { file: join('runtime', 'bridge.js'), text: 'windowsPortableDir' },
+  { file: join('native', 'launcher-win.exe'), text: 'recreating the webviews' },
+];
+
+/**
+ * Why the tinyjs at `tinyjs` can't build a Windows release, or null if it can: a stock tinyjs
+ * (from the PATH, or a release unpacked without the patch) writes under AppData\Roaming and
+ * doesn't recover WebView2, so it must never be packaged.
+ */
+export function patchedRuntimeProblem(tinyjs, os) {
+  if (os !== 'windows') return null;
+  const dir = dirname(tinyjs);
+  for (const { file, text } of PATCH_MARKERS) {
+    let bytes;
+    try {
+      bytes = readFileSync(join(dir, file));
+    } catch {
+      return `${join(dir, file)} is missing: a Windows release needs tinyjs built with patches/tinyjs (patches/tinyjs/README.md).`;
+    }
+    if (!bytes.includes(text)) {
+      return `${join(dir, file)} is stock tinyjs, without Prysmix's patch: build it with patches/tinyjs (patches/tinyjs/README.md) before packaging for Windows.`;
+    }
+  }
+  return null;
+}
+
 /** Builds the zip and resolves with the exit code. Everything it touches can be replaced for tests. */
 export function main({
   base = root,
   platform = process.platform,
   arch = process.arch,
   tinyjs = tinyjsCommand(base),
+  checkRuntime = patchedRuntimeProblem,
   isClean = gitClean,
   runBuild = build,
   archive = archiveSource,
@@ -164,6 +198,11 @@ export function main({
   }
   if (!tinyjs) {
     fail(MISSING_TINYJS);
+    return 1;
+  }
+  const problem = checkRuntime(tinyjs, os);
+  if (problem) {
+    fail(problem);
     return 1;
   }
   let clean;

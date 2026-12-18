@@ -5,6 +5,9 @@
 // All of that happens in a temp folder with its own throwaway repository: the local repository gets
 // no commits, branches, remotes or config. With --dry-run it stops before the push and prints the
 // commit it would push.
+// It refuses to push over changes made on GitHub since the last publish (a file added or edited
+// there) that the export would undo, listing them, unless --allow-remote-changes is given: bring
+// them into the local master first.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -45,7 +48,7 @@ function commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash
   const index = files.map((f, i) => `${f.mode.toString(8)} ${hashes[i] ?? ''}\t${f.path}`).join('\n');
   workGit(['update-index', '--add', '--index-info'], { input: `${index}\n` });
   const tree = workGit(['write-tree']).toString('utf8').trim();
-  if (tree === workGit(['rev-parse', `${parent}^{tree}`]).toString('utf8').trim()) return { commit: null, parent };
+  if (tree === workGit(['rev-parse', `${parent}^{tree}`]).toString('utf8').trim()) return { commit: null, parent, tree };
   const env = {
     GIT_AUTHOR_NAME: PUBLISHER.name,
     GIT_AUTHOR_EMAIL: PUBLISHER.email,
@@ -53,7 +56,26 @@ function commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash
     GIT_COMMITTER_EMAIL: PUBLISHER.email,
   };
   const commit = workGit(['commit-tree', tree, '-p', parent, '-m', message(shortHash)], { env }).toString('utf8').trim();
-  return { commit, parent };
+  return { commit, parent, tree };
+}
+
+/** Lines of a git command's output, without empty ones. */
+const lines = (buffer) => buffer.toString('utf8').split('\n').map((l) => l.trim()).filter(Boolean);
+
+/**
+ * The files GitHub's master (`tip`) changed since the last publish that the export (`tree`)
+ * would undo: changed there since that publish, and different in the export from what GitHub
+ * has now. Null if no earlier publish is in GitHub's history (the first publish), as then
+ * there is nothing to compare with.
+ */
+export function remoteChangesUndone(workGit, tip, tree) {
+  const history = lines(workGit(['log', '--format=%H%x09%an%x09%s', '-n', '500', tip]));
+  const last = history
+    .map((line) => line.split('\t'))
+    .find(([, author, subject]) => author === PUBLISHER.name && /^Publish [0-9a-f]+ of master$/.test(subject ?? ''));
+  if (!last) return null;
+  const changedThere = new Set(lines(workGit(['diff', '--name-only', '--no-renames', last[0], tip])));
+  return lines(workGit(['diff', '--name-only', '--no-renames', tip, tree])).filter((path) => changedThere.has(path));
 }
 
 /**
@@ -76,6 +98,7 @@ export function main({
   fail = console.error,
 } = {}) {
   const dryRun = args.includes('--dry-run');
+  const allowRemoteChanges = args.includes('--allow-remote-changes');
   const temp = makeTemp();
   try {
     const hash = git(['rev-parse', '--verify', `${BRANCH}^{commit}`]).toString('utf8').trim();
@@ -93,7 +116,17 @@ export function main({
     }
     const work = join(temp, 'work');
     const workGit = gitIn(work);
-    const { commit, parent } = commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash });
+    const { commit, parent, tree } = commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash });
+    const undone = commit ? remoteChangesUndone(workGit, parent, tree) : [];
+    if (undone === null) log(`No earlier publish is in GitHub's ${BRANCH}: nothing to check for changes made there.`);
+    if (undone?.length) {
+      const list = undone.map((p) => `  ${p}`).join('\n');
+      if (!allowRemoteChanges) {
+        fail(`These files were changed on GitHub since the last publish, and this publish would undo that:\n${list}\nBring the changes into the local ${BRANCH}, or run again with --allow-remote-changes to replace them. Nothing was pushed.`);
+        return 1;
+      }
+      log(`Replacing changes made on GitHub since the last publish (--allow-remote-changes):\n${list}`);
+    }
     if (!commit) {
       log(`Nothing changed: GitHub's ${BRANCH} already holds this export. Nothing was pushed.`);
       return 0;

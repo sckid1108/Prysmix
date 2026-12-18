@@ -715,6 +715,29 @@ describe('opening PDFs with pdf.js', () => {
     await loading.destroy();
   });
 
+  it('opens a file whose reads give fewer bytes than asked for, reading on for the rest', async () => {
+    const { source } = countingSource('multipage.pdf');
+    // Each read gives at most 50 bytes, as a busy disk or network share may.
+    const short: FileSource = { size: source.size, read: (offset, length) => source.read(offset, Math.min(length, 50)) };
+    const loading = openPdf(short, () => undefined, 128);
+    const doc = await loading.promise;
+    expect(doc.pageCount).toBeGreaterThan(1);
+    await loading.destroy();
+  });
+
+  it('rejects as damaged, rather than waiting for good, when the file is cut short while it is read', async () => {
+    const { source } = countingSource('multipage.pdf');
+    // The file had its size when it was opened; past the first piece, reads now give nothing.
+    const cut: FileSource = { size: source.size, read: (offset, length) => (offset === 0 ? source.read(offset, length) : Promise.resolve(new Uint8Array(0))) };
+    const loading = openPdf(cut, () => undefined, 128);
+    const outcome = await Promise.race([
+      loading.promise.then(() => 'opened', (err: unknown) => err),
+      new Promise((resolve) => setTimeout(() => { resolve('still pending'); }, 2000)),
+    ]);
+    expect(outcome).toEqual(new ViewerError('damaged'));
+    await loading.destroy();
+  });
+
   it('drops pieces that arrive after the document is destroyed, and stops opening it', async () => {
     const onDataRange = vi.spyOn(PDFDataRangeTransport.prototype, 'onDataRange');
     const { source, reads, hold, release } = countingSource('multipage.pdf', largeMultipage());

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: plain Node scripts with no type declarations
-import { archiveSource, main, plan, platformOf, requiredBuildFiles, sourceZipName, zipName } from '../../scripts/package/index.js';
+import { archiveSource, main, patchedRuntimeProblem, plan, platformOf, requiredBuildFiles, sourceZipName, zipName } from '../../scripts/package/index.js';
 // @ts-expect-error: plain Node scripts with no type declarations
 import { list, zip } from '../../scripts/package/zip.js';
 
@@ -130,6 +130,13 @@ describe('the release zip contents', () => {
       'Prysmix/LICENSE.txt',
       'Prysmix/THIRD_PARTY_LICENSES.txt',
     ]);
+  });
+
+  it('leaves out the data folder a run of dist/prysmix.exe makes (Windows)', () => {
+    const { build, release } = fake('windows');
+    mkdirSync(join(build, 'data', 'WebView2'), { recursive: true });
+    writeFileSync(join(build, 'data', 'store.json'), '{"recentFiles":["C:/x.png"]}');
+    expect(names(planZip(build, release, 'windows', 'prysmix')).filter((n) => /data/i.test(n) && !n.includes('resources'))).toEqual([]);
   });
 
   it('holds the launcher and icon.png on Linux, and the written zip lists the same names', () => {
@@ -261,7 +268,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(base, 'src', 'untracked.ts'), 'untracked');
     const lines: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: (l: string) => lines.push(l),
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: (l: string) => lines.push(l),
     });
     expect(code).toBe(0);
     const zipPath = join(base, 'release-out', 'Prysmix-2.3.4-windows-x64.zip');
@@ -326,7 +333,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(out, 'Prysmix-1.0.0-source.zip'), 'stale');
     const errors: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: () => undefined,
       fail: (m: string) => errors.push(m),
       archive: (dir: string, file: string, version: string) => { archive(dir, file, version, machine); },
     });
@@ -338,7 +345,7 @@ describe('the release zip contents', () => {
   it('refuses to run outside a git checkout, and with uncommitted changes, using git itself', () => {
     const errors: string[] = [];
     const options = {
-      platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', runBuild: () => true, log: () => undefined, fail: (m: string) => errors.push(m),
+      platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, runBuild: () => true, log: () => undefined, fail: (m: string) => errors.push(m),
     };
     const notRepo = join(fake('windows').build, '..');
     writeFileSync(join(notRepo, 'package.json'), JSON.stringify({ version: '1.0.0' }));
@@ -363,7 +370,7 @@ describe('the release zip contents', () => {
     const base = fakeRepo('1.0.0');
     const errors: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: () => undefined,
       archive: () => { throw new Error('no HEAD'); }, fail: (m: string) => errors.push(m),
     });
     expect(code).toBe(1);
@@ -376,7 +383,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
     writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
     let built = 0;
-    const options = { base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => { built++; return true; } };
+    const options = { base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => { built++; return true; } };
     const errors: string[] = [];
     const fail = (m: string) => errors.push(m);
 
@@ -391,5 +398,49 @@ describe('the release zip contents', () => {
     expect(errors[1]).toMatch(/tinyjs not found/);
     expect(errors[2]).toMatch(/1\.0\.1/);
     expect(errors[3]).toMatch(/no Prysmix release for darwin x64: zips are for Windows on x64, Linux on x64 and macOS on arm64/);
+  });
+});
+
+describe('the tinyjs a Windows release is built with', () => {
+  const problem = patchedRuntimeProblem as (tinyjs: string, os: string) => string | null;
+  const temps: string[] = [];
+  afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }); });
+  /** A tinyjs folder with the given bridge and launcher text, and its tinyjs.cmd. */
+  function tinyjsDir(bridge: string | null, launcher: string | null): string {
+    const dir = mkdtempSync(join(tmpdir(), 'prysmix-tinyjs-'));
+    temps.push(dir);
+    mkdirSync(join(dir, 'runtime'));
+    mkdirSync(join(dir, 'native'));
+    if (bridge !== null) writeFileSync(join(dir, 'runtime', 'bridge.js'), bridge);
+    if (launcher !== null) writeFileSync(join(dir, 'native', 'launcher-win.exe'), Buffer.concat([Buffer.from([0, 1]), Buffer.from(launcher), Buffer.from([0])]));
+    writeFileSync(join(dir, 'tinyjs.cmd'), '');
+    return join(dir, 'tinyjs.cmd');
+  }
+
+  it("takes Prysmix's patched tinyjs", () => {
+    expect(problem(tinyjsDir('function windowsPortableDir() {}', 'WebView2 browser process lost; recreating the webviews'), 'windows')).toBeNull();
+  });
+
+  it('refuses a stock tinyjs, or one missing a file, for Windows, and packages nothing', () => {
+    expect(problem(tinyjsDir('stock bridge', 'recreating the webviews'), 'windows')).toMatch(/stock tinyjs/);
+    expect(problem(tinyjsDir('windowsPortableDir', 'stock launcher'), 'windows')).toMatch(/stock tinyjs/);
+    expect(problem(tinyjsDir(null, 'recreating the webviews'), 'windows')).toMatch(/missing/);
+    let built = 0;
+    const errors: string[] = [];
+    const base = mkdtempSync(join(tmpdir(), 'prysmix-package-'));
+    temps.push(base);
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
+    expect(run({
+      base, platform: 'win32', arch: 'x64', tinyjs: tinyjsDir('stock', 'stock'), isClean: () => true,
+      runBuild: () => { built++; return true; }, log: () => undefined, fail: (m: string) => errors.push(m),
+    })).toBe(1);
+    expect(built).toBe(0);
+    expect(errors[0]).toMatch(/stock tinyjs/);
+  });
+
+  it('checks nothing on Linux and macOS, where tinyjs is used as released', () => {
+    expect(problem('/nowhere/tinyjs', 'linux')).toBeNull();
+    expect(problem('/nowhere/tinyjs', 'macos')).toBeNull();
   });
 });

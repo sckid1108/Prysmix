@@ -9,7 +9,7 @@ It is read-only and makes no network requests. Users read `release/README.txt`.
 ## Prerequisites
 
 - Node.js 22 or newer, and npm.
-- tinyjs v0.82.0 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH.
+- tinyjs v0.83.1 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH. On Windows, replace its `native/launcher-win.exe` and `runtime/bridge.js` with ones built from the tag plus `patches/tinyjs` (`patches/tinyjs/README.md` says how; the release workflow does the same).
   `scripts/tinyjs.js` uses the local copy first.
 - Windows 11 (WebView2), or Linux with WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
 
@@ -81,15 +81,18 @@ because tinyjs builds only for the OS it runs on:
 | `ubuntu-22.04` | `Prysmix-<version>-linux-x64.zip` |
 | `macos-latest` | `Prysmix-<version>-macos-arm64.zip` |
 
-Each job sets up Node 22, downloads the pinned tinyjs v0.82.0 release archive (`TINYJS_VERSION`, never
+Each job sets up Node 22, downloads the pinned tinyjs v0.83.1 release archive (`TINYJS_VERSION`, never
 "latest") into `tools/tinyjs`, checks it against the SHA-256 in the job's matrix entry, and checks that
-`tinyjs version` reports v0.82.0. Then it runs `npm ci` and `npm run package`, and uploads its zip with
+`tinyjs version` reports v0.83.1. The Windows job then installs MinGW-w64 (as tinyjs's own release
+workflow does), clones tinyjs at that tag, applies `patches/tinyjs/*.patch`, builds the launcher with
+tinyjs's `setup.ps1`, and puts that `launcher-win.exe` and the patched `runtime/bridge.js` into
+`tools/tinyjs`; a patch that no longer applies fails the job. Then it runs `npm ci` and `npm run package`, and uploads its zip with
 `gh release upload --clobber`. Linux builds on Ubuntu 22.04 because its glibc 2.35 is the floor tinyjs
 supports: a newer runner would make a zip that won't load on older distributions. The Linux job installs
 WebKitGTK 4.1, checks that the built binaries need no glibc above 2.35, and is the one that uploads the
 source zip. One job failing doesn't stop the others. The workflow uses only the built-in `GITHUB_TOKEN`,
 with `contents: write`. To move to another tinyjs, change `TINYJS_VERSION` and every matrix entry's
-`tinyjs_asset` and `tinyjs_sha256` together, from that release's `checksums.txt`.
+`tinyjs_asset` and `tinyjs_sha256` together, from that release's `checksums.txt`, and rebase `patches/tinyjs` onto the new tag.
 
 ## Publish script
 

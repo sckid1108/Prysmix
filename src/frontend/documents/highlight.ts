@@ -135,9 +135,18 @@ export function highlight(source: string, extension: string): Run[] | null {
   return parseHighlighted(hljs.highlight(source, { language, ignoreIllegals: true }).value);
 }
 
+/** The deepest nesting prettyJson lays out: past it, the file is shown as it is. */
+export const PRETTY_JSON_DEPTH = 64;
 /**
- * JSON laid out with two-space indents, or null if `text` isn't valid JSON (or is over the
- * limit for a line or the whole, and is left as it is). The text is re-spaced, not re-written:
+ * The most characters prettyJson makes: its indents grow with the nesting, so a small file
+ * can lay out to many times its size. Past this, the file is shown as it is.
+ */
+export const PRETTY_JSON_LIMIT = 4 * HIGHLIGHT_LIMIT;
+
+/**
+ * JSON laid out with two-space indents, or null if `text` isn't valid JSON, or is over the
+ * limit for the whole, nests deeper than PRETTY_JSON_DEPTH or would lay out past
+ * PRETTY_JSON_LIMIT (it is then left as it is). The text is re-spaced, not re-written:
  * numbers, strings and the order of keys stay as they are in the file (JSON.stringify would
  * round a long number and reorder numeric keys).
  */
@@ -150,41 +159,55 @@ export function prettyJson(text: string): string | null {
   } catch {
     return null;
   }
+  const parts: string[] = [];
+  let size = 0;
+  /** Adds `piece`, or says false once the output would pass the limit. */
+  const put = (piece: string): boolean => {
+    size += piece.length;
+    parts.push(piece);
+    return size <= PRETTY_JSON_LIMIT;
+  };
   const indent = (depth: number): string => '  '.repeat(depth);
-  let out = '';
   let depth = 0;
   let inString = false;
+  let start = 0; // Where the run of string or literal characters being copied began.
   for (let i = 0; i < text.length; i++) {
     const ch = text.charAt(i);
     if (inString) {
-      out += ch;
-      if (ch === '\\') out += text.charAt(++i);
-      else if (ch === '"') inString = false;
-    } else if (ch === '"') {
+      if (ch === '\\') i++;
+      else if (ch === '"') {
+        inString = false;
+        if (!put(text.slice(start, i + 1))) return null;
+      }
+      continue;
+    }
+    let piece: string | null = null;
+    if (ch === '"') {
       inString = true;
-      out += ch;
+      start = i;
     } else if (ch === '{' || ch === '[') {
       // An empty object or array stays on one line.
       let j = i + 1;
       while (/\s/.test(text.charAt(j))) j++;
       const close = ch === '{' ? '}' : ']';
       if (text.charAt(j) === close) {
-        out += ch + close;
+        piece = ch + close;
         i = j;
       } else {
-        depth++;
-        out += `${ch}\n${indent(depth)}`;
+        if (++depth > PRETTY_JSON_DEPTH) return null;
+        piece = `${ch}\n${indent(depth)}`;
       }
     } else if (ch === '}' || ch === ']') {
       depth--;
-      out += `\n${indent(depth)}${ch}`;
+      piece = `\n${indent(depth)}${ch}`;
     } else if (ch === ',') {
-      out += `,\n${indent(depth)}`;
+      piece = `,\n${indent(depth)}`;
     } else if (ch === ':') {
-      out += ': ';
+      piece = ': ';
     } else if (!/\s/.test(ch)) {
-      out += ch;
+      piece = ch;
     }
+    if (piece !== null && !put(piece)) return null;
   }
-  return out;
+  return parts.join('');
 }

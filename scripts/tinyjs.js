@@ -4,7 +4,7 @@
 // tinyjs is taken from tools/tinyjs (the unpacked release, gitignored) if it is there,
 // otherwise from the PATH.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reaper } from './reap.js';
@@ -45,6 +45,46 @@ export function tinyjsCommand(
 export function builtAppPath(base = root, isWindows = windows) {
   const { name } = JSON.parse(readFileSync(join(base, 'tinyjs.json'), 'utf8'));
   return join(base, 'dist', isWindows ? `${name}.exe` : name);
+}
+
+/**
+ * Where the built app's own data folder (dist/data: recent files, window place, the WebView
+ * profile) waits while a build empties dist: beside it, gitignored.
+ */
+export const DATA_KEEP = '.prysmix-data-keep';
+
+/** Moves `from` to `to`, copying where a rename can't (another drive), and never over something already at `to`. */
+function moveFolder(from, to) {
+  if (!existsSync(from) || existsSync(to)) return false;
+  try {
+    renameSync(from, to);
+  } catch {
+    cpSync(from, to, { recursive: true });
+    rmSync(from, { recursive: true, force: true });
+  }
+  return true;
+}
+
+/**
+ * Runs `build` with dist/data kept out of its way, and puts it back afterwards, whether the
+ * build worked or not: `tinyjs build` and Vite both empty dist. A folder kept by a run that
+ * was cut short goes back first.
+ */
+export async function keepingData(build, base = root) {
+  const data = join(base, 'dist', 'data');
+  const keep = join(base, DATA_KEEP);
+  const restore = () => {
+    if (!existsSync(keep)) return;
+    mkdirSync(join(base, 'dist'), { recursive: true });
+    if (!moveFolder(keep, data)) console.error(`Prysmix's data was kept in ${keep}: ${data} exists too, so it was left there.`);
+  };
+  restore();
+  moveFolder(data, keep);
+  try {
+    return await build();
+  } finally {
+    restore();
+  }
 }
 
 /** Runs a command in the project folder and resolves with its exit code. */
@@ -88,7 +128,7 @@ export async function main(mode, tinyjs = tinyjsCommand()) {
     return 1;
   }
   if (mode === 'dev') return run(tinyjs, ['dev']);
-  const built = await run(tinyjs, ['build']);
+  const built = await keepingData(() => run(tinyjs, ['build']));
   if (built !== 0) return built;
   const app = builtAppPath();
   if (!existsSync(app)) {

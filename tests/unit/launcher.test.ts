@@ -1,9 +1,9 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 // @ts-expect-error: a plain Node script with no type declarations
-import { builtAppPath, main, MISSING_TINYJS, tinyjsCommand } from '../../scripts/tinyjs.js';
+import { builtAppPath, DATA_KEEP, keepingData, main, MISSING_TINYJS, tinyjsCommand } from '../../scripts/tinyjs.js';
 
 type Pick = (
   base: string,
@@ -15,6 +15,7 @@ type Pick = (
 const pick = tinyjsCommand as Pick;
 const built = builtAppPath as (base: string, isWindows: boolean) => string;
 const launch = main as (mode: string, tinyjs: string | null) => Promise<number>;
+const keep = keepingData as (build: () => Promise<number>, base: string) => Promise<number>;
 const root = new URL('../../', import.meta.url);
 
 /** An exists() that knows only these files. */
@@ -81,5 +82,26 @@ describe('tinyjs dev server address', () => {
     };
     expect(manifest.frontend.dev).toBe('npm run dev -- --host 127.0.0.1');
     expect(manifest.frontend.devUrl).toBe('http://127.0.0.1:5173');
+  });
+
+  it("keeps the built app's data folder through a rebuild that empties dist, whether it works or fails", async () => {
+    const base = mkdtempSync(join(tmpdir(), 'prysmix-keep-'));
+    onTestFinished(() => { rmSync(base, { recursive: true, force: true }); });
+    const data = join(base, 'dist', 'data');
+    mkdirSync(join(data, 'WebView2'), { recursive: true });
+    writeFileSync(join(data, 'store.json'), '{"recentFiles":["sentinel"]}');
+    /** A build as tinyjs's: it empties dist first, and may fail. */
+    const build = (code: number) => (): Promise<number> => {
+      expect(existsSync(data)).toBe(false);
+      rmSync(join(base, 'dist'), { recursive: true, force: true });
+      mkdirSync(join(base, 'dist'));
+      writeFileSync(join(base, 'dist', 'prysmix.exe'), '');
+      return code ? Promise.reject(new Error('build failed')) : Promise.resolve(0);
+    };
+    expect(await keep(build(0), base)).toBe(0);
+    expect(readFileSync(join(data, 'store.json'), 'utf8')).toContain('sentinel');
+    await expect(keep(build(1), base)).rejects.toThrow('build failed');
+    expect(readFileSync(join(data, 'store.json'), 'utf8')).toContain('sentinel');
+    expect(existsSync(join(base, DATA_KEEP as string))).toBe(false);
   });
 });

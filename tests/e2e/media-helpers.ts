@@ -89,10 +89,10 @@ export async function serveFileBytes(page: Page, onDisk: (path: string) => strin
           const result = call(name, args);
           if (!args) return result;
           const path = `path=${encodeURIComponent(args.path)}`;
-          if (name === 'readFileBytes') return read(path);
+          if (name === 'readFileBytes' || name === 'readSiblingBytes') return read(path);
           if (name === 'readFileRange') return read(`${path}&offset=${String(args.offset)}&length=${String(args.length)}`);
           // A size the test gave the mock stands.
-          if (name === 'fileSize') return result.then((size) => (size === 0 ? read(`${path}&size`).then(Number) : size));
+          if (name === 'fileSize' || name === 'siblingSize') return result.then((size) => (size === 0 ? read(`${path}&size`).then(Number) : size));
           return result;
         };
         bridge = value;

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TjsDirEntry, TjsRuntime } from '../../src/shared/bridge';
+import { encodeBase64 } from '../../src/shared/bytes';
 
 type Backend = typeof import('../../src/backend/main');
 
@@ -11,11 +12,19 @@ interface FakeDisk {
   unreadable?: string[];
   /** The most bytes one read of an open file gives, as a read may give fewer than asked for. */
   readLimit?: number;
+  /** Links: a path, and the path it leads to, as realPath resolves them. */
+  links?: Record<string, string>;
 }
 
-function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity }: FakeDisk): TjsRuntime {
+function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity, links = {} }: FakeDisk): TjsRuntime {
   const missing = (path: string): Error => new Error(`ENOENT ${path}`);
   return {
+    realPath: (path) => {
+      for (const [link, target] of Object.entries(links)) {
+        if (path === link || path.startsWith(`${link}/`)) return Promise.resolve(target + path.slice(link.length));
+      }
+      return path in files || path in dirs ? Promise.resolve(path) : Promise.reject(missing(path));
+    },
     readFile: (path) => {
       const bytes = files[path];
       return bytes ? Promise.resolve(bytes) : Promise.reject(missing(path));
@@ -216,35 +225,104 @@ describe('api.readFileRange', () => {
   });
 });
 
-describe('api.grantFileRead', () => {
+describe('api.grantFolderRead', () => {
   /** tinyjs's app handle, with an app.files.grant that answers as `grant` says. */
   function appWithGrant(grant: () => Promise<string>) {
     const spy = vi.fn(grant);
     return { spy, app: { files: { grant: spy } } };
   }
 
-  it('grants the calling window read access to that one file, and returns the token', async () => {
+  it('grants the calling window read access to that one folder, and returns the token', async () => {
     const { spy, app } = appWithGrant(() => Promise.resolve('0123456789abcdef0123456789abcdef'));
-    await expect(backend.api.grantFileRead({ path: '/home/ana/Books/big.pdf' }, app, { window: 'w2' }))
+    await expect(backend.api.grantFolderRead({ path: '/home/ana/Books' }, app, { window: 'w2' }))
       .resolves.toBe('0123456789abcdef0123456789abcdef');
-    expect(spy.mock.calls).toEqual([['w2', '/home/ana/Books/big.pdf', { kind: 'file', mode: 'read' }]]);
+    expect(spy.mock.calls).toEqual([['w2', '/home/ana/Books', { kind: 'directory', mode: 'read' }]]);
   });
 
   it.each([
     ['ENOENT', 'not-found'],
-    ['EISDIR', 'not-found'],
+    ['ENOTDIR', 'not-found'],
     ['EACCES', 'no-permission'],
   ])('rejects with %s as %s, as readFileBytes does', async (code, reason) => {
     // As tinyjs's bridge.js fileGrant rejects: the launcher's code at the end of the message.
     expect(TINYJS_BRIDGE).toContain("throw new Error(`files: can't grant ${path}: ${r?.err");
-    const { app } = appWithGrant(() => Promise.reject(new Error(`files: can't grant /a/b.pdf: ${code}`)));
-    await expect(backend.api.grantFileRead({ path: '/a/b.pdf' }, app, { window: 'main' })).rejects.toThrow(new Error(reason));
+    const { app } = appWithGrant(() => Promise.reject(new Error(`files: can't grant /a/b: ${code}`)));
+    await expect(backend.api.grantFolderRead({ path: '/a/b' }, app, { window: 'main' })).rejects.toThrow(new Error(reason));
   });
 
   it('passes any other failure on as it is', async () => {
-    const failure = new Error("files: can't grant a.pdf: EINVAL");
+    const failure = new Error("files: can't grant a: EINVAL");
     const { app } = appWithGrant(() => Promise.reject(failure));
-    await expect(backend.api.grantFileRead({ path: 'a.pdf' }, app, { window: 'main' })).rejects.toBe(failure);
+    await expect(backend.api.grantFolderRead({ path: 'a' }, app, { window: 'main' })).rejects.toBe(failure);
+  });
+});
+
+describe('api.siblingSize and api.readSiblingBytes', () => {
+  const MODEL = '/m/ship.obj';
+  const TEX = '/m/tex/hull.png';
+  const PNG = Uint8Array.of(1, 2, 3, 4);
+
+  it('reads a file in the document\'s folder or below it', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ files: { [MODEL]: Uint8Array.of(0), [TEX]: PNG }, dirs: { '/m': [], '/m/tex': [] } }));
+    await expect(backend.api.siblingSize({ document: MODEL, path: TEX })).resolves.toBe(4);
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX })).resolves.toBe(encodeBase64(PNG));
+  });
+
+  it('refuses a file whose real path, links resolved, is outside the folder', async () => {
+    vi.stubGlobal('tjs', fakeTjs({
+      files: { [MODEL]: Uint8Array.of(0), '/secret/key.png': PNG },
+      dirs: { '/m': [], '/secret': [] },
+      links: { '/m/tex': '/secret' },
+    }));
+    await expect(backend.api.siblingSize({ document: MODEL, path: '/m/tex/key.png' })).rejects.toThrow(new Error('not-found'));
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m/tex/key.png' })).rejects.toThrow(new Error('not-found'));
+  });
+
+  it('refuses a folder that only shares the document folder\'s name as a prefix', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ files: { [MODEL]: Uint8Array.of(0), '/m2/a.png': PNG }, dirs: { '/m': [], '/m2': [] } }));
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m2/a.png' })).rejects.toThrow(new Error('not-found'));
+  });
+
+  it('compares Windows drive paths without case', async () => {
+    vi.stubGlobal('tjs', fakeTjs({
+      files: { 'C:\\Pics\\ship.obj': Uint8Array.of(0), 'C:\\Pics\\hull.png': PNG },
+      dirs: { 'C:\\Pics': [] },
+      links: { 'C:\\Pics\\hull.png': 'c:/pics/hull.png' },
+    }));
+    await expect(backend.api.siblingSize({ document: 'C:\\Pics\\ship.obj', path: 'C:\\Pics\\hull.png' })).resolves.toBe(4);
+  });
+});
+
+describe('api.pathKinds', () => {
+  it('tells files, folders and missing paths apart, whatever their names look like', async () => {
+    vi.stubGlobal('tjs', fakeTjs({ files: { '/a/b.png': Uint8Array.of(0) }, dirs: { '/a/docs.txt': [] } }));
+    await expect(backend.api.pathKinds({ paths: ['/a/b.png', '/a/docs.txt', '/a/gone.png'] }))
+      .resolves.toEqual(['file', 'directory', 'missing']);
+  });
+});
+
+describe('api.restoreAfterReload', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    return () => { vi.useRealTimers(); };
+  });
+
+  it('gives nothing on a fresh start', () => {
+    expect(backend.api.restoreAfterReload()).toBeNull();
+  });
+
+  it('gives back the file shown last, once a minute at most, so a file that crashes the page is not reopened in a loop', () => {
+    backend.api.noteShown({ path: '/m/a.pdf' });
+    expect(backend.api.restoreAfterReload()).toBe('/m/a.pdf');
+    expect(backend.api.restoreAfterReload()).toBeNull();
+    vi.advanceTimersByTime(backend.RESTORE_COOLDOWN_MS);
+    expect(backend.api.restoreAfterReload()).toBe('/m/a.pdf');
+  });
+
+  it('gives nothing once the shown file was cleared', () => {
+    backend.api.noteShown({ path: '/m/a.pdf' });
+    backend.api.noteShown({ path: null });
+    expect(backend.api.restoreAfterReload()).toBeNull();
   });
 });
 
@@ -428,10 +506,54 @@ describe('api.watchFolder', () => {
     return () => { vi.useRealTimers(); };
   });
 
+  /**
+   * Starts the watch and lets its first listing, the one that catches a change made
+   * before the watch began, finish; then forgets it, so a test sees only what follows.
+   */
+  async function startWatch(path: string, app: ReturnType<typeof fakeApp>['app'], pushes: unknown[], readDir?: ReturnType<typeof vi.fn>) {
+    const watching = await backend.api.watchFolder({ path }, app);
+    await vi.advanceTimersByTimeAsync(0);
+    pushes.length = 0;
+    readDir?.mockClear();
+    return watching;
+  }
+
+  it('lists the folder once as the watch starts, to catch a change made since the page listed it', async () => {
+    const { readDir } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
+    const { pushes, app } = fakeApp();
+    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readDir).toHaveBeenCalledOnce();
+    expect(pushes).toEqual([{ at: 0, event: 'folder-changed', data: { folder: '/m', files: ['/m/a.png'] } }]);
+  });
+
+  it('tries a listing that fails for another reason again, and never sends it as an empty folder', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const { watches, readDir } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
+    const { pushes, app } = fakeApp();
+    await startWatch('/m/a.png', app, pushes, readDir);
+    readDir.mockImplementation(() => Promise.reject(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })));
+    watches[0]?.fire('b.png');
+    await vi.advanceTimersByTimeAsync(500 + 250 + 500 + 750);
+    expect(readDir).toHaveBeenCalledTimes(1 + backend.LISTING_RETRIES);
+    expect(pushes).toEqual([]);
+    expect(log).toHaveBeenCalledOnce();
+  });
+
+  it('sends the list once a retry succeeds', async () => {
+    const { watches, readDir } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
+    const { pushes, app } = fakeApp();
+    await startWatch('/m/a.png', app, pushes, readDir);
+    readDir.mockImplementationOnce(() => Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })));
+    watches[0]?.fire('b.png');
+    await vi.advanceTimersByTimeAsync(750);
+    expect(pushes).toEqual([{ at: 750, event: 'folder-changed', data: { folder: '/m', files: ['/m/a.png'] } }]);
+  });
+
   it('watches the file\'s folder, and sends one listing for a burst once it has been quiet for 500 ms', async () => {
     const { watches, readDir } = watchedDisk({ dirs: { 'C:\\Pics': [file('a.png'), file('b.jpg')] } });
     const { pushes, app } = fakeApp();
-    await expect(backend.api.watchFolder({ path: 'C:\\Pics\\a.png' }, app)).resolves.toBe(true);
+    await expect(startWatch('C:\\Pics\\a.png', app, pushes, readDir)).resolves.toBe(true);
     expect(watches.map((w) => w.path)).toEqual(['C:\\Pics']);
 
     for (const name of ['b.jpg', 'b.jpg', 'c.tmp', 'b.jpg', 'notes.docx']) {
@@ -454,7 +576,7 @@ describe('api.watchFolder', () => {
   it('still sends a list every 2 s while changes keep coming, then once more when they stop', async () => {
     const { watches } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
     const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    await startWatch('/m/a.png', app, pushes);
     // A change every 100 ms from 0 to 4400 ms: never 500 ms of quiet.
     for (let t = 0; t < 4500; t += 100) {
       watches[0]?.fire('copying.png');
@@ -468,7 +590,7 @@ describe('api.watchFolder', () => {
   it('skips changes inside sub-folders', async () => {
     const { watches, readDir } = watchedDisk({ dirs: { 'C:\\Pics': [file('a.png')] } });
     const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: 'C:\\Pics\\a.png' }, app);
+    await startWatch('C:\\Pics\\a.png', app, pushes, readDir);
     watches[0]?.fire('Holiday\\new.png');
     watches[0]?.fire('Holiday/new.png');
     await vi.advanceTimersByTimeAsync(3000);
@@ -482,9 +604,9 @@ describe('api.watchFolder', () => {
   it('closes the old watch when another folder is watched, and drops its unsent changes', async () => {
     const { watches } = watchedDisk({ dirs: { '/a': [file('x.png')], '/b': [file('y.png')] } });
     const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: '/a/x.png' }, app);
+    await startWatch('/a/x.png', app, pushes);
     watches[0]?.fire('new.png');
-    await backend.api.watchFolder({ path: '/b/y.png' }, app);
+    await startWatch('/b/y.png', app, pushes);
     expect(watches.map((w) => w.path)).toEqual(['/a', '/b']);
     expect(watches[0]?.close).toHaveBeenCalledOnce();
     expect(watches[1]?.close).not.toHaveBeenCalled();
@@ -500,15 +622,15 @@ describe('api.watchFolder', () => {
   it('never sends the old folder\'s list when it finishes after another folder is watched', async () => {
     const { watches, readDir } = watchedDisk({ dirs: { '/a': [file('x.png')], '/b': [file('y.png')] } });
     let finishSlow: () => void = () => undefined;
+    const { pushes, app } = fakeApp();
+    await startWatch('/a/x.png', app, pushes, readDir);
     readDir.mockImplementationOnce(() => Promise.resolve((async function* () {
       await new Promise<void>((resolve) => { finishSlow = resolve; });
       yield file('x.png');
     })()));
-    const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: '/a/x.png' }, app);
     watches[0]?.fire('new.png');
     await vi.advanceTimersByTimeAsync(500); // /a's listing starts, and waits
-    await backend.api.watchFolder({ path: '/b/y.png' }, app);
+    await startWatch('/b/y.png', app, pushes);
     finishSlow();
     await vi.advanceTimersByTimeAsync(0);
     expect(readDir).toHaveBeenCalledWith('/a');
@@ -528,9 +650,9 @@ describe('api.watchFolder', () => {
 
   it('sends an empty list when the folder is gone', async () => {
     const { watches, readDir } = watchedDisk({ dirs: { '/m': [file('a.png')] } });
-    readDir.mockImplementation((path: string) => Promise.reject(new Error(`ENOENT ${path}`)));
     const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    await startWatch('/m/a.png', app, pushes, readDir);
+    readDir.mockImplementation((path: string) => Promise.reject(new Error(`ENOENT ${path}`)));
     watches[0]?.fire('m');
     await vi.advanceTimersByTimeAsync(500);
     expect(pushes).toEqual([{ at: 500, event: 'folder-changed', data: { folder: '/m', files: [] } }]);
@@ -543,9 +665,9 @@ describe('api.watchFolder', () => {
       await new Promise<void>((resolve) => { finishSlow = resolve; });
       yield file('a.png');
     })();
-    readDir.mockImplementationOnce(() => Promise.resolve(slowList));
     const { pushes, app } = fakeApp();
-    await backend.api.watchFolder({ path: '/m/a.png' }, app);
+    await startWatch('/m/a.png', app, pushes, readDir);
+    readDir.mockImplementationOnce(() => Promise.resolve(slowList));
     watches[0]?.fire('b.png');
     await vi.advanceTimersByTimeAsync(500); // the slow listing starts
     watches[0]?.fire('b.png');
@@ -572,7 +694,7 @@ describe('rejectionReason', () => {
   });
 });
 
-/** tinyjs v0.82.0's backend runtime, as copied into docs/tinyjs. */
+/** tinyjs v0.83.1's backend runtime, as copied into docs/tinyjs (patched: patches/tinyjs). */
 const TINYJS_BRIDGE = readFileSync(new URL('../../docs/tinyjs/runtime/bridge.js', import.meta.url), 'utf8');
 
 describe('onOpenFiles', () => {
