@@ -22,8 +22,11 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ### Fixed
 
-- A video whose picture the WebView can't play but whose sound it can, such as Xvid in an `.mp4` or
-  the Theora of most `.ogv` files, played its sound under a blank picture. It now shows the picture, or the card that says it can't be played.
+- A video whose picture the WebView can't play but whose sound it can, such as Xvid in an `.mp4` or the Theora of most
+  `.ogv` files, played its sound under a blank picture. It now shows the picture, or the card that says it can't be
+  played.
+- The release workflow keeps the zips it is about to upload outside the checkout. They landed among the app's icons, so
+  the upload of 1.7.0's zips refused them until this was put right.
 
 ## [1.7.0] - 2026-12-25
 
@@ -237,6 +240,9 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.8.0
+[1.7.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.7.0
+[1.6.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.6.0
 [1.5.1]: https://github.com/sckid1108/Prysmix/releases/tag/v1.5.1
 [1.5.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.5.0
