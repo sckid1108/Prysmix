@@ -26,13 +26,21 @@ verified:
 
 Video: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts` (from 1.3.0), `.mpg`, `.mpeg`. Audio: `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`.
 
-They play through the WebView's own `<video>` and `<audio>` player, so what actually plays depends on the computer: WebView2 on Windows plays what Edge plays, WebKitGTK on Linux plays what the installed GStreamer plugins play, and WebKit on macOS plays what Safari plays. A file whose codec the computer can't play gets the codec error card, never a black or silent screen. `.mid` and `.midi` aren't supported: the WebView can't play them.
+They play through the WebView's own `<video>` and `<audio>` player, so what actually plays depends on the computer: WebView2 on Windows plays what Edge plays, WebKitGTK on Linux plays what the installed GStreamer plugins play, and WebKit on macOS plays what Safari plays. A file it can't play is converted as it plays (from 1.8.0, below), and one that can't be converted either gets the codec error card, never a black or silent screen. `.mid` and `.midi` aren't supported: the WebView can't play them.
 
-**Transport streams and FLV (from 1.3.0):** `.ts`, `.mts`, `.m2ts` and `.flv` videos, which the WebView can't open directly, are repackaged in memory into MP4 by mpegts.js and played through the WebView's Media Source Extensions, with the same player and controls. This works for H.264 video with AAC audio, their usual contents. A file whose audio can't be repackaged, such as the AC-3 audio of many camera `.mts` files, plays its video without sound where possible. One whose video can't be handled gets the codec card. These files over 200 MB get the "too large" card, because they're read into memory rather than streamed. `.avi`, `.wmv`, `.mpg` and `.mpeg` still get the codec card where the WebView can't play them; Edit opens them in the default app.
+**Transport streams and FLV (from 1.3.0):** `.ts`, `.mts`, `.m2ts` and `.flv` videos, which the WebView can't open directly, are repackaged in memory into MP4 by mpegts.js and played through the WebView's Media Source Extensions, with the same player and controls. This works for H.264 video with AAC audio, their usual contents. A file whose audio can't be repackaged, such as the AC-3 audio of many camera `.mts` files, plays its video without sound where possible. One whose video can't be handled, or that is over 200 MB (mpegts.js needs it in memory), is converted instead.
+
+**Everything else (from 1.8.0):** a video or sound the WebView can't play, by its container (as `.avi`, `.wmv`, `.mpg` and `.mpeg` on Windows) or by its codecs (as the Theora of most `.ogv`), is converted as it plays. FFmpeg, built to WASM and bundled, reads and decodes it in a worker of its own; the WebView's own encoders (WebCodecs) make H.264 and Opus of it; and Media Source Extensions feed those to the same player, so its controls, seeking, full screen, looping, `Space` and Snip are the same.
+
+- It is read in 1 MB blocks and converted about 20 s ahead of where it is playing, so a large film starts in a second or two and never fills memory. Nothing is written to disk or fetched.
+- A video whose sound the WebView can play but not its picture (such as Xvid in an `.mp4`) is converted too: it must not show a blank picture with sound. One with no picture in it at all plays its sound.
+- HEVC isn't converted (it plays where the WebView itself can). A film with a picture codec FFmpeg isn't built with gets the codec card, never its sound alone. The formats and codecs are listed in `scripts/ffmpeg/build.sh`.
+- A damaged file plays as far as it can be read. Seeking past the end of one that was cut short starts it again.
+- It needs WebCodecs and Media Source Extensions. A WebView without them (WebKitGTK may lack them) shows the codec card as before.
 
 ## Playing
 
-- The file streams straight from disk by its file URL, so a multi-gigabyte video opens as fast as a small one. Transport streams and FLV are the exception, as above.
+- The file streams straight from disk by its file URL, so a multi-gigabyte video opens as fast as a small one. Transport streams, FLV and converted files are the exception, as above.
 - It **starts playing as soon as it's opened**, with sound.
 - The player's own controls are shown: play/pause, the seek bar, time, volume and full screen.
 - `Space` plays and pauses. Leaving the file (stepping, opening another, dropping one) stops playback and releases the file.

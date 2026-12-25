@@ -81,6 +81,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 | 1.5.1 | Faster file reads, the 3D CAD loading percentage, the macOS Make Default fix, tinyjs v0.82.0 and portable mode |
 | 1.6.0 | The 2026-12-17 review's fixes (link containment, media on any drive, recovery reopening the file, and more), tinyjs v0.83.1 with `patches/tinyjs` on Windows, always portable on Windows |
 | 1.7.0 | Comics and e-books, more image, RAW and text formats, camera RAWs shown from their own previews, ImageMagick in a background worker, tinyjs v0.83.3 |
+| 1.8.0 | Films and sounds the WebView can't play, converted as they play by FFmpeg WASM; no blank picture where only a video's sound can be played |
 
 ## Building
 

@@ -75,6 +75,24 @@ and `npm run package` move that folder to `.prysmix-data-keep` for the build and
 so it is always whole in one place. They build nothing if it can't be moved, or if both folders exist: then keep
 the one you want as `dist/data`, and move the other away. A bare `tinyjs build` stops while `dist/data` exists.
 
+## FFmpeg
+
+Films and sounds the WebView can't play are converted as they play (`src/frontend/media`): `convert.ts` runs on the
+page and feeds the player, and `convert.worker.ts` and `converter.ts` run in a worker, with FFmpeg as two WASM modules
+in `src/frontend/media/ffmpeg`. `demux` reads the file; its reads wait for the page, which Emscripten's Asyncify makes
+possible. `decode` holds the decoders, without Asyncify, which would slow them.
+
+The modules are committed, so building Prysmix needs no compiler. To change them, edit `scripts/ffmpeg/demux.c`,
+`decode.c` or the lists of formats in `build.sh`, and run it on Linux or WSL:
+
+```
+scripts/ffmpeg/build.sh ~/prysmix-ffmpeg           # downloads FFmpeg and Emscripten there, and builds all of it
+REUSE=1 scripts/ffmpeg/build.sh ~/prysmix-ffmpeg   # only demux.c and decode.c again
+```
+
+Keep `--enable-gpl` and `--enable-nonfree` out of it: the licence texts say LGPL. A new FFmpeg or Emscripten version
+goes into `release/THIRD_PARTY_LICENSES.txt` too, which `tests/unit/licences.test.ts` checks against `build.sh`.
+
 ## Release workflow
 
 `.github/workflows/release.yml` builds the release zips on GitHub and attaches them to a GitHub
@@ -152,10 +170,10 @@ for the version). Start with `docs/tinyjs/docs/docs/index.md`.
   `src/shared/formats.ts`), not the formats of later releases. `tests/unit/manifest.test.ts` checks it.
   tinyjs writes the Open with entries each time a built app starts, unless it is running portable.
   Prysmix writes none.
-- The version in `package.json` and `tinyjs.json` must stay equal (1.5.1 now),
+- The version in `package.json` and `tinyjs.json` must stay equal,
   and so must the version in `package-lock.json`. The About box (`src/frontend/index.html`) shows it too, and
   `tests/unit/licences.test.ts` checks that. `release/README.txt` names the version and the source zip
-  (`Prysmix-1.5.1-source.zip`) too.
+  (`Prysmix-<version>-source.zip`) too.
 - `src/frontend/help/keys.ts` is the one table of keys and mouse controls. The Keys popup (Help, or `F1`)
   is drawn from it, and `release/README.txt` lists the same controls.
 - Every shipped library is in `release/THIRD_PARTY_LICENSES.txt` and the About box, with the source

@@ -50,7 +50,7 @@ The shell picks the viewer from `formats.ts`, always calls `dispose()` on the ol
 
 ## How file contents reach a viewer
 
-- **Audio, video and WebView-native images** load by the URL `tiny.fileURL(path)` gives, so nothing passes through the bridge, and large videos stream from disk with byte ranges.
+- **Audio, video and WebView-native images** load by the URL `tiny.fileURL(path)` gives, so nothing passes through the bridge, and large videos stream from disk with byte ranges. Those the WebView can't play (v1.8) are read in 1 MB blocks through a file source, as PDFs are, and converted in a worker (`src/frontend/media`), which hands the page pieces of MP4 for a MediaSource.
 - **ImageMagick images, CAD, 3D and documents** need the bytes in JavaScript.
   - The backend grants the window read-only access to that one file (`grantFileRead`).
   - The page then reads it directly through tinyjs's `tiny.files`, with no base64 and no copy through the backend.

@@ -79,10 +79,12 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 | **DOMPurify** | Cleans the HTML from Markdown, and HTML pages, before they're shown | v1.3 | 3.5.1 | MPL-2.0 OR Apache-2.0 |
 | **highlight.js** | Colours code and data files in the text viewer, including Verilog and VHDL | v1.3 | 11.12.0 | BSD-3-Clause |
 | **Papa Parse** | Parses CSV and TSV for the table view | v1.3 | 5.7.1 | MIT |
-| **mpegts.js** | Repackages `.ts`, `.mts`, `.m2ts` and `.flv` videos into MP4 in memory, so the WebView can play them, fed from a `blob:` URL with no worker and never fetching anything. It handles H.264/H.265 video with AAC/MP3 audio. Sorenson (old FLV) video gets the codec card | v1.3 | 1.8.2 | Apache-2.0 |
+| **mpegts.js** | Repackages `.ts`, `.mts`, `.m2ts` and `.flv` videos into MP4 in memory, so the WebView can play them, fed from a `blob:` URL with no worker and never fetching anything. It handles H.264/H.265 video with AAC/MP3 audio. Other video, such as Sorenson (old FLV), is left to FFmpeg | v1.3 | 1.8.2 | Apache-2.0 |
 | Parts compiled into mpegts.js's dist build: **es6-promise** (4.2.8) and **events** (3.3.0) | Promise and event-emitter code the demuxer uses | v1.3 | as shipped with mpegts.js 1.8.2 | MIT (es6-promise), MIT (events) |
 | **libarchive-wasm** (libarchive 3.7.7, with zlib 1.3.1, liblzma 5.6.4 and bzip2 1.0.8 compiled in) | Unpacks RAR, 7-Zip and TAR comics, in a worker stopped after each file | v1.7 | 1.2.0 | MIT (libarchive-wasm), BSD-2-Clause (libarchive), Zlib, 0BSD (liblzma), bzip2-1.0.6 |
 | **foliate-js** (its `mobi.js` alone, copied into `src/frontend/books/vendor`) | Reads Kindle books (MOBI 6 and KF8) | v1.7 | commit 78914ae | MIT |
+| **FFmpeg** (its libavformat, libavcodec, libswscale and libswresample, built to two WASM modules by `scripts/ffmpeg/build.sh`, with no GPL parts, no HEVC and no network protocols) | Reads and decodes films and sounds the WebView can't play, in a worker stopped when the file is closed | v1.8 | 9.1 | LGPL-2.1-or-later |
+| **Emscripten**'s runtime (with musl and compiler-rt), compiled into those modules | Runs them | v1.8 | 7.0.5 | MIT (musl too; compiler-rt is Apache-2.0 with LLVM exceptions) |
 
 ## Build and test only (not shipped)
 
@@ -115,3 +117,4 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 - **v1.3 libraries:** pdf.js, marked, DOMPurify, highlight.js and Papa Parse were pinned by the tasks that added them, and each was credited in the same task. Release 1.3.0's licences check found core-js compiled into pdf.js's legacy build, and credited it.
 - **Liberation fonts:** pdf.js ships them as separate font data files under GPL-2.0 with font exceptions. They're credited with a source link, and stay separate files rather than being combined into Prysmix's code.
 - **mpegts.js** 1.8.2 was pinned and credited (with the es6-promise and events code compiled into it) by Play .ts and .mts videos (517173ee779b), which took the place of the earlier mux.js patch. mux.js isn't shipped.
+- **FFmpeg** is built for Prysmix from its release source, not taken from an npm package, with the owner's go-ahead on 2026-12-25: a package built as a converter carries encoders Prysmix doesn't need, some of them GPL, and makes a whole new file before anything can play. Only demuxers and decoders are in; the WebView does the encoding. The built modules are committed in `src/frontend/media/ffmpeg`, and `scripts/ffmpeg/build.sh` remakes them from pinned, checksummed versions.

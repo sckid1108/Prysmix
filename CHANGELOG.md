@@ -9,6 +9,22 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-25
+
+### Added
+
+- Films and sounds the WebView can't play now play, converted as they play: `.avi`, `.wmv`, `.mpg`, `.mpeg`, `.ogv`, old
+  `.flv` and `.aiff` files, and any other video or audio file whose codecs it doesn't have, such as Xvid, DivX, WMV, MPEG-1 and
+  -2, Motion JPEG and ProRes. They open in a second or two whatever their size, in the same player, with
+  seeking, full screen and Snip. FFmpeg, built to WASM, is part of the app: nothing is installed, fetched or
+  written to disk. HEVC isn't converted; it plays where the computer itself can play it.
+- `.ts`, `.mts`, `.m2ts` and `.flv` videos over 200 MB play, instead of being too large.
+
+### Fixed
+
+- A video whose picture the WebView can't play but whose sound it can, such as Xvid in an `.mp4` or
+  the Theora of most `.ogv` files, played its sound under a blank picture. It now shows the picture, or the card that says it can't be played.
+
 ## [1.7.0] - 2026-12-25
 
 ### Added

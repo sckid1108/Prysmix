@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
 songs, all in one simple window.
-Built by Tenuvah Designs. Version 1.7.0.
+Built by Tenuvah Designs. Version 1.8.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.7.0-windows-x64.zip
-- Linux:   Prysmix-1.7.0-linux-x64.zip
-- Mac:     Prysmix-1.7.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.8.0-windows-x64.zip
+- Linux:   Prysmix-1.8.0-linux-x64.zip
+- Mac:     Prysmix-1.8.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -297,6 +297,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.7.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.8.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

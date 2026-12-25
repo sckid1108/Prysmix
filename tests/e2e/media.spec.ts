@@ -1,16 +1,16 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test } from '@playwright/test';
-import { currentTime, expectPlaying, fixture, isPaused, loaded, openMedia, player, serveFileBytes, watchOffOrigin } from './media-helpers';
+import { expect, type Page, test } from '@playwright/test';
+import { CONVERT_LOAD_TIMEOUT_MS, countWorkers, currentTime, expectPlaying, fixture, isPaused, loaded, openMedia, player, serveFileBytes, watchOffOrigin, workers } from './media-helpers';
 import { expectSteadyHeap, heapReader, MEMORY_LOAD_TIMEOUT_MS, MEMORY_TEST_TIMEOUT_MS, memoryName, memoryPaths } from './memory';
 import { fileUrl, installTinyMock, openApp, readTinyCalls } from './tiny-mock';
 
 /** The fixtures Edge (WebView2's engine) plays. */
-const PLAYABLE_VIDEO = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv'];
+const PLAYABLE_VIDEO = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const PLAYABLE_AUDIO = ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus'];
-/** The fixtures it can't, which must get the codec card, never a black or silent screen. */
-const UNPLAYABLE = [...['avi', 'wmv', 'flv', 'mpg', 'mpeg'].map((ext) => `video/sample.${ext}`), 'audio/sample.aiff'];
+/** The fixtures it can't, which are converted as they play (media/convert.ts). */
+const CONVERTED = [...['avi', 'wmv', 'flv', 'mpg', 'mpeg', 'ogv'].map((ext) => `video/sample.${ext}`), 'audio/sample.aiff'];
 /** The MPEG transport streams it plays once mpegts.js has demuxed them: sample.ts with AAC sound, sample.mts (M2TS) with AC-3. */
 const DEMUXED = ['ts', 'mts'];
 
@@ -28,6 +28,8 @@ test.describe('video', () => {
       await viewing(page);
       await expect(page.locator('#stage video')).toBeVisible();
       await expectPlaying(page);
+      // Its picture too: with the sound's codec alone, a WebView plays on under a blank one.
+      expect(await player(page).evaluate((el: HTMLVideoElement) => el.videoWidth)).toBe(192);
       expect(asked).toEqual([fileUrl(path)]);
       expect((await readTinyCalls(page)).backend.filter((c) => c.startsWith('readFileBytes'))).toEqual([]);
     });
@@ -89,15 +91,139 @@ test.describe('audio', () => {
   }
 });
 
-test.describe('unplayable', () => {
-  for (const name of UNPLAYABLE) {
-    test(`${name} gets the codec card`, async ({ page }) => {
+test.describe('converted', () => {
+  for (const name of CONVERTED) {
+    test(`${name} plays converted, with sound and controls, fetching nothing from the web`, async ({ page }) => {
+      const offsite = watchOffOrigin(page);
+      await countWorkers(page);
+      await serveFileBytes(page);
       await openMedia(page, [fixture(name)]);
-      await expect(page.locator('#error-card p')).toHaveText("This video (or audio) uses a format your computer can't play.");
-      await expect(page.locator('#error-card .eyebrow')).toHaveText(name.split('/')[1] ?? '');
-      await expect(player(page)).toHaveCount(0);
+      await loaded(page, CONVERT_LOAD_TIMEOUT_MS);
+      await viewing(page);
+      await expectPlaying(page);
+      const played = await player(page).evaluate((el: HTMLVideoElement & { webkitAudioDecodedByteCount: number }) => ({
+        src: el.src.slice(0, 'blob:'.length),
+        width: el.videoWidth,
+        sound: el.webkitAudioDecodedByteCount > 0,
+      }));
+      expect(played).toEqual({ src: 'blob:', width: name.startsWith('video/') ? 192 : undefined, sound: true });
+      expect((await workers(page)).alive).toBe(1);
+      expect(offsite).toEqual([]);
     });
   }
+});
+
+/** An AIFF of silence, `seconds` long: 8 kHz, 16-bit, mono. */
+function aiff(seconds: number): Buffer {
+  const frames = seconds * 8000;
+  const head = Buffer.alloc(54);
+  head.write('FORM', 0);
+  head.writeUInt32BE(46 + frames * 2, 4);
+  head.write('AIFFCOMM', 8);
+  head.writeUInt32BE(18, 16);
+  head.writeUInt16BE(1, 20);
+  head.writeUInt32BE(frames, 22);
+  head.writeUInt16BE(16, 26);
+  // 8,000 as an 80-bit float.
+  head.set([0x40, 0x0b, 0xfa], 28);
+  head.write('SSND', 38);
+  head.writeUInt32BE(8 + frames * 2, 42);
+  return Buffer.concat([head, Buffer.alloc(frames * 2)]);
+}
+
+test.describe('converting', () => {
+  const open = async (page: Page, path: string): Promise<void> => {
+    await countWorkers(page);
+    await serveFileBytes(page);
+    await openMedia(page, [path]);
+    await loaded(page, CONVERT_LOAD_TIMEOUT_MS);
+  };
+  /** Moves the player to `time`, and waits until it is playing there. */
+  const seek = (page: Page, time: number): Promise<number> => player(page).evaluate(async (el: HTMLMediaElement, to) => {
+    const played = new Promise((resolve) => { el.addEventListener('playing', resolve, { once: true }); });
+    el.currentTime = to;
+    await played;
+    return el.currentTime;
+  }, time);
+
+  test('a video whose picture alone the WebView can\'t play shows it, not a blank with sound', async ({ page }) => {
+    // Its file URL opens, with MPEG-4 ASP (Xvid) for a picture: the WebView would play the AAC sound alone.
+    await open(page, fixture('video/xvid.mp4'));
+    await viewing(page);
+    await expectPlaying(page);
+    expect(await player(page).evaluate((el: HTMLVideoElement) => ({ src: el.src.slice(0, 5), width: el.videoWidth }))).toEqual({ src: 'blob:', width: 192 });
+  });
+
+  test('a video with no picture in it plays its sound by its file URL', async ({ page }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'prysmix-sound-'));
+    try {
+      const path = join(dir, 'sound.mp4');
+      await copyFile(fixture('audio/sample.m4a'), path);
+      await open(page, path);
+      await viewing(page);
+      await expectPlaying(page);
+      expect(await player(page).evaluate((el: HTMLVideoElement) => el.src.startsWith('blob:'))).toBe(false);
+      expect((await workers(page)).alive).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a video in a codec that can\'t be converted either gets the codec card', async ({ page }) => {
+    await open(page, fixture('video/snow.avi'));
+    await expect(page.locator('#error-card p')).toHaveText("This video (or audio) uses a format your computer can't play.");
+    await expect(page.locator('#error-card .eyebrow')).toHaveText('snow.avi');
+    await expect(player(page)).toHaveCount(0);
+    expect((await workers(page)).alive).toBe(0);
+  });
+
+  test('it seeks, and starts again at the end', async ({ page }) => {
+    await open(page, fixture('video/sample.avi'));
+    expect(await player(page).evaluate((el: HTMLMediaElement) => Math.round(el.duration))).toBe(2);
+    expect(await seek(page, 1.5)).toBeGreaterThanOrEqual(1.5);
+    // Round again, by itself.
+    await expect.poll(() => currentTime(page)).toBeLessThan(1);
+    await expectPlaying(page);
+  });
+
+  test('a seek past the end of a file that was cut short starts it again', async ({ page }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'prysmix-cut-'));
+    try {
+      const path = join(dir, 'cut.aiff');
+      // 60 s by its header, and only 30 s in it: more than is converted ahead, so the end isn't known yet.
+      await writeFile(path, aiff(60).subarray(0, 30 * 8000 * 2));
+      await open(page, path);
+      expect(await player(page).evaluate((el: HTMLMediaElement) => el.duration)).toBe(60);
+      await player(page).evaluate((el: HTMLMediaElement) => { el.currentTime = 50; });
+      await expect.poll(() => currentTime(page)).toBeLessThan(5);
+      await expectPlaying(page);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a transport stream too large to hand to mpegts.js in one piece is converted', async ({ page }) => {
+    const path = fixture('video/sample.ts');
+    // Its first 73 KB are the fixture, and there is nothing in the rest: only the size it gives counts.
+    await serveFileBytes(page);
+    await installTinyMock(page, { launchFiles: [path], siblings: [path], sizes: { [path]: 200 * 1024 * 1024 + 1 } });
+    await openApp(page);
+    await loaded(page, CONVERT_LOAD_TIMEOUT_MS);
+    await viewing(page);
+    await expectPlaying(page);
+    expect((await readTinyCalls(page)).backend).not.toContain(`readFileBytes ${path}`);
+  });
+
+  test('closing it stops its worker, even while it is still opening', async ({ page }) => {
+    await countWorkers(page);
+    await serveFileBytes(page);
+    await openMedia(page, [fixture('video/sample.avi'), fixture('video/sample.mp4')]);
+    await expect.poll(async () => (await workers(page)).started).toBeGreaterThan(0);
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('#stage video')).toHaveAttribute('aria-label', 'sample.mp4');
+    await viewing(page);
+    await expect.poll(async () => (await workers(page)).alive).toBe(0);
+  });
 });
 
 test.describe('a .ts file', () => {

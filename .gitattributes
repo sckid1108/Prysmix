@@ -1,3 +1,6 @@
 # git apply needs the tinyjs patches byte for byte, LF included, on every OS (the release
 # workflow applies them on a Windows runner, where checkout would otherwise turn LF into CRLF).
 patches/**/*.patch -text
+# Shell scripts run on Linux and WSL, wherever they were checked out.
+*.sh text eol=lf
+*.wasm binary

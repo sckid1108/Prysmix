@@ -29,10 +29,15 @@ const BUILT_INTO: Record<string, string[]> = {
   'mpegts.js': ['es6-promise', 'events'],
   // All in libarchive.wasm, which names them and their versions (archive_version_details).
   'libarchive-wasm': ['libarchive', 'zlib', 'liblzma', 'bzip2'],
+  FFmpeg: ['Emscripten'],
 };
 
 /** Other projects' files copied into src, each with the library it comes from. */
-const COPIED_IN: [path: string, library: string][] = [['/src/frontend/books/vendor/foliate-mobi.js', 'foliate-js']];
+const COPIED_IN: [path: string, library: string][] = [
+  ['/src/frontend/books/vendor/foliate-mobi.js', 'foliate-js'],
+  // Built by scripts/ffmpeg/build.sh.
+  ...['demux.js', 'demux.wasm', 'decode.js', 'decode.wasm'].map((file): [string, string] => [`/src/frontend/media/ffmpeg/${file}`, 'FFmpeg']),
+];
 
 /**
  * Folders in npm packages that hold other projects' code or data, each with the library its files come from, by
@@ -172,6 +177,8 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
       ['liblzma', '0BSD'],
       ['bzip2', 'bzip2-1.0.6'],
       ['foliate-js', 'MIT'],
+      ['FFmpeg', 'LGPL-2.1-or-later'],
+      ['Emscripten', 'MIT'],
     ]);
   });
 
@@ -194,7 +201,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
 
     it('finds the bundled libraries in the build', () => {
       // A guard on the scan itself: an empty or partial scan would let the next test pass on nothing.
-      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events', 'libarchive-wasm', 'foliate-js'];
+      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events', 'libarchive-wasm', 'foliate-js', 'FFmpeg'];
       const pdfjsParts = ['Foxit fonts', 'Liberation fonts', 'Adobe CMaps', 'OpenJPEG', 'JBIG2 decoder', 'qcms', 'core-js'];
       for (const lib of [...libs, ...pdfjsParts]) expect(shipped, lib).toContain(lib);
     });
@@ -327,6 +334,25 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
     }
   });
 
+  it('carries the LGPL text for FFmpeg, with the notice of the code it has from libjpeg, and those of what Emscripten adds', () => {
+    expect(section('FFmpeg')).toContain('GNU LESSER GENERAL PUBLIC LICENSE\n                       Version 2.1, February 1999');
+    expect(section('FFmpeg')).toContain('END OF TERMS AND CONDITIONS');
+    expect(section('FFmpeg')).toContain('based in part on the work of the Independent JPEG Group');
+    expect(section('FFmpeg')).toContain('This software is copyright (C) 1991, 1992, Thomas G. Lane.');
+    for (const text of ['Copyright (c) 2010-2014 Emscripten authors', 'musl as a whole is licensed under the following standard MIT license', 'LLVM Exceptions to the Apache 2.0 License']) {
+      expect(section('Emscripten')).toContain(text);
+    }
+  });
+
+  it('gives the versions of FFmpeg and Emscripten that its build script uses, and builds FFmpeg under the LGPL', () => {
+    const script = read('scripts/ffmpeg/build.sh');
+    const ffmpeg = /^FFMPEG=(\S+)$/m.exec(script)?.[1] ?? 'none';
+    expect(section('FFmpeg')).toMatch(new RegExp(`^Version: ${ffmpeg.replace(/\./g, '\\.')},`));
+    expect(section('FFmpeg')).toContain(`Source code for this version: https://ffmpeg.org/releases/ffmpeg-${ffmpeg}.tar.xz\n`);
+    expect(section('Emscripten')).toMatch(new RegExp(`^Version: ${(/^EMSDK=(\S+)$/m.exec(script)?.[1] ?? 'none').replace(/\./g, '\\.')},`));
+    expect(script).not.toMatch(/--enable-(?:gpl|nonfree|version3)/);
+  });
+
   it('carries the full Apache-2.0 text for pdf.js, and each part it bundles its own licence text', () => {
     expect(section('pdfjs-dist')).toContain('Apache License\n                           Version 2.0, January 2004');
     expect(section('pdfjs-dist')).toContain('END OF TERMS AND CONDITIONS');
@@ -400,6 +426,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
       'occt-import-js',
       'OpenCascade',
       'Liberation fonts',
+      'FFmpeg',
     ]);
   });
 });

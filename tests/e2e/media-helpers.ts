@@ -173,6 +173,12 @@ export const MAGICK_LOAD_TIMEOUT_MS = 30_000;
 export const MAGICK_TEST_TIMEOUT_MS = 60_000;
 
 /**
+ * How long a film may take to start converted. FFmpeg's WASM is fetched and compiled afresh for each test's
+ * page, which takes far longer when a full run has many browsers at once.
+ */
+export const CONVERT_LOAD_TIMEOUT_MS = 20_000;
+
+/**
  * How long a 2D drawing may take to show, or to fail with its card. LibreDWG's WASM engine is fetched and
  * started afresh for the first drawing of each test's page, which takes far longer when a full run has many
  * browsers at once.

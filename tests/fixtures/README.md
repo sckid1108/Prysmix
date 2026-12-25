@@ -35,6 +35,8 @@ format name below. A decoder that flips, rotates or swaps colour channels shows 
 | `video/sample.mts` | 86,016 B | 2 s 192x144 video with a 440 Hz tone | ffmpeg testsrc2 + sine (mpegts: video h264, audio ac3) |
 | `video/sample.mpg` | 190,464 B | 2 s 192x144 video with a 440 Hz tone | ffmpeg testsrc2 + sine (mpeg: video mpeg1video, audio mp2) |
 | `video/sample.mpeg` | 192,512 B | 2 s 192x144 video with a 440 Hz tone | ffmpeg testsrc2 + sine (mpeg: video mpeg2video, audio mp2) |
+| `video/xvid.mp4` | 82,049 B | 2 s 192x144 video whose sound (AAC) the WebView can play, but not its picture (MPEG-4 ASP) | ffmpeg testsrc2 + sine (mov,mp4,m4a,3gp,3g2,mj2: video mpeg4, audio aac) |
+| `video/snow.avi` | 124,436 B | 2 s 192x144 video in Snow, which Prysmix has no decoder for | ffmpeg testsrc2 + sine (avi: video snow, audio mp3) |
 
 ## Audio (spec/requirements/media)
 

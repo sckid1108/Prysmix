@@ -26,6 +26,8 @@ export default tseslint.config(
       'docs/tinyjs',
       // Other projects' code, copied in unchanged (its licences: release/THIRD_PARTY_LICENSES.txt).
       'src/frontend/books/vendor/*.js',
+      // Written by Emscripten (scripts/ffmpeg/build.sh).
+      'src/frontend/media/ffmpeg/*.js',
     ],
   },
   js.configs.recommended,

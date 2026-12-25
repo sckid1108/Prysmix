@@ -524,6 +524,14 @@ VIDEOS = [  # extension, ffmpeg options, codec note
     ('mpeg', ['-c:v', 'mpeg2video', '-b:v', '400k', '-c:a', 'mp2', '-b:a', '96k', '-f', 'vob']),
 ]
 
+# Videos the WebView can't play whole: name, ffmpeg options, what it is.
+ODD_VIDEOS = [
+    ('xvid.mp4', ['-c:v', 'libxvid', '-b:v', '200k', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart'],
+     '2 s 192x144 video whose sound (AAC) the WebView can play, but not its picture (MPEG-4 ASP)'),
+    ('snow.avi', ['-c:v', 'snow', '-strict', '-2', '-pix_fmt', 'yuv420p', '-c:a', 'libmp3lame', '-b:a', '64k'],
+     '2 s 192x144 video in Snow, which Prysmix has no decoder for'),
+]
+
 AUDIOS = [
     ('mp3', ['-c:a', 'libmp3lame', '-b:a', '64k']),
     ('wav', ['-c:a', 'pcm_s16le', '-ac', '1']),
@@ -539,6 +547,10 @@ AUDIOS = [
 def make_media() -> None:
     for ext, options in VIDEOS:
         out = add(f'video/sample.{ext}', '2 s 192x144 video with a 440 Hz tone', '')
+        run('ffmpeg', *FF_QUIET, *VIDEO_SRC, *options, '-shortest', *FF_CLEAN, str(out))
+        FIXTURES[-1].how = f'ffmpeg testsrc2 + sine ({probe(out)})'
+    for name, options, what in ODD_VIDEOS:
+        out = add(f'video/{name}', what, '')
         run('ffmpeg', *FF_QUIET, *VIDEO_SRC, *options, '-shortest', *FF_CLEAN, str(out))
         FIXTURES[-1].how = f'ffmpeg testsrc2 + sine ({probe(out)})'
     for ext, options in AUDIOS:
