@@ -83,7 +83,9 @@ describe('the release workflow', () => {
     for (const command of ['npm run typecheck', 'npm run lint', 'npm test']) expect(jobs.get('check')).toContain(`run: ${command}`);
     expect(jobs.get('package')).toMatch(/^ {4}needs: check$/m);
     expect(jobs.get('publish')).toMatch(/^ {4}needs: package$/m);
-    expect(jobs.get('publish')).toContain('node scripts/release/index.js upload "$TAG" assets');
+    expect(jobs.get('publish')).toContain('node scripts/release/index.js upload "$TAG" "$RUNNER_TEMP/zips"');
+    // Downloaded outside the checkout: the upload refuses a folder with anything else in it.
+    expect(jobs.get('publish')).toContain('path: ${{ runner.temp }}/zips');
     expect(workflow).not.toContain('gh release upload');
     // Only that job may write to the repository.
     expect(workflow.match(/contents: write/g)).toHaveLength(1);

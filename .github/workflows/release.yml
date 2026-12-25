@@ -243,14 +243,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      # Outside the checkout, whose own assets folder has the icons.
       - name: Fetch every platform's zips
         uses: actions/download-artifact@v4
         with:
           pattern: zips-*
-          path: assets
+          path: ${{ runner.temp }}/zips
           merge-multiple: true
       # Uploads only if all four zips are there, whole, and of the tag's version.
       - name: Upload the zips
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release/index.js upload "$TAG" assets
+        run: node scripts/release/index.js upload "$TAG" "$RUNNER_TEMP/zips"
