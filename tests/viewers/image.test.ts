@@ -80,6 +80,11 @@ class FakeHost extends FakeNode {
       this.children.push(kid);
     }
   }
+  prepend(...kids: FakeNode[]): void {
+    const after = this.children.filter((child) => !kids.includes(child));
+    this.append(...kids);
+    this.children = [...kids, ...after];
+  }
   addEventListener(type: string): void { this.listeners.add(type); }
   removeEventListener(type: string): void { this.listeners.delete(type); }
 }

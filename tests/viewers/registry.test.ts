@@ -409,6 +409,7 @@ describe('viewer registry', () => {
       'too-large': 'This file is too large for Prysmix to show.',
       'no-webgl': "This computer's graphics can't show 3D files.",
       password: "This PDF is password-protected, and Prysmix doesn't open protected files.",
+      protected: "This file is password-protected or copy-protected, and Prysmix doesn't open protected files.",
     });
   });
 });

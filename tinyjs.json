@@ -1,7 +1,7 @@
 {
   "name": "prysmix",
   "title": "Prysmix",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "id": "com.tenuvahdesigns.prysmix",
   "size": "1024x768",
   "icon": "assets/icon.png",
@@ -11,8 +11,8 @@
   "rememberWindows": true,
   "portable": true,
   "frontend": {
-    "build": "npm run build",
-    "dist": "dist",
+    "build": "node scripts/tinyjs.js guard && npm run build",
+    "dist": "dist-frontend",
     "dev": "npm run dev -- --host 127.0.0.1",
     "devUrl": "http://127.0.0.1:5173"
   },
@@ -23,10 +23,12 @@
     "icon": "assets/icon-512.png"
   },
   "fileExtensions": [
-    "png", "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp", "gif", "apng", "webp", "svg", "bmp", "ico", "avif",
+    "png", "jpg", "jpeg", "jfif", "jpe", "pjpeg", "pjp", "gif", "apng", "webp", "svg", "svgz", "bmp", "ico", "avif",
     "tif", "tiff", "psd", "psb", "xcf", "tga", "dds", "exr", "hdr", "heic", "heif", "jxl", "jp2", "qoi",
-    "pcx", "ppm", "pgm", "pbm",
-    "dng", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "pef",
+    "pcx", "ppm", "pgm", "pbm", "pnm", "pam", "pfm", "cur", "mng", "jng", "pct", "pict", "pcd", "sgi", "ras",
+    "xbm", "xpm", "wbmp", "dpx", "cin",
+    "dng", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "pef", "crw", "nrw", "srw", "rwl", "srf", "erf",
+    "3fr", "fff", "iiq", "kdc", "mef", "mos", "mrw", "x3f",
     "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg",
     "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff",
     "dxf", "dwg",
@@ -34,11 +36,15 @@
     "splat", "ksplat", "spz",
     "step", "stp", "iges", "igs", "brep", "brp",
     "pdf",
-    "txt", "log", "json", "xml", "yaml", "yml", "ini", "toml",
+    "txt", "log", "cir", "sp", "ld", "srt", "vtt",
+    "json", "xml", "yaml", "yml", "ini", "toml",
     "js", "jsx", "tsx", "py", "c", "h", "cc", "cpp", "hpp", "cs", "java", "kt", "swift", "go", "rs", "rb", "php", "lua",
-    "sh", "ps1", "bat", "css", "sql", "v", "sv", "vhd", "vhdl",
+    "sh", "ps1", "bat", "css", "sql", "v", "vh", "sv", "svh", "vhd", "vhdl",
+    "tcl", "xdc", "sdc", "asm", "s", "diff", "patch", "tex",
     "csv", "tsv",
     "md", "markdown",
-    "html", "htm"
+    "html", "htm",
+    "cbz", "cbr", "cb7", "cbt",
+    "epub", "mobi", "azw", "azw3", "fb2", "fbz"
   ]
 }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 // @ts-expect-error: a plain Node script with no type declarations
-import { builtAppPath, DATA_KEEP, keepingData, main, MISSING_TINYJS, tinyjsCommand } from '../../scripts/tinyjs.js';
+import { builtAppPath, DATA_KEEP, guardData, keepingData, main, MISSING_TINYJS, setDataAside, tinyjsCommand } from '../../scripts/tinyjs.js';
 
 type Pick = (
   base: string,
@@ -15,7 +15,10 @@ type Pick = (
 const pick = tinyjsCommand as Pick;
 const built = builtAppPath as (base: string, isWindows: boolean) => string;
 const launch = main as (mode: string, tinyjs: string | null) => Promise<number>;
-const keep = keepingData as (build: () => Promise<number>, base: string) => Promise<number>;
+type Rename = (from: string, to: string) => void;
+const keep = keepingData as (build: () => Promise<number>, base: string, options?: { rename?: Rename; waitMs?: number }) => Promise<number>;
+const aside = setDataAside as (base: string) => { problem: string | null; restore: () => string | null };
+const guard = guardData as (base: string) => number;
 const root = new URL('../../', import.meta.url);
 
 /** An exists() that knows only these files. */
@@ -83,13 +86,27 @@ describe('tinyjs dev server address', () => {
     expect(manifest.frontend.dev).toBe('npm run dev -- --host 127.0.0.1');
     expect(manifest.frontend.devUrl).toBe('http://127.0.0.1:5173');
   });
+});
 
-  it("keeps the built app's data folder through a rebuild that empties dist, whether it works or fails", async () => {
+describe("the built app's data folder", () => {
+  /** A project folder with a profile in dist/data, in the folder it is kept in, or both. */
+  function project(data: string | null, kept: string | null = null): { base: string; data: string; kept: string } {
     const base = mkdtempSync(join(tmpdir(), 'prysmix-keep-'));
     onTestFinished(() => { rmSync(base, { recursive: true, force: true }); });
-    const data = join(base, 'dist', 'data');
-    mkdirSync(join(data, 'WebView2'), { recursive: true });
-    writeFileSync(join(data, 'store.json'), '{"recentFiles":["sentinel"]}');
+    const paths = { base, data: join(base, 'dist', 'data'), kept: join(base, DATA_KEEP as string) };
+    for (const [dir, text] of [[paths.data, data], [paths.kept, kept]] as const) {
+      if (text === null) continue;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'store.json'), text);
+    }
+    return paths;
+  }
+  const stored = (dir: string): string => readFileSync(join(dir, 'store.json'), 'utf8');
+  const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("keeps the built app's data folder through a rebuild that empties dist, whether it works or fails", async () => {
+    const { base, data } = project('sentinel');
     /** A build as tinyjs's: it empties dist first, and may fail. */
     const build = (code: number) => (): Promise<number> => {
       expect(existsSync(data)).toBe(false);
@@ -103,5 +120,59 @@ describe('tinyjs dev server address', () => {
     await expect(keep(build(1), base)).rejects.toThrow('build failed');
     expect(readFileSync(join(data, 'store.json'), 'utf8')).toContain('sentinel');
     expect(existsSync(join(base, DATA_KEEP as string))).toBe(false);
+  });
+
+  it('is never at risk from a build while a second copy is kept beside it: nothing is built and both stay', async () => {
+    const error = quiet();
+    const { base, data, kept } = project('active', 'stale');
+    const build = vi.fn(() => Promise.resolve(0));
+    expect(await keep(build, base)).toBe(1);
+    expect(build).not.toHaveBeenCalled();
+    expect([stored(data), stored(kept)]).toEqual(['active', 'stale']);
+    expect(error.mock.calls.join()).toContain(DATA_KEEP);
+  });
+
+  it('stops the build when it cannot be moved out of the way, as while Prysmix is running', async () => {
+    quiet();
+    const { base, data, kept } = project('active');
+    const build = vi.fn(() => Promise.resolve(0));
+    const rename = vi.fn(() => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); });
+    expect(await keep(build, base, { rename, waitMs: 0 })).toBe(1);
+    expect(rename.mock.calls.length).toBeGreaterThan(1);
+    expect(build).not.toHaveBeenCalled();
+    expect(stored(data)).toBe('active');
+    expect(existsSync(kept)).toBe(false);
+  });
+
+  it('left behind by a run that was cut short is put back after the next build', async () => {
+    const { base, data, kept } = project(null, 'active');
+    expect(await keep(() => { mkdirSync(join(base, 'dist'), { recursive: true }); return Promise.resolve(0); }, base)).toBe(0);
+    expect(stored(data)).toBe('active');
+    expect(existsSync(kept)).toBe(false);
+  });
+
+  it('that cannot be put back fails the run, so the new app never starts on an empty one, and stays kept', async () => {
+    const error = quiet();
+    const { base, data, kept } = project('active');
+    const madeOne = (): Promise<number> => { mkdirSync(data, { recursive: true }); writeFileSync(join(data, 'store.json'), 'new'); return Promise.resolve(0); };
+    expect(await keep(madeOne, base)).toBe(1);
+    expect([stored(data), stored(kept)]).toEqual(['new', 'active']);
+    expect(error.mock.calls.join()).toContain(DATA_KEEP);
+  });
+
+  it('is guarded in a bare tinyjs build too: its front-end step fails while a profile is in dist', () => {
+    const error = quiet();
+    const { base } = project('active');
+    expect(guard(base)).toBe(1);
+    expect(error.mock.calls.join()).toContain('npm run app');
+    const { problem, restore } = aside(base);
+    expect(problem).toBeNull();
+    expect(guard(base)).toBe(0);
+    expect(restore()).toBeNull();
+    const manifest = JSON.parse(readFileSync(new URL('tinyjs.json', root), 'utf8')) as { frontend: { build: string; dist: string } };
+    expect(manifest.frontend.build).toBe('node scripts/tinyjs.js guard && npm run build');
+    // Vite empties its own folder, never dist.
+    expect(manifest.frontend.dist).toBe('dist-frontend');
+    expect(readFileSync(new URL('vite.config.ts', root), 'utf8')).not.toContain("'./dist'");
   });
 });

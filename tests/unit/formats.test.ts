@@ -19,13 +19,16 @@ import {
 const SPEC: Record<FileKind, { release: Release; extensions: string[] }> = {
   'native-image': {
     release: 'v1',
-    extensions: ['png', 'jpg', 'jpeg', 'jfif', 'jpe', 'pjpeg', 'pjp', 'gif', 'apng', 'webp', 'svg', 'bmp', 'ico', 'avif'],
+    extensions: ['png', 'jpg', 'jpeg', 'jfif', 'jpe', 'pjpeg', 'pjp', 'gif', 'apng', 'webp', 'svg', 'svgz', 'bmp', 'ico', 'avif'],
   },
   'magick-image': {
     release: 'v1',
     extensions: [
       'tif', 'tiff', 'psd', 'psb', 'xcf', 'tga', 'dds', 'exr', 'hdr', 'heic', 'heif', 'jxl', 'jp2', 'qoi',
-      'pcx', 'ppm', 'pgm', 'pbm', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'raf', 'rw2', 'pef',
+      'pcx', 'ppm', 'pgm', 'pbm', 'pnm', 'pam', 'pfm', 'cur', 'mng', 'jng', 'pct', 'pict', 'pcd', 'sgi', 'ras',
+      'xbm', 'xpm', 'wbmp', 'dpx', 'cin',
+      'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'raf', 'rw2', 'pef', 'crw', 'nrw', 'srw', 'rwl', 'srf', 'erf',
+      '3fr', 'fff', 'iiq', 'kdc', 'mef', 'mos', 'mrw', 'x3f',
     ],
   },
   video: { release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg'] },
@@ -38,22 +41,26 @@ const SPEC: Record<FileKind, { release: Release; extensions: string[] }> = {
   pdf: { release: 'v1.3', extensions: ['pdf'] },
   markdown: { release: 'v1.3', extensions: ['md', 'markdown'] },
   html: { release: 'v1.3', extensions: ['html', 'htm'] },
-  text: { release: 'v1.3', extensions: ['txt', 'log'] },
+  text: { release: 'v1.3', extensions: ['txt', 'log', 'cir', 'sp', 'ld', 'srt', 'vtt'] },
   data: { release: 'v1.3', extensions: ['json', 'xml', 'yaml', 'yml', 'ini', 'toml'] },
   code: {
     release: 'v1.3',
     extensions: [
       'js', 'jsx', 'tsx', 'py', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'java', 'kt', 'swift', 'go', 'rs', 'rb', 'php',
-      'lua', 'sh', 'ps1', 'bat', 'css', 'sql', 'v', 'sv', 'vhd', 'vhdl',
+      'lua', 'sh', 'ps1', 'bat', 'css', 'sql', 'v', 'vh', 'sv', 'svh', 'vhd', 'vhdl',
+      'tcl', 'xdc', 'sdc', 'asm', 's', 'diff', 'patch', 'tex',
     ],
   },
   table: { release: 'v1.3', extensions: ['csv', 'tsv'] },
+  // Written out from spec/requirements/books.
+  comic: { release: 'v1.7', extensions: ['cbz', 'cbr', 'cb7', 'cbt'] },
+  ebook: { release: 'v1.7', extensions: ['epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz'] },
 };
 
 const ROWS = (Object.keys(SPEC) as FileKind[]).flatMap((kind) =>
   SPEC[kind].extensions.map((ext) => [ext, kind, SPEC[kind].release] as const)
 );
-/** What this build shows: every kind of every release up to v1.3, documents included. */
+/** What this build shows: every kind of every release up to v1.7. */
 const SHOWN = ROWS.map(([ext]) => ext);
 
 describe('getExtension', () => {
@@ -94,8 +101,8 @@ describe('each extension in the spec', () => {
     expect([...ALL_EXTENSIONS].sort()).toEqual(ROWS.map(([ext]) => ext).sort());
   });
 
-  it('leave .mtl, .mid and the Office and e-book formats unknown', () => {
-    const notSupported = ['docx', 'xlsx', 'epub', 'pptx', 'odt', 'ods', 'rtf', 'doc', 'xls'].map((ext) => `a.${ext}`);
+  it('leave .mtl, .mid and the Office formats unknown', () => {
+    const notSupported = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'rtf', 'doc', 'xls'].map((ext) => `a.${ext}`);
     for (const path of ['a.mtl', 'a.mid', 'a.midi', 'a.raw', ...notSupported, 'noextension']) {
       expect(classifyFile(path), path).toBeNull();
       expect(fileRelease(path), path).toBeNull();
@@ -111,13 +118,13 @@ describe('each extension in the spec', () => {
 });
 
 describe('the running release', () => {
-  it('is v1.3', () => {
-    expect(CURRENT_RELEASE).toBe('v1.3');
+  it('is v1.7', () => {
+    expect(CURRENT_RELEASE).toBe('v1.7');
   });
 
-  it('shows images, video, audio, 2D CAD, 3D meshes, splats, 3D CAD, PDF, text, data and code, tables, Markdown and HTML', () => {
+  it('shows images, video, audio, 2D CAD, 3D meshes, splats, 3D CAD, PDF, text, data and code, tables, Markdown, HTML, comics and e-books', () => {
     expect([...viewableKinds()].sort()).toEqual([
-      'audio', 'cad-2d', 'cad-3d', 'code', 'data', 'html', 'magick-image', 'markdown', 'mesh-3d', 'native-image', 'pdf', 'splat-3d', 'table', 'text', 'video',
+      'audio', 'cad-2d', 'cad-3d', 'code', 'comic', 'data', 'ebook', 'html', 'magick-image', 'markdown', 'mesh-3d', 'native-image', 'pdf', 'splat-3d', 'table', 'text', 'video',
     ]);
   });
 
@@ -135,7 +142,14 @@ describe('the running release', () => {
   });
 
   it('has a viewer for every kind it knows, so none is left to come', () => {
-    expect([...viewableKinds('v1.3')].sort()).toEqual(Object.keys(SPEC).sort());
+    expect([...viewableKinds('v1.7')].sort()).toEqual(Object.keys(SPEC).sort());
+  });
+
+  it('adds comics and e-books in v1.7', () => {
+    expect(viewableKinds('v1.3').has('comic')).toBe(false);
+    expect(viewableKinds('v1.3').has('ebook')).toBe(false);
+    expect(viewableKinds('v1.7').has('comic')).toBe(true);
+    expect(viewableKinds('v1.7').has('ebook')).toBe(true);
   });
 
   it('showed only images, video and audio in v1', () => {

@@ -10,6 +10,12 @@ interface Proc {
   name?: string;
 }
 
+/** What is kept of a process a launch started. */
+interface Seen {
+  created: number;
+  image: string;
+}
+
 interface ReaperOptions {
   pollMs?: number;
   since?: number;
@@ -21,13 +27,13 @@ interface ReaperOptions {
 const { track, survivors, parseWindowsList, parsePsList, reaper, listProcesses, imageName } = reapModule as unknown as {
   track: (
     processes: Proc[],
-    tracked: Map<number, number>,
+    tracked: Map<number, Seen>,
     rootPid: number,
     since: number,
     gone?: Map<number, number>,
     now?: number,
   ) => void;
-  survivors: (processes: Proc[], tracked: Map<number, number>) => Proc[];
+  survivors: (processes: Proc[], tracked: Map<number, Seen>) => Proc[];
   parseWindowsList: (text: string) => Proc[];
   parsePsList: (text: string, now: number) => Proc[];
   listProcesses: () => Promise<Proc[]>;
@@ -51,7 +57,7 @@ const FINISH_BOUND_MS = 15000;
 
 describe('track and survivors', () => {
   it('follows descendants through a parent that has already exited', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     // 10 (root) started 11 (npm), which started 12 (vite); then 11 exited.
     track([{ pid: 11, ppid: 10, created: 1000, name: 'node' }, { pid: 12, ppid: 11, created: 1100, name: 'node' }], tracked, 10, 900);
     const after: Proc[] = [{ pid: 12, ppid: 11, created: 1100, name: 'node' }, { pid: 50, ppid: 1, created: 1200, name: 'node' }];
@@ -60,7 +66,7 @@ describe('track and survivors', () => {
   });
 
   it('ignores strangers, older processes and a reused parent PID', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     track(
       [
         { pid: 20, ppid: 10, created: 20000, name: 'node' },
@@ -76,12 +82,12 @@ describe('track and survivors', () => {
   });
 
   it('does not count a reused PID as a survivor', () => {
-    const tracked = new Map([[30, 1000]]);
+    const tracked = new Map([[30, { created: 1000, image: 'node' }]]);
     expect(survivors([{ pid: 30, ppid: 1, created: 90000, name: 'node' }], tracked)).toEqual([]);
   });
 
   it('does not adopt an unrelated child when a tracked parent PID was reused by a live process', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     const gone = new Map<number, number>();
     track([{ pid: 20, ppid: 10, created: 20000, name: 'node' }], tracked, 10, 19000, gone, 20500);
     // 20 exited; its PID now belongs to an unrelated process created much later, which has a child.
@@ -95,7 +101,7 @@ describe('track and survivors', () => {
   });
 
   it('does not adopt a child created after its tracked parent exited, even if the PID is free again', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     const gone = new Map<number, number>();
     track([{ pid: 20, ppid: 10, created: 20000, name: 'node' }], tracked, 10, 19000, gone, 20500);
     track([], tracked, 10, 19000, gone, 25000); // 20 is first seen gone at 25000
@@ -106,17 +112,17 @@ describe('track and survivors', () => {
   });
 
   it('does not adopt a child of a reused root PID after the root exited', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     const gone = new Map<number, number>();
     track([{ pid: 10, ppid: 1, created: 19500, name: 'node' }], tracked, 10, 19000, gone, 20000);
-    expect(tracked.get(10)).toBe(19500);
+    expect(tracked.get(10)?.created).toBe(19500);
     track([], tracked, 10, 19000, gone, 21000); // root exited
     track([{ pid: 10, ppid: 1, created: 50000, name: 'node' }, { pid: 90, ppid: 10, created: 50500, name: 'node' }], tracked, 10, 19000, gone, 51000);
     expect(tracked.has(90)).toBe(false);
   });
 
   it('never adopts a process that reused a fast-exiting root PID before the first snapshot', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     const gone = new Map<number, number>();
     // The root (pid 10, started at 19000) exited before any snapshot; pid 10 now is another process.
     track([{ pid: 10, ppid: 1, created: 50000, name: 'node' }, { pid: 90, ppid: 10, created: 50500, name: 'node' }], tracked, 10, 19000, gone, 51000);
@@ -147,7 +153,7 @@ describe('parsers', () => {
 
 describe('which survivors are ended', () => {
   it('ends only the kinds of process a launch runs, never an editor a launch process started', () => {
-    const tracked = new Map<number, number>();
+    const tracked = new Map<number, Seen>();
     const tree: Proc[] = [
       { pid: 10, ppid: 1, created: 1000, name: 'cmd.exe' },
       { pid: 11, ppid: 10, created: 1100, name: 'node.exe' }, // the dev server
@@ -158,8 +164,36 @@ describe('which survivors are ended', () => {
       { pid: 16, ppid: 12, created: 1600, name: 'notepad.exe' },
     ];
     track(tree, tracked, 10, 1000);
-    expect(survivors(tree, tracked).map((p) => p.pid)).toEqual([10, 11, 12, 13, 15]);
+    expect(survivors(tree, tracked).map((p) => p.pid)).toEqual([10, 11, 12, 13]);
     expect(imageName('C:\\Windows\\System32\\CMD.EXE')).toBe('cmd');
+  });
+
+  it("leaves an editor's terminal, build and language server running, and what a file opens in, beside a Vite it ends", () => {
+    const tracked = new Map<number, Seen>();
+    const tree: Proc[] = [
+      { pid: 10, ppid: 1, created: 1000, name: 'cmd.exe' },
+      { pid: 11, ppid: 10, created: 1010, name: 'tjs.exe' },
+      { pid: 12, ppid: 11, created: 1020, name: 'cmd.exe' },
+      { pid: 13, ppid: 12, created: 1030, name: 'node.exe' }, // npm
+      { pid: 14, ppid: 13, created: 1040, name: 'node.exe' }, // Vite
+      { pid: 15, ppid: 14, created: 1050, name: 'esbuild.exe' },
+      { pid: 20, ppid: 11, created: 1060, name: 'launcher.exe' },
+      { pid: 21, ppid: 20, created: 1070, name: 'msedgewebview2.exe' },
+      { pid: 22, ppid: 21, created: 1080, name: 'msedgewebview2.exe' },
+      { pid: 30, ppid: 20, created: 1090, name: 'Code.exe' }, // Edit
+      { pid: 31, ppid: 30, created: 1100, name: 'node.exe' }, // its language server
+      { pid: 32, ppid: 30, created: 1110, name: 'bash.exe' }, // its terminal
+      { pid: 33, ppid: 32, created: 1120, name: 'node.exe' }, // a build in it
+      { pid: 34, ppid: 30, created: 1130, name: 'msedgewebview2.exe' },
+      { pid: 40, ppid: 20, created: 1140, name: 'cmd.exe' }, // Edit on a type that opens in a console
+      { pid: 41, ppid: 40, created: 1150, name: 'node.exe' },
+    ];
+    track(tree, tracked, 10, 1000);
+    expect(survivors(tree, tracked).map((p) => p.pid)).toEqual([10, 11, 12, 13, 14, 15, 20, 21, 22]);
+    // Nor is one taken in later, once the editor has gone and only its children are left.
+    const later = tree.filter(({ pid }) => pid !== 30 && pid !== 40);
+    track(later, tracked, 10, 1000);
+    expect(survivors(later, tracked).map((p) => p.pid)).toEqual([10, 11, 12, 13, 14, 15, 20, 21, 22]);
   });
 
   it('kills the dev server but leaves the editor running, on a normal exit and on an interrupt', async () => {

@@ -4,6 +4,47 @@ All notable changes to tinyjs. Versions are git tags (`vX.Y.Z`); a tag push
 builds and publishes the release. The rendered version of this file lives at
 https://tinyjs.app/changelog.
 
+## 0.83.3 — 2026-12-23
+
+- **Fix (macOS, Linux): dropping a file on a window no longer replaces the
+  app with it** ([#133](https://github.com/tarwin/tinyjsapp/issues/133)). A
+  picture dropped where the page had no drop handler was opened by the
+  webview over the app, and one dropped on a text field had its path typed
+  in. Both are now cancelled, as is navigating to a link or picture dragged
+  in from a browser. `tiny.win.onDrop`, the page's own drop handlers,
+  `<input type="file">` and dragging text work as before. An app that relied
+  on a dropped picture taking over the window should show it from `onDrop`.
+  Still open on Linux: a file dropped on `<input type="file">` isn't chosen
+  (before, it opened over the app); `onDrop` gets its path.
+- **Fix (Windows): text can be dragged into text fields, and files dropped
+  on `<input type="file">`.** The Windows launcher cancelled every drop the
+  page didn't handle; it now follows the same rules as the other two.
+- **Fix (Windows): `app.paths()` uses backslashes throughout**
+  ([#132](https://github.com/tarwin/tinyjsapp/issues/132)). It mixed the
+  two (`C:\Users\me\AppData\Roaming/com.myapp`). The folders are the same
+  ones; an app that saved one of these strings and compares it with a new one
+  should normalize both first.
+
+## 0.83.2 — 2026-12-21
+
+- **Fix (macOS): windows opened by a windowless app (`"mainWindow": false`)
+  couldn't load module scripts.** The launcher turned on WebKit's file://
+  access settings only for apps with a main window, so every `win.open`
+  window of a windowless app came up blank when its page used a
+  `crossorigin` module script (every Vite build), and `fetch`/XHR of the
+  app's own files failed. Windowless apps now get the same settings as
+  any other file:// app, as they already did on Linux. A side effect:
+  `"downloads"` now defaults to `auto` for these apps too, as it does for
+  every other file:// app (it was `ask`).
+- **Docs (Linux): the AppIndicator library is now listed as required.**
+  The Linux launcher links `libayatana-appindicator3` (for tray icons), so
+  without it neither tinyjs nor any app built with it starts, even an app
+  with no tray icon; the install page only listed WebKitGTK
+  ([#130](https://github.com/tarwin/tinyjsapp/issues/130)). The install
+  page, the Linux build notes and `tinyjs doctor` now name it, and doctor
+  fails with the install command when the launcher needs it and it's
+  missing.
+
 ## 0.83.1 — 2026-12-17
 
 - **Fix (Windows): frameless windows had no minimize / maximize / restore

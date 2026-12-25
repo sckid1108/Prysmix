@@ -1,10 +1,12 @@
 // Runs Prysmix through tinyjs.
 //   node scripts/tinyjs.js dev   tinyjs dev: the Vite dev server in a tinyjs window (npm start)
 //   node scripts/tinyjs.js app   tinyjs build, then start the built app (npm run app)
+//   node scripts/tinyjs.js guard  fails while dist/data holds a profile, which a build would empty: the
+//                                 first step of tinyjs.json's front-end build, so a bare tinyjs build has it too
 // tinyjs is taken from tools/tinyjs (the unpacked release, gitignored) if it is there,
 // otherwise from the PATH.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reaper } from './reap.js';
@@ -53,38 +55,92 @@ export function builtAppPath(base = root, isWindows = windows) {
  */
 export const DATA_KEEP = '.prysmix-data-keep';
 
-/** Moves `from` to `to`, copying where a rename can't (another drive), and never over something already at `to`. */
-function moveFolder(from, to) {
-  if (!existsSync(from) || existsSync(to)) return false;
+/** Whether anything is at `path`, a broken link included. */
+function isThere(path) {
   try {
-    renameSync(from, to);
+    lstatSync(path);
+    return true;
   } catch {
-    cpSync(from, to, { recursive: true });
-    rmSync(from, { recursive: true, force: true });
+    return false;
   }
-  return true;
+}
+
+/** How many times a move is tried, and the wait between: a virus scanner may hold a file of it for a moment. */
+const MOVE_TRIES = 5;
+const MOVE_WAIT_MS = 200;
+
+/**
+ * Moves the folder `from` to `to` by its name alone, so it is wholly in one place or the other: a copy
+ * of a profile that is in use would be a broken one. Null once it is done, else why it couldn't be.
+ */
+function moveFolder(from, to, { rename = renameSync, waitMs = MOVE_WAIT_MS } = {}) {
+  let error;
+  for (let i = 0; i < MOVE_TRIES; i++) {
+    if (i > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    try {
+      rename(from, to);
+      return null;
+    } catch (err) {
+      error = err;
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
- * Runs `build` with dist/data kept out of its way, and puts it back afterwards, whether the
- * build worked or not: `tinyjs build` and Vite both empty dist. A folder kept by a run that
- * was cut short goes back first.
+ * Moves dist/data out of a build's way, to DATA_KEEP: `tinyjs build` empties dist. `problem` says why
+ * there must be no build: there are two profiles, and only the user can tell which is theirs, or the
+ * profile can't be moved. Nothing has changed then. Otherwise `restore` puts it back after the build,
+ * and gives null, or why it is still in DATA_KEEP. A profile left there by a run that was cut short
+ * stays for this one to put back.
  */
-export async function keepingData(build, base = root) {
+export function setDataAside(base = root, options = {}) {
   const data = join(base, 'dist', 'data');
   const keep = join(base, DATA_KEEP);
   const restore = () => {
-    if (!existsSync(keep)) return;
+    if (!isThere(keep)) return null;
+    if (isThere(data)) return `Prysmix's data is still in ${keep}: ${data} exists too, so neither was touched. Keep the one you want as ${data}, and move the other elsewhere.`;
     mkdirSync(join(base, 'dist'), { recursive: true });
-    if (!moveFolder(keep, data)) console.error(`Prysmix's data was kept in ${keep}: ${data} exists too, so it was left there.`);
+    const failed = moveFolder(keep, data, options);
+    return failed && `Prysmix's data is still in ${keep}: it couldn't be moved back to ${data} (${failed}). Run the build again to put it back.`;
   };
-  restore();
-  moveFolder(data, keep);
-  try {
-    return await build();
-  } finally {
-    restore();
+  if (!isThere(data)) return { problem: null, restore };
+  if (isThere(keep)) {
+    return { problem: `Both ${data} and ${keep} hold Prysmix data, and a build could lose one of them. Keep the one you want as ${data}, and move the other elsewhere. Nothing was built.`, restore: () => null };
   }
+  const failed = moveFolder(data, keep, options);
+  if (failed) return { problem: `Prysmix's data in ${data} couldn't be moved out of the build's way (${failed}). Quit Prysmix and try again. Nothing was built.`, restore: () => null };
+  return { problem: null, restore };
+}
+
+/**
+ * Runs `build` with dist/data out of its way (setDataAside), and puts it back afterwards, whether the
+ * build worked or not. Resolves with the build's exit code, or 1 if there was no build, or the data
+ * couldn't be put back: the new app must not start then, as it would make itself an empty profile.
+ */
+export async function keepingData(build, base = root, options = {}) {
+  const { problem, restore } = setDataAside(base, options);
+  if (problem) {
+    console.error(problem);
+    return 1;
+  }
+  let code;
+  let left;
+  try {
+    code = await build();
+  } finally {
+    left = restore();
+    if (left) console.error(left);
+  }
+  return left ? code || 1 : code;
+}
+
+/** 1, saying why, while a profile is in dist/data for a build to empty; else 0. */
+export function guardData(base = root) {
+  const data = join(base, 'dist', 'data');
+  if (!isThere(data)) return 0;
+  console.error(`${data} holds Prysmix's data, which tinyjs build would delete: use npm run app or npm run package, which keep it.`);
+  return 1;
 }
 
 /** Runs a command in the project folder and resolves with its exit code. */
@@ -117,8 +173,9 @@ function run(command, args) {
   });
 }
 
-/** Runs `dev` or `app` and resolves with the exit code; tinyjs is the command tinyjsCommand found. */
+/** Runs `dev`, `app` or `guard` and resolves with the exit code; tinyjs is the command tinyjsCommand found. */
 export async function main(mode, tinyjs = tinyjsCommand()) {
+  if (mode === 'guard') return guardData();
   if (mode !== 'dev' && mode !== 'app') {
     console.error('usage: node scripts/tinyjs.js dev|app');
     return 2;

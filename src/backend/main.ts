@@ -1,4 +1,4 @@
-import { READ_ERROR_CODES, tjs, type BackendApi, type PathKind, type ReadFileError, type TinyBackendApp, type TjsFileWatcher } from '../shared/bridge';
+import { READ_ERROR_CODES, tjs, type BackendApi, type PathKind, type ReadFileError, type TinyBackendApp, type TjsFileHandle, type TjsFileWatcher } from '../shared/bridge';
 import { encodeBase64 } from '../shared/bytes';
 import { isSupportedFile, isViewableFile } from '../shared/formats';
 import { dirname, joinPath } from '../shared/paths';
@@ -27,19 +27,60 @@ function comparable(path: string): string {
   return /^[A-Za-z]:/.test(slashed) || slashed.startsWith('//') ? slashed.toLowerCase() : slashed;
 }
 
+/** `err` as the page is told of it: an Error naming the `ReadFileError` it means, if it means one. */
+function readFailure(err: unknown): unknown {
+  const reason = readFileError(err);
+  return reason ? new Error(reason) : err;
+}
+
+/** Up to `length` of an open file's bytes from `offset`: fewer only where the file ends. */
+async function readUpTo(handle: TjsFileHandle, offset: number, length: number): Promise<Uint8Array> {
+  const bytes = new Uint8Array(length);
+  let filled = 0;
+  // A read may give fewer bytes than asked for: read on until the range is full, or the file ends.
+  // Each further read goes to a buffer of its own, not a view part-way into `bytes`.
+  while (filled < length) {
+    const part = filled === 0 ? bytes : new Uint8Array(length - filled);
+    const read = await handle.read(part, offset + filled);
+    if (!read) break;
+    if (part !== bytes) bytes.set(part.subarray(0, read), filled);
+    filled += read;
+  }
+  return bytes.subarray(0, filled);
+}
+
+/** Throws unless `length` is one a file can have. */
+function checkRange(offset: number, length: number): void {
+  if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
+    throw new RangeError(`No range of ${String(length)} bytes at ${String(offset)}`);
+  }
+}
+
 /**
- * `path` itself, if, with every link resolved, it is in the folder of the document at
- * `document` or below it; else an Error 'not-found', so a link that leads out of the
- * folder reads as nothing there. Checked again before every read.
+ * Opens `path` and gives it to `use`, with its size, if it is really in the folder of the
+ * document at `document` or below it; else an Error 'not-found', so a link that leads out
+ * of the folder reads as nothing there. A path can lead somewhere else from one moment to
+ * the next, so what is checked is the open file: the path is resolved, and must name, inside
+ * the folder and with no link left in it, the very file that is open. Where the disk doesn't
+ * tell files apart, that can't be known, and the file is refused.
  */
-async function siblingPath(document: string, path: string): Promise<string> {
-  const [folder, target] = await Promise.all([tjs().realPath(dirname(document)), tjs().realPath(path)]).catch((err: unknown) => {
-    const reason = readFileError(err);
-    throw reason ? new Error(reason) : err;
-  });
-  const root = comparable(folder);
-  if (!comparable(target).startsWith(`${root}/`)) throw new Error('not-found');
-  return path;
+async function withSibling<T>(document: string, path: string, use: (handle: TjsFileHandle, size: number) => T | Promise<T>): Promise<T> {
+  const outside = (): Error => new Error('not-found');
+  const handle = await tjs().open(path, 'r').catch((err: unknown) => { throw readFailure(err); });
+  try {
+    const opened = await handle.stat();
+    const [folder, target] = await Promise.all([tjs().realPath(dirname(document)), tjs().realPath(path)]);
+    if (!comparable(target).startsWith(`${comparable(folder)}/`)) throw outside();
+    const inside = await tjs().stat(target);
+    if (!opened.isFile || !opened.ino || opened.ino !== inside.ino || opened.dev !== inside.dev) throw outside();
+    // Still what it resolves to: no folder on the way became a link meanwhile.
+    if (comparable(await tjs().realPath(target)) !== comparable(target)) throw outside();
+    return await use(handle, opened.size);
+  } catch (err) {
+    throw readFailure(err);
+  } finally {
+    await handle.close();
+  }
 }
 
 async function listFolder(dir: string): Promise<string[]> {
@@ -133,38 +174,23 @@ export const api: BackendApi = {
     try {
       bytes = await tjs().readFile(path);
     } catch (err) {
-      const reason = readFileError(err);
-      throw reason ? new Error(reason) : err;
+      throw readFailure(err);
     }
     return encodeBase64(bytes);
   },
 
   async readFileRange({ path, offset, length }) {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
-      throw new RangeError(`No range of ${String(length)} bytes at ${String(offset)}`);
-    }
-    const bytes = new Uint8Array(length);
-    let filled = 0;
+    checkRange(offset, length);
     try {
       const handle = await tjs().open(path, 'r');
       try {
-        // A read may give fewer bytes than asked for: read on until the range is full, or the file ends.
-        // Each further read goes to a buffer of its own, not a view part-way into `bytes`.
-        while (filled < length) {
-          const part = filled === 0 ? bytes : new Uint8Array(length - filled);
-          const read = await handle.read(part, offset + filled);
-          if (!read) break;
-          if (part !== bytes) bytes.set(part.subarray(0, read), filled);
-          filled += read;
-        }
+        return encodeBase64(await readUpTo(handle, offset, length));
       } finally {
         await handle.close();
       }
     } catch (err) {
-      const reason = readFileError(err);
-      throw reason ? new Error(reason) : err;
+      throw readFailure(err);
     }
-    return encodeBase64(bytes.subarray(0, filled));
   },
 
   async grantFolderRead({ path }, app, meta) {
@@ -178,25 +204,27 @@ export const api: BackendApi = {
     }
   },
 
-  async siblingSize({ document, path }) {
+  async revokeFolderRead({ token }, app, meta) {
     try {
-      return (await tjs().stat(await siblingPath(document, path))).size;
-    } catch (err) {
-      const reason = err instanceof Error && (err.message === 'not-found' || err.message === 'no-permission') ? null : readFileError(err);
-      throw reason ? new Error(reason) : err;
+      return await app.files.revoke?.(meta.window, token) ?? false;
+    } catch {
+      return false;
     }
   },
 
-  async readSiblingBytes({ document, path }) {
-    const inside = await siblingPath(document, path);
-    let bytes: Uint8Array;
-    try {
-      bytes = await tjs().readFile(inside);
-    } catch (err) {
-      const reason = readFileError(err);
-      throw reason ? new Error(reason) : err;
-    }
-    return encodeBase64(bytes);
+  siblingSize({ document, path }) {
+    return withSibling(document, path, (_handle, size) => size);
+  },
+
+  async readSiblingBytes({ document, path, size }) {
+    checkRange(0, size);
+    return withSibling(document, path, async (handle, now) => {
+      if (now > size) throw new Error('The file has changed.');
+      // One byte more than there should be tells a file that is growing as it is read.
+      const bytes = await readUpTo(handle, 0, size + 1);
+      if (bytes.length > size) throw new Error('The file has changed.');
+      return encodeBase64(bytes);
+    });
   },
 
   async pathKinds({ paths }) {
@@ -249,8 +277,7 @@ export const api: BackendApi = {
     try {
       return (await tjs().stat(path)).size;
     } catch (err) {
-      const reason = readFileError(err);
-      throw reason ? new Error(reason) : err;
+      throw readFailure(err);
     }
   },
 

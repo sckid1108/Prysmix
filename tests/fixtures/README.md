@@ -269,11 +269,52 @@ back with pdfjs-dist from `node_modules`, and fails if a file doesn't open (or r
 | `documents/password.pdf` | 1,055 B | One page encrypted with the Standard security handler (RC4 40-bit, revision 2), user password `prysmix`: it doesn't open without it | `make_pdfs.mjs` |
 | `documents/damaged.pdf` | 64 B | The start of `multipage.pdf`, cut off after its catalog, before any page exists | `make_pdfs.mjs` |
 
+## Comics, e-books and more pictures (spec/requirements/books, images)
+
+Not made by `make_fixtures.py` either, and running it rewrites this README without this section, so
+put it back after a rerun. Run `python tests/fixtures/books/make_books.py` to remake them all. The pages
+are drawn with Pillow and the text was written for Prysmix, so they're its own and covered by the
+project's GPLv3 licence. RAR 7, 7-Zip, ImageMagick and Calibre write the formats Python can't.
+
+| File | Size | What it is |
+| --- | ---: | --- |
+| `books/sample.cbz` | 8,895 B | A comic: three 300 x 450 PNG pages, each a flat colour with its number, stored out of order and named `page1`, `page2` and `page10`, with a `ComicInfo.xml` and a `__MACOSX` file that must be left out |
+| `books/sample.cbr` | 8,384 B | The same comic as a solid RAR 5 archive |
+| `books/sample.cb7` | 8,316 B | The same comic as a 7-Zip archive |
+| `books/sample.cbt` | 20,480 B | The same comic as a TAR archive |
+| `books/protected.cbr` | 9,097 B | The same comic with a password |
+| `books/protected-names.cbr` | 9,422 B | The same, with its file names encrypted too |
+| `books/protected.cb7` | 8,345 B | The same as a 7-Zip archive with a password |
+| `books/sample.epub` | 14,118 B | An EPUB 3 book: an SVG cover, two chapters and notes, with a style sheet, a picture whose name has a space, nested contents, links inside the book and to the web, and a script that would change the title if it ran |
+| `books/protected.epub` | 14,436 B | The same book with an `encryption.xml` that says a chapter is encrypted (it is not) |
+| `books/sample.mobi` | 86,911 B | The same book as a Kindle MOBI 6 file |
+| `books/sample.azw3` | 33,625 B | The same book as a Kindle KF8 file |
+| `books/protected.azw` | 86,911 B | `sample.mobi` with the encryption type of a protected book in its header (its text is not encrypted) |
+| `books/sample.fb2` | 17,623 B | A FictionBook in Windows-1251, with a cover, an epigraph, verse, a table, a note and pictures |
+| `books/sample.fbz` | 11,029 B | The same FictionBook, zipped |
+| `images/magick/sample.pnm` | 230,415 B | 320x240 test card |
+| `images/magick/sample.pam` | 230,463 B | 320x240 test card |
+| `images/magick/sample.pfm` | 230,415 B | 160x120 test card |
+| `images/magick/sample.cur` | 79,262 B | 160x120 Windows cursor |
+| `images/magick/sample.mng` | 3,207 B | 320x240 test card, one frame |
+| `images/magick/sample.jng` | 3,833 B | 320x240 test card |
+| `images/magick/sample.pct` | 9,404 B | 320x240 QuickDraw picture |
+| `images/magick/sample.pict` | 9,404 B | Copy of `sample.pct` |
+| `images/magick/sample.sgi` | 15,661 B | 320x240 test card |
+| `images/magick/sample.ras` | 230,432 B | 320x240 Sun raster |
+| `images/magick/sample.xbm` | 60,086 B | 320x240 black and white |
+| `images/magick/sample.xpm` | 41,749 B | 160x120 test card |
+| `images/magick/sample.wbmp` | 9,606 B | 320x240 black and white |
+| `images/magick/sample.dpx` | 65,792 B | 160x120 test card |
+| `images/magick/sample.cin` | 59,648 B | 160x120 test card |
+| `images/magick/preview.nef` | 31,243 B | What Prysmix reads of a camera RAW that holds its own preview: TIFF data with orientation 8, then a 1600x1200 JPEG, red on its left and blue on its right. It holds no sensor data |
+
 ## Not included
 
 Camera RAWs other than DNG (`.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`) are
 proprietary formats that only the cameras themselves write, and no tool on the build machine can
-make them. Samples of unknown licence weren't downloaded. `sample.dng` is the camera RAW fixture.
+make them. Samples of unknown licence weren't downloaded. `sample.dng` and `preview.nef` are the camera RAW
+fixtures. For 1.7.0, one to three real files of each RAW type, from raw.pixls.us, were tried by hand and not kept.
 
 A file name with `?` isn't included: Windows doesn't allow it, and the repository must check out
 on Windows. `edge/photo #1.png` covers the URL-encoding case with `#`.

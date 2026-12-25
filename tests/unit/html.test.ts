@@ -2,7 +2,7 @@
 import { describe, expect, it, type Mock, vi } from 'vitest';
 import { followLink } from '../../src/frontend/documents/bind';
 import { cleanPage } from '../../src/frontend/documents/clean';
-import { cssBudget, FRAME_PAGE, FRAME_POLICY, localizeCss, localStyles, MAX_CSS_IMPORTS, readHtml, type StyleLoader } from '../../src/frontend/documents/html';
+import { cssBudget, FRAME_PAGE, FRAME_POLICY, localizeCss, localStyles, MAX_CSS_IMPORTS, MAX_LINKED_SHEETS, MAX_SHEET_CSS, readHtml, type StyleLoader } from '../../src/frontend/documents/html';
 
 const open = vi.hoisted(() => vi.fn());
 vi.mock('../../src/shared/bridge', () => ({ tiny: () => ({ app: { shell: { open } } }) }));
@@ -230,6 +230,40 @@ describe('localStyles', () => {
     expect(first?.getAttribute('style')).toBe('background-image: url("blob:x/1"); color: red');
     expect(first?.getAttribute('class')).toBe('x');
     expect(second?.hasAttribute('style')).toBe(false);
+  });
+
+  const links = (hrefs: readonly string[]) => readHtml(`${hrefs.map((href) => `<link rel="stylesheet" href="${href}">`).join('')}<p>x</p>`);
+  const total = (styles: readonly string[]): number => styles.reduce((sum, css) => sum + css.length, 0);
+
+  it('stops adding a sheet linked over and over once the page has its fill, and works on no more than it adds', async () => {
+    const sheet = `h1 { background: url(a.png) }${' '.repeat(65_507)}`;
+    const loader = loaderOf({ 'a.png': 'blob:x/1' }, { 'a.css': sheet });
+    const styles = await localStyles(links(Array.from({ length: 200 }, () => 'a.css')), loader);
+    expect(total(styles)).toBeLessThanOrEqual(MAX_SHEET_CSS);
+    expect(total(styles)).toBeGreaterThan(MAX_SHEET_CSS - 2 * sheet.length);
+    // A sheet that isn't added has none of its pictures looked for either.
+    expect(loader.load.mock.calls.length).toBeLessThanOrEqual(styles.length + 1);
+  });
+
+  it('takes no more links than the limit, however small the sheet', async () => {
+    const loader = loaderOf({}, { 'a.css': 'p{}' });
+    expect(await localStyles(links(Array.from({ length: MAX_LINKED_SHEETS + 50 }, () => 'a.css')), loader)).toHaveLength(MAX_LINKED_SHEETS);
+    expect(loader.loadStylesheet).toHaveBeenCalledTimes(MAX_LINKED_SHEETS);
+  });
+
+  it('counts imports, linked sheets and the addresses put into them together', async () => {
+    const big = `a {}${' '.repeat(1_000_000)}`;
+    const loader = loaderOf({ 'p.png': `blob:${'x'.repeat(50)}` }, {
+      'x.css': '@import "big.css"; @import "big.css"; x {}', 'big.css': big, 'urls.css': 'b { background: url(p.png) }'.repeat(200_000),
+    });
+    const styles = await localStyles(links(['x.css', 'big.css', 'x.css', 'big.css', 'urls.css', 'x.css', 'last.css']), loader);
+    expect(total(styles)).toBeLessThanOrEqual(MAX_SHEET_CSS);
+  });
+
+  it("keeps an ordinary page's two sheets and its own style in the order they are written, however large its own is", async () => {
+    const own = `p { color: red }${' '.repeat(MAX_SHEET_CSS)}`;
+    const page = readHtml(`<link rel="stylesheet" href="a.css"><style>${own}</style><link rel="stylesheet" href="b.css"><p>x</p>`);
+    expect(await localStyles(page, loaderOf({}, { 'a.css': 'p { color: blue }', 'b.css': 'p { color: green }' }))).toEqual(['p { color: blue }', own, 'p { color: green }']);
   });
 });
 

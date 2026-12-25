@@ -9,7 +9,7 @@ It is read-only and makes no network requests. Users read `release/README.txt`.
 ## Prerequisites
 
 - Node.js 22 or newer, and npm.
-- tinyjs v0.83.1 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH. On Windows, replace its `native/launcher-win.exe` and `runtime/bridge.js` with ones built from the tag plus `patches/tinyjs` (`patches/tinyjs/README.md` says how; the release workflow does the same).
+- tinyjs v0.83.3 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH. On Windows, replace its `native/launcher-win.exe` and `runtime/bridge.js` with ones built from the tag plus `patches/tinyjs` (`patches/tinyjs/README.md` says how; the release workflow does the same).
   `scripts/tinyjs.js` uses the local copy first.
 - Windows 11 (WebView2), or Linux with WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
 
@@ -48,11 +48,13 @@ file's folder and replaces any earlier watch. The backend pushes a `folder-chang
 ## Build the app
 
 ```
-tools\tinyjs\tinyjs.cmd build     # Windows
-tools/tinyjs/tinyjs build         # Linux and macOS
+npm run app                       # build, then start the app
+tools\tinyjs\tinyjs.cmd build     # just build, on Windows
+tools/tinyjs/tinyjs build         # the same on Linux and macOS
 ```
 
-This runs `npm run build` (set in `tinyjs.json`) and produces the app. tinyjs builds only for the OS it
+The build runs `npm run build` (set in `tinyjs.json`), which puts the front end in `dist-frontend/`, and
+leaves the app in `dist/`. tinyjs builds only for the OS it
 runs on. `npm run package` (`scripts/package/index.js`) builds and zips it for that OS, with
 `release/README.txt`, `release/LICENSE.txt` and `release/THIRD_PARTY_LICENSES.txt`, into
 `release-out/Prysmix-<version>-windows-x64.zip`, `-linux-x64.zip` or `-macos-arm64.zip` (macOS zips
@@ -66,14 +68,27 @@ finds a `data` folder next to `prysmix.exe` (Windows), or `Prysmix Data` next to
 (Linux) or next to `Prysmix.app` (macOS), keeps its store, window places, webview storage, cache and
 logs there, and on Windows and Linux adds no Open with entries. With no folder nothing changes, so one
 build works both ways, and `release/README.txt` tells users how. `tinyjs dev` is never portable, so test
-it with a built app, and note that `tinyjs build` clears `dist/`, a `data` folder in it included.
+it with a built app.
+
+`tinyjs build` clears `dist/`, where on Windows a run of the built app keeps its data (`dist/data`). `npm run app`
+and `npm run package` move that folder to `.prysmix-data-keep` for the build and back after it, by renaming it,
+so it is always whole in one place. They build nothing if it can't be moved, or if both folders exist: then keep
+the one you want as `dist/data`, and move the other away. A bare `tinyjs build` stops while `dist/data` exists.
 
 ## Release workflow
 
 `.github/workflows/release.yml` builds the release zips on GitHub and attaches them to a GitHub
 release. It runs when a release is published, or by hand (Run workflow) with an existing release's tag,
-such as `v1.5.0`, to rebuild and re-upload its zips. It checks out that tag and runs one job per OS,
-because tinyjs builds only for the OS it runs on:
+such as `v1.5.0`, to rebuild and re-upload its zips. It works on that tag, in three steps, each of which needs
+the one before it to have passed whole:
+
+1. **check**: the tag is the version in `package.json` and `tinyjs.json` (`scripts/release/index.js check`), and the
+   typecheck, lint and unit tests pass. The browser tests aren't run there: their screenshots are of Edge on Windows.
+2. **package**: one job per OS, because tinyjs builds only for the OS it runs on. Their zips are kept as workflow
+   artifacts, not put on the release.
+3. **publish**: checks that all four zips are there, whole and of that version, and uploads them together
+   (`scripts/release/index.js upload`). So a failed platform, or a tag on the wrong commit, changes nothing on the release.
+
 
 | Runner | Zip |
 | :--- | :--- |
@@ -81,17 +96,16 @@ because tinyjs builds only for the OS it runs on:
 | `ubuntu-22.04` | `Prysmix-<version>-linux-x64.zip` |
 | `macos-latest` | `Prysmix-<version>-macos-arm64.zip` |
 
-Each job sets up Node 22, downloads the pinned tinyjs v0.83.1 release archive (`TINYJS_VERSION`, never
+Each job sets up Node 22, downloads the pinned tinyjs v0.83.3 release archive (`TINYJS_VERSION`, never
 "latest") into `tools/tinyjs`, checks it against the SHA-256 in the job's matrix entry, and checks that
-`tinyjs version` reports v0.83.1. The Windows job then installs MinGW-w64 (as tinyjs's own release
+`tinyjs version` reports v0.83.3. The Windows job then installs MinGW-w64 (as tinyjs's own release
 workflow does), clones tinyjs at that tag, applies `patches/tinyjs/*.patch`, builds the launcher with
 tinyjs's `setup.ps1`, and puts that `launcher-win.exe` and the patched `runtime/bridge.js` into
-`tools/tinyjs`; a patch that no longer applies fails the job. Then it runs `npm ci` and `npm run package`, and uploads its zip with
-`gh release upload --clobber`. Linux builds on Ubuntu 22.04 because its glibc 2.35 is the floor tinyjs
+`tools/tinyjs`; a patch that no longer applies fails the job. Then it runs `npm ci` and `npm run package`. Linux builds on Ubuntu 22.04 because its glibc 2.35 is the floor tinyjs
 supports: a newer runner would make a zip that won't load on older distributions. The Linux job installs
-WebKitGTK 4.1, checks that the built binaries need no glibc above 2.35, and is the one that uploads the
-source zip. One job failing doesn't stop the others. The workflow uses only the built-in `GITHUB_TOKEN`,
-with `contents: write`. To move to another tinyjs, change `TINYJS_VERSION` and every matrix entry's
+WebKitGTK 4.1, checks that the built binaries need no glibc above 2.35, and is the one that keeps the
+source zip. The workflow uses only the built-in `GITHUB_TOKEN`, and only the publish job has
+`contents: write`. To move to another tinyjs, change `TINYJS_VERSION` and every matrix entry's
 `tinyjs_asset` and `tinyjs_sha256` together, from that release's `checksums.txt`, and rebase `patches/tinyjs` onto the new tag.
 
 ## Publish script
@@ -120,7 +134,9 @@ It then commits the export as one commit, `Publish <hash> of master`, by Tenuvah
 GitHub's `master`, in a throwaway repository in a temp folder, and pushes it without forcing. The local
 repository gets no commits, branches, remotes or config. If GitHub already holds the same files, it says
 so and pushes nothing. It also stops if it finds no email at all to scrub, as that means it isn't being
-run from the project's own checkout. `--dry-run` stops before the push and prints the commit.
+run from the project's own checkout. It pushes nothing if it would undo a change made on GitHub since the last
+publish (`--allow-remote-changes` lets it), or if there is no earlier publish in GitHub's history to tell that by
+(`--first-publish`, for the first ever). `--dry-run` stops before the push and prints the commit.
 
 To release, publish first, then create the GitHub release (for example `v1.5.0` on `master`). The release
 workflow then builds and attaches the three zips and the source zip.

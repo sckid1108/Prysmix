@@ -540,6 +540,25 @@ inline void revoke_win(const std::string &win) {
     it = it->second->win == win ? S().grants.erase(it) : std::next(it);
 }
 
+// One grant given back (app.files.revoke): its folder handle, its urls and
+// what is open through it go. A read under way has its own handle and ends as
+// it would. {ok:true} | {err}
+inline std::string revoke(const std::string &win, const std::string &token) {
+  GrantP g; // released after the lock: closing a handle on a share can stall
+  std::lock_guard<std::mutex> lk(S().mx);
+  auto gi = S().grants.find(token);
+  if (gi == S().grants.end() || gi->second->win != win) return "{\"err\":\"EREVOKED\"}";
+  for (auto it = S().opens.begin(); it != S().opens.end();) {
+    if (it->second->token == token) { open_release(it->second); it = S().opens.erase(it); }
+    else ++it;
+  }
+  for (auto it = S().urls.begin(); it != S().urls.end();)
+    it = it->second.token == token ? S().urls.erase(it) : std::next(it);
+  g = gi->second;
+  S().grants.erase(gi);
+  return "{\"ok\":true}";
+}
+
 inline std::string grant_name(const Grant &g) {
   if (!g.dir) return g.leaf;
   size_t sl = g.path.find_last_of('\\');

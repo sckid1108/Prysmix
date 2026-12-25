@@ -5038,16 +5038,15 @@ struct DropTarget : public IDropTarget {
 // OLE drop (its target rejects when AllowExternalDrop is off and never lets
 // the walk reach the host hwnd), so instead the page forwards the dropped
 // File objects via chrome.webview.postMessageWithAdditionalObjects and the
-// host reads each ICoreWebView2File's real path.
+// host reads each ICoreWebView2File's real path. Cancelling the default drop
+// (opening the file over the app) is tiny.js's job, on every OS (#133).
 static const char *DROP_FORWARD_JS =
     "(() => {"
     // capture at document-start (window.chrome is shadowable by page code)
     "const wv = window.chrome && window.chrome.webview;"
     "const postObjs = wv && wv.postMessageWithAdditionalObjects"
     "  && wv.postMessageWithAdditionalObjects.bind(wv);"
-    "window.addEventListener('dragover', (e) => e.preventDefault());"
     "window.addEventListener('drop', (e) => {"
-    "  e.preventDefault();"
     "  if (postObjs && e.dataTransfer && e.dataTransfer.files.length)"
     "    postObjs('tinyjs-drop', e.dataTransfer.files);"
     "});"
@@ -11367,6 +11366,15 @@ static void pipe_read_loop() {
             j = p.size() == 5 ? tf::grant(p[0], wire_unescape(p[4]), p[1], p[2] == "rw", p[3] == "1")
                               : tf::jerr(EINVAL);
           pipe_write_line("GOT " + qid + " " + j);
+        }).detach();
+      } else if (line.rfind("FREVOKE ", 0) == 0) {
+        //   FREVOKE <qid> <win>\t<token>   (app.files.revoke)
+        size_t sp = line.find(' ', 8);
+        if (sp == std::string::npos) continue;
+        std::string qid = line.substr(8, sp - 8);
+        std::vector<std::string> p = split_tabs(line.substr(sp + 1));
+        std::thread([qid, p]() {
+          pipe_write_line("GOT " + qid + " " + (p.size() == 2 ? tf::revoke(p[0], p[1]) : tf::jerr(EINVAL)));
         }).detach();
       } else if (line.rfind("FAPPDIR ", 0) == 0) {
         tf::set_appdir(wire_unescape(line.substr(8)));

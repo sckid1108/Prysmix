@@ -2,11 +2,11 @@ import { baseName } from './paths';
 import { decodeText } from './text';
 
 /** Prysmix's releases, oldest first. */
-export const RELEASES = ['v1', 'v1.1', 'v1.2', 'v1.3'] as const;
+export const RELEASES = ['v1', 'v1.1', 'v1.2', 'v1.3', 'v1.7'] as const;
 export type Release = (typeof RELEASES)[number];
 
 /** The release this build is. Kinds from later releases get the "coming soon" card. */
-export const CURRENT_RELEASE: Release = 'v1.3';
+export const CURRENT_RELEASE: Release = 'v1.7';
 
 export type FileKind =
   | 'native-image'
@@ -23,7 +23,9 @@ export type FileKind =
   | 'text'
   | 'data'
   | 'code'
-  | 'table';
+  | 'table'
+  | 'comic'
+  | 'ebook';
 
 export interface FormatFamily {
   kind: FileKind;
@@ -37,21 +39,23 @@ export interface FormatFamily {
   extensions: readonly string[];
 }
 
-/** Every file type Prysmix knows, from spec/requirements (media, images, cad-2d, models-3d, documents). */
+/** Every file type Prysmix knows, from spec/requirements (media, images, cad-2d, models-3d, documents, books). */
 export const FORMATS: readonly FormatFamily[] = [
   {
     kind: 'native-image',
     release: 'v1',
     // 'jfif', 'jpe', 'pjpeg' and 'pjp' are JPEG's other extensions: they open like 'jpg'.
-    extensions: ['png', 'jpg', 'jpeg', 'jfif', 'jpe', 'pjpeg', 'pjp', 'gif', 'apng', 'webp', 'svg', 'bmp', 'ico', 'avif'],
+    extensions: ['png', 'jpg', 'jpeg', 'jfif', 'jpe', 'pjpeg', 'pjp', 'gif', 'apng', 'webp', 'svg', 'svgz', 'bmp', 'ico', 'avif'],
   },
   {
     kind: 'magick-image',
     release: 'v1',
     extensions: [
       'tif', 'tiff', 'psd', 'psb', 'xcf', 'tga', 'dds', 'exr', 'hdr', 'heic', 'heif', 'jxl', 'jp2', 'qoi',
-      'pcx', 'ppm', 'pgm', 'pbm',
-      'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'raf', 'rw2', 'pef',
+      'pcx', 'ppm', 'pgm', 'pbm', 'pnm', 'pam', 'pfm', 'cur', 'mng', 'jng', 'pct', 'pict', 'pcd', 'sgi', 'ras',
+      'xbm', 'xpm', 'wbmp', 'dpx', 'cin',
+      'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'raf', 'rw2', 'pef', 'crw', 'nrw', 'srw', 'rwl', 'srf', 'erf',
+      '3fr', 'fff', 'iiq', 'kdc', 'mef', 'mos', 'mrw', 'x3f',
     ],
   },
   { kind: 'video', release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg'] },
@@ -63,7 +67,7 @@ export const FORMATS: readonly FormatFamily[] = [
   { kind: 'pdf', release: 'v1.3', extensions: ['pdf'] },
   { kind: 'markdown', release: 'v1.3', extensions: ['md', 'markdown'] },
   { kind: 'html', release: 'v1.3', extensions: ['html', 'htm'] },
-  { kind: 'text', release: 'v1.3', extensions: ['txt', 'log'] },
+  { kind: 'text', release: 'v1.3', extensions: ['txt', 'log', 'cir', 'sp', 'ld', 'srt', 'vtt'] },
   { kind: 'data', release: 'v1.3', extensions: ['json', 'xml', 'yaml', 'yml', 'ini', 'toml'] },
   {
     kind: 'code',
@@ -71,10 +75,13 @@ export const FORMATS: readonly FormatFamily[] = [
     // No 'ts': a .ts file is video unless it reads as text (see `kindOfTsBytes`).
     extensions: [
       'js', 'jsx', 'tsx', 'py', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'java', 'kt', 'swift', 'go', 'rs', 'rb', 'php',
-      'lua', 'sh', 'ps1', 'bat', 'css', 'sql', 'v', 'sv', 'vhd', 'vhdl',
+      'lua', 'sh', 'ps1', 'bat', 'css', 'sql', 'v', 'vh', 'sv', 'svh', 'vhd', 'vhdl',
+      'tcl', 'xdc', 'sdc', 'asm', 's', 'diff', 'patch', 'tex',
     ],
   },
   { kind: 'table', release: 'v1.3', extensions: ['csv', 'tsv'] },
+  { kind: 'comic', release: 'v1.7', extensions: ['cbz', 'cbr', 'cb7', 'cbt'] },
+  { kind: 'ebook', release: 'v1.7', extensions: ['epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz'] },
 ];
 
 const FAMILY_BY_EXTENSION: ReadonlyMap<string, FormatFamily> = new Map(

@@ -1,6 +1,7 @@
 import { fileSize, readFileBytes } from '../../shared/bridge';
 import { CURRENT_RELEASE, type FileKind, getExtension, kindOfTsBytes, type Release, viewableKinds } from '../../shared/formats';
 import { MAX_TEXT_BYTES } from '../../shared/text';
+import { createComicViewer } from './comic';
 import { createImageViewer } from './image';
 import { createMediaViewer } from './media';
 import { type ErrorCause, type Viewer, ViewerError, type ViewerFactory, type ViewerFile } from './types';
@@ -101,6 +102,12 @@ export const createLazyMarkdownViewer = lazyViewer(async () => (await import('./
 /** The HTML safe preview, with its cleaner (DOMPurify) fetched the first time a page opens. */
 export const createLazyHtmlViewer = lazyViewer(async () => (await import('./html')).createHtmlViewer);
 
+/** The e-book viewer, with its readers and the cleaner (DOMPurify) fetched the first time a book opens. */
+export const createLazyBookViewer = lazyViewer(async () => {
+  const { createBookViewer } = await import('./book');
+  return (host) => createBookViewer(host);
+});
+
 /** The viewer for each kind this build can show. */
 const VIEWERS: Readonly<Partial<Record<FileKind, ViewerFactory>>> = {
   'native-image': createImageViewer,
@@ -118,6 +125,8 @@ const VIEWERS: Readonly<Partial<Record<FileKind, ViewerFactory>>> = {
   pdf: createLazyPdfViewer,
   markdown: createLazyMarkdownViewer,
   html: createLazyHtmlViewer,
+  comic: (host) => createComicViewer(host),
+  ebook: createLazyBookViewer,
 };
 
 /** A viewer that only ever shows the error card for `reason`. */

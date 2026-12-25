@@ -27,7 +27,12 @@ const BUILT_INTO: Record<string, string[]> = {
   'occt-import-js': ['OpenCascade'],
   // mpegts.js's dist build, which the media viewer imports.
   'mpegts.js': ['es6-promise', 'events'],
+  // All in libarchive.wasm, which names them and their versions (archive_version_details).
+  'libarchive-wasm': ['libarchive', 'zlib', 'liblzma', 'bzip2'],
 };
+
+/** Other projects' files copied into src, each with the library it comes from. */
+const COPIED_IN: [path: string, library: string][] = [['/src/frontend/books/vendor/foliate-mobi.js', 'foliate-js']];
 
 /**
  * Folders in npm packages that hold other projects' code or data, each with the library its files come from, by
@@ -73,7 +78,7 @@ function libraryOf(id: string): string | null {
   // Asset names can be relative to the project root, so give every path a leading slash.
   const path = `/${id.replace(/\\/g, '/').replace(/\?.*$/, '')}`;
   const at = path.lastIndexOf('/node_modules/');
-  if (at < 0) return null;
+  if (at < 0) return COPIED_IN.find(([file]) => path.endsWith(file))?.[1] ?? null;
   const rest = path.slice(at + '/node_modules/'.length);
   for (const { folder, parts } of PARTS) {
     const file = folder.exec(rest)?.[1];
@@ -83,7 +88,7 @@ function libraryOf(id: string): string | null {
   return scope.startsWith('@') ? `${scope}/${name}` : scope;
 }
 
-/** What `npm run build` puts into dist/ and dist-backend/. */
+/** What `npm run build` puts into dist-frontend/ and dist-backend/. */
 interface Build {
   /** Every module and asset file, by its source path. */
   ids: string[];
@@ -161,6 +166,12 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
       ['mpegts.js', 'Apache-2.0'],
       ['es6-promise', 'MIT'],
       ['events', 'MIT'],
+      ['libarchive-wasm', 'MIT'],
+      ['libarchive', 'BSD-2-Clause'],
+      ['zlib', 'Zlib'],
+      ['liblzma', '0BSD'],
+      ['bzip2', 'bzip2-1.0.6'],
+      ['foliate-js', 'MIT'],
     ]);
   });
 
@@ -183,7 +194,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
 
     it('finds the bundled libraries in the build', () => {
       // A guard on the scan itself: an empty or partial scan would let the next test pass on nothing.
-      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events'];
+      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events', 'libarchive-wasm', 'foliate-js'];
       const pdfjsParts = ['Foxit fonts', 'Liberation fonts', 'Adobe CMaps', 'OpenJPEG', 'JBIG2 decoder', 'qcms', 'core-js'];
       for (const lib of [...libs, ...pdfjsParts]) expect(shipped, lib).toContain(lib);
     });
@@ -219,6 +230,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
     // QuickJS isn't bundled, and isn't credited: if it ever ships, it shows up as a library of its own.
     expect(libraryOf('node_modules/pdfjs-dist/wasm/quickjs-eval.wasm')).toBe('pdfjs-dist/wasm/quickjs-eval.wasm');
     expect(libraryOf('/p/src/frontend/app.ts')).toBeNull();
+    expect(libraryOf('B:\\p\\src\\frontend\\books\\vendor\\foliate-mobi.js')).toBe('foliate-js');
     expect(libraryOf('\0vite/preload-helper.js')).toBeNull();
   });
 
@@ -301,6 +313,20 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
     }
   });
 
+  it('carries the licence text of each library that unpacks comics and reads Kindle books', () => {
+    const parts: [string, string[]][] = [
+      ['libarchive-wasm', ['Copyright (c) 2021 ofk', 'Permission is hereby granted, free of charge']],
+      ['libarchive', ['Tim Kientzle', 'Redistributions in binary form must reproduce the above copyright']],
+      ['zlib', ['Jean-loup Gailly and Mark Adler', 'This notice may not be removed or altered from any source distribution.']],
+      ['liblzma', ['Permission to use, copy, modify, and/or distribute this']],
+      ['bzip2', ['Julian R Seward', 'The origin of this software must not be misrepresented']],
+      ['foliate-js', ['Copyright (c) 2022 John Factotum', 'Permission is hereby granted, free of charge']],
+    ];
+    for (const [name, texts] of parts) {
+      for (const text of texts) expect(section(name), name).toContain(text);
+    }
+  });
+
   it('carries the full Apache-2.0 text for pdf.js, and each part it bundles its own licence text', () => {
     expect(section('pdfjs-dist')).toContain('Apache License\n                           Version 2.0, January 2004');
     expect(section('pdfjs-dist')).toContain('END OF TERMS AND CONDITIONS');
@@ -319,7 +345,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
   });
 
   it('takes the versions it prints from what is installed', () => {
-    for (const dep of ['@imagemagick/magick-wasm', 'three', '@mlightcad/libredwg-web', '@mkkellogg/gaussian-splats-3d', 'occt-import-js', 'highlight.js', 'papaparse', 'pdfjs-dist', 'marked', 'dompurify', 'mpegts.js']) {
+    for (const dep of ['@imagemagick/magick-wasm', 'three', '@mlightcad/libredwg-web', '@mkkellogg/gaussian-splats-3d', 'occt-import-js', 'highlight.js', 'papaparse', 'pdfjs-dist', 'marked', 'dompurify', 'mpegts.js', 'libarchive-wasm']) {
       const installed = JSON.parse(read(`node_modules/${dep}/package.json`)) as { version: string };
       expect(pkg.dependencies[dep], dep).toBe(installed.version);
       expect(licences, dep).toContain(`\n${dep}\n${'='.repeat(78)}\nVersion: ${installed.version}\n`);

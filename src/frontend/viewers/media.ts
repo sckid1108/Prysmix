@@ -1,5 +1,5 @@
 import './media.css';
-import { mediaUrl, tiny } from '../../shared/bridge';
+import { fileSize, mediaUrl, openFileSource, tiny } from '../../shared/bridge';
 import { baseName } from '../../shared/paths';
 import { type DemuxedSource, isDemuxed, playDemuxed } from './transport';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFactory } from './types';
@@ -18,13 +18,44 @@ async function playError(path: string): Promise<ViewerError> {
   return new ViewerError('codec');
 }
 
+/** The largest file copied into memory to be played, where tinyjs won't serve it by URL. */
+export const MAX_MEDIA_COPY_BYTES = 256 * 1024 * 1024;
+const COPY_CHUNK = 8 * 1024 * 1024;
+
+/**
+ * A copy of a file that wouldn't play from `url`, tinyjs's plain file URL, for one that tinyjs
+ * wouldn't serve: outside the home folder, that is all it says no to. Rejects with a ViewerError:
+ * `codec` if tinyjs did serve it, so that it's the WebView that can't play it, and `too-large` for
+ * one too large to copy.
+ */
+async function copyUnserved(path: string, url: string, signal: AbortSignal): Promise<Blob> {
+  const served = await fetch(url, { headers: { Range: 'bytes=0-0' }, signal }).then(async (response) => {
+    await response.body?.cancel();
+    return response.ok;
+  }, () => null);
+  signal.throwIfAborted();
+  const size = await fileSize(path);
+  signal.throwIfAborted();
+  if (served || size === 0) throw new ViewerError('codec');
+  if (size > MAX_MEDIA_COPY_BYTES) throw new ViewerError(served === null ? 'codec' : 'too-large');
+  const source = await openFileSource(path);
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  for (let at = 0; at < size; at += COPY_CHUNK) {
+    signal.throwIfAborted();
+    parts.push(await source.read(at, Math.min(COPY_CHUNK, size - at)) as Uint8Array<ArrayBuffer>);
+  }
+  signal.throwIfAborted();
+  return new Blob(parts);
+}
+
 /** Elements that keep Space for themselves when they have focus. */
 const OWN_SPACE = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
 
 /**
  * The audio and video viewer: the WebView's own player, streaming the file from
- * disk by its folder grant's URL (else tinyjs's file URL), or for a transport stream or FLV, through mpegts.js. Video fills the viewer, keeping its proportions; audio
- * sits in a centred card under its file name.
+ * disk by its folder grant's URL (else tinyjs's file URL, or a copy in memory of a file that isn't
+ * served there), or for a transport stream or FLV, through mpegts.js. Video fills the viewer, keeping
+ * its proportions; audio sits in a centred card under its file name.
  */
 export const createMediaViewer: ViewerFactory = (host) => {
   const doc = host.ownerDocument;
@@ -36,6 +67,8 @@ export const createMediaViewer: ViewerFactory = (host) => {
   let root: HTMLElement | null = null;
   /** mpegts.js playing a transport stream or FLV, which the WebView can't open by its file URL. */
   let demuxed: DemuxedSource | null = null;
+  /** The URL of the copy being played, if it is one. */
+  let copied: string | null = null;
 
   /** Space plays and pauses, wherever focus is but in another control. */
   const onKey = (e: KeyboardEvent): void => {
@@ -128,10 +161,24 @@ export const createMediaViewer: ViewerFactory = (host) => {
           signal.removeEventListener('abort', onAbort);
         };
         const onLoaded = (): void => { settle(); resolve(); };
-        // A media error before the first frame: the file is gone or unreadable, or the WebView can't play it.
+        /** tinyjs's plain file URL, while the player is on it: it may be that tinyjs won't serve the file. */
+        let unsure: string | null = null;
+        // A media error before the first frame: the file is gone or unreadable, tinyjs doesn't serve it, or
+        // the WebView can't play it.
         const onError = (): void => {
-          settle();
-          void playError(file.path).then(reject);
+          const url = unsure;
+          unsure = null;
+          void playError(file.path).then(async (error) => {
+            if (error.reason !== 'codec' || url === null) throw error;
+            const copy = await copyUnserved(file.path, url, signal);
+            if (el !== media) return;
+            copied = URL.createObjectURL(copy);
+            el.src = copied;
+            void play(el);
+          }).catch((err: unknown) => {
+            settle();
+            reject(err instanceof ViewerError || signal.aborted ? err as Error : new ViewerError('codec'));
+          });
         };
         const onAbort = (): void => { settle(); reject(signal.reason as Error); };
         if (signal.aborted) {
@@ -144,8 +191,9 @@ export const createMediaViewer: ViewerFactory = (host) => {
         if (!video || !isDemuxed(file.path)) {
           // Through the file's folder grant, which tinyjs serves on any drive with byte
           // ranges (seeking), not only inside the home folder as its file URL is.
-          void mediaUrl(file.path).then((url) => {
+          void mediaUrl(file.path).then(({ url, granted }) => {
             if (el !== media || signal.aborted) return;
+            if (!granted) unsure = url;
             el.src = url;
             void play(el);
           });
@@ -178,6 +226,8 @@ export const createMediaViewer: ViewerFactory = (host) => {
         media.load();
       }
       demuxed = null;
+      if (copied !== null) URL.revokeObjectURL(copied);
+      copied = null;
       root?.remove();
       media = null;
       video = null;

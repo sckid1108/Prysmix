@@ -86,6 +86,7 @@ const SCOPE_GROUPS: Record<string, KeyGroup> = {
   Markdown: 'Documents',
   HTML: 'Documents',
   tables: 'Documents',
+  comics: 'Documents',
 };
 
 /** Every .ts file under src/frontend, as paths relative to it. */
@@ -174,34 +175,37 @@ describe('the key handlers agree with the table', () => {
   });
 
   it('the 3D view handles W, G, B and Home itself, and B in drawings stays the sheet switch', () => {
-    const handled = (group: KeyGroup) => KEY_ROWS.filter((row) => row.group === group && row.handler).map((row) => [row.keys, row.action, row.handler]);
+    const handled = (group: KeyGroup) => KEY_ROWS.filter((row) => row.group === group && row.handlers).map((row) => [row.keys, row.action, row.handlers]);
     expect(handled('3D')).toEqual([
-      [['w'], 'wireframe', 'viewers/model3d.ts'],
-      [['g'], 'grid', 'viewers/model3d.ts'],
-      [['b'], 'background', 'viewers/model3d.ts'],
-      [['Home'], 'reset-view', 'viewers/model3d.ts'],
+      [['w'], 'wireframe', ['viewers/model3d.ts']],
+      [['g'], 'grid', ['viewers/model3d.ts']],
+      [['b'], 'background', ['viewers/model3d.ts']],
+      [['Home'], 'reset-view', ['viewers/model3d.ts']],
     ]);
-    expect(handled('Drawings')).toContainEqual([['b'], 'sheet', 'viewers/cad2d.ts']);
+    expect(handled('Drawings')).toContainEqual([['b'], 'sheet', ['viewers/cad2d.ts']]);
   });
 
-  it('the PDF viewer handles PageUp, PageDown, Home and End itself, and Home in 3D stays reset view', () => {
-    const handled = KEY_ROWS.filter((row) => row.group === 'Documents' && row.handler).map((row) => [row.keys, row.action, row.handler]);
+  it('the PDF, comic and e-book viewers handle PageUp, PageDown, Home and End themselves, and Home in 3D stays reset view', () => {
+    const paged = ['viewers/pdf.ts', 'viewers/comic.ts', 'viewers/book.ts'];
+    const handled = KEY_ROWS.filter((row) => row.group === 'Documents' && row.handlers).map((row) => [row.keys, row.action, row.handlers]);
     expect(handled).toEqual([
-      [['PageUp', 'PageDown'], 'page', 'viewers/pdf.ts'],
-      [['Home'], 'first-page', 'viewers/pdf.ts'],
-      [['End'], 'last-page', 'viewers/pdf.ts'],
+      [['PageUp', 'PageDown'], 'page', paged],
+      [['Home'], 'first-page', paged],
+      [['End'], 'last-page', paged],
     ]);
     expect(KEY_ROWS.find((row) => row.group === '3D' && row.keys.includes('Home'))?.action).toBe('reset-view');
     // F stays the shell's, which calls the PDF viewer's fit to the page width.
-    expect(KEY_ROWS.find((row) => row.group === 'Documents' && row.keys.includes('f'))?.handler).toBeUndefined();
+    expect(KEY_ROWS.find((row) => row.group === 'Documents' && row.keys.includes('f'))?.handlers).toBeUndefined();
   });
 
   it('each viewer key the shell leaves alone is handled in the file the table names', () => {
-    const shellKeys = new Set(KEY_ROWS.filter((row) => !row.handler).flatMap((row) => row.keys));
-    for (const row of KEY_ROWS.filter((r) => r.handler)) {
-      const source = readFileSync(new URL(row.handler ?? '', FRONTEND), 'utf8');
-      for (const key of row.keys.filter((k) => !shellKeys.has(k))) {
-        expect(source, `${row.handler} handles ${JSON.stringify(key)}`).toMatch(new RegExp(`key\\s*[!=]==\\s*'${key}'`));
+    const shellKeys = new Set(KEY_ROWS.filter((row) => !row.handlers).flatMap((row) => row.keys));
+    for (const row of KEY_ROWS) {
+      for (const handler of row.handlers ?? []) {
+        const source = readFileSync(new URL(handler, FRONTEND), 'utf8');
+        for (const key of row.keys.filter((k) => !shellKeys.has(k))) {
+          expect(source, `${handler} handles ${JSON.stringify(key)}`).toMatch(new RegExp(`key\\s*[!=]==\\s*'${key}'`));
+        }
       }
     }
   });

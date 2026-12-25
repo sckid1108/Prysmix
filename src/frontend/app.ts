@@ -28,12 +28,16 @@ interface ShellState {
   listing: number;
   /**
    * Counts the user's own open requests (a drop, Open, Open Recent, a launch file, a
-   * step), so one overtaken while it waits for a folder list opens nothing. A file the
-   * folder watch opens by itself doesn't count: it must never overtake the user's request.
+   * step), from when each is made, so one overtaken while it waits for the backend opens
+   * nothing. A file the folder watch opens by itself doesn't count: it must never overtake
+   * the user's request.
    */
   request: number;
-  /** A user's request is waiting for a folder list: the old folder's watch has no say meanwhile. */
-  awaiting: boolean;
+  /**
+   * The request that is waiting for a folder list. While it is the newest, the old folder's
+   * watch has no say; once another overtakes it, it is nobody's and the watch has.
+   */
+  awaiting: number | null;
   /** The shown file went from its folder and the viewer was cleared: if it comes back, it's opened again. */
   missing: boolean;
 }
@@ -44,7 +48,7 @@ const state: ShellState = {
   recentFiles: [],
   listing: 0,
   request: 0,
-  awaiting: false,
+  awaiting: null,
   missing: false,
 };
 
@@ -140,8 +144,16 @@ function normalizeRecent(saved: unknown): string[] {
   return [...new Set(saved.filter((p): p is string => typeof p === 'string'))].slice(0, MAX_RECENT);
 }
 
+/** The list as the store has it: as read, or as last written. */
+let storedRecent: string[] = [];
 /** The saves in flight, one after another, so the store always ends with the newest list. */
 let saving: Promise<boolean> = Promise.resolve(true);
+
+/** Shows `list` as the recent files. */
+function showRecent(list: string[]): void {
+  state.recentFiles = list;
+  rebuildMenus();
+}
 
 /**
  * Shows `list` as the recent files and stores it. Resolves true once it is on disk, and
@@ -150,13 +162,16 @@ let saving: Promise<boolean> = Promise.resolve(true);
  * earlier one that finishes last.
  */
 function saveRecent(list: string[]): Promise<boolean> {
-  state.recentFiles = list;
-  rebuildMenus();
+  showRecent(list);
   saving = saving.then(async () => {
     try {
       const stored = await tiny().store.set('recentFiles', list);
-      if (stored === false) log('Saving recent files', new Error('tinyjs could not write the store'));
-      return stored !== false;
+      if (stored === false) {
+        log('Saving recent files', new Error('tinyjs could not write the store'));
+        return false;
+      }
+      storedRecent = list;
+      return true;
     } catch (err) {
       log('Saving recent files', err);
       return false;
@@ -165,16 +180,26 @@ function saveRecent(list: string[]): Promise<boolean> {
   return saving;
 }
 
+/** Counts Clear Recent, so that of several that fail only the last tells the user. */
+let clears = 0;
+
 /**
- * Clear Recent: the list goes from the menu at once, but if it can't be stored, the user
- * is told (the paths would come back at the next start, a portable drive's next computer
- * included), and the menu shows the stored list again so Clear Recent can be tried again.
+ * Clear Recent: the list goes from the menu at once. If it can't be stored, a list saved
+ * since, made from the cleared one, does as well. If there is none, the user is told (the
+ * paths would come back at the next start, a portable drive's next computer included), and
+ * the menu shows the stored list again, after any file opened since, so Clear Recent can
+ * be tried again.
  */
 async function clearRecent(): Promise<void> {
-  const before = state.recentFiles;
-  if (await saveRecent([])) return;
-  state.recentFiles = before;
-  rebuildMenus();
+  clears += 1;
+  const clear = clears;
+  let stored = await saveRecent([]);
+  for (let last: Promise<boolean> | null = null; !stored && last !== saving;) {
+    last = saving;
+    stored = await last;
+  }
+  if (stored || clear !== clears) return;
+  showRecent(normalizeRecent([...state.recentFiles, ...storedRecent]));
   window.alert("Prysmix couldn't save the cleared list, so your recent files would come back the next time it starts. Try File, Open Recent, Clear Recent again.");
 }
 
@@ -237,7 +262,7 @@ async function listSiblings(path: string): Promise<void> {
 function onFolderChanged({ folder, files }: BackendEvents['folder-changed']): void {
   const shown = state.currentPath;
   // A user's request waiting for a folder list wins over the old folder's watch.
-  if (shown === null || state.awaiting || folder !== dirname(shown)) return;
+  if (shown === null || state.awaiting === state.request || folder !== dirname(shown)) return;
   state.listing += 1; // A listing still in flight is older than this list.
   if (state.missing) {
     state.siblings = files;
@@ -331,8 +356,8 @@ async function listFolder(path: string): Promise<string[]> {
  */
 async function openFirstOf(paths: readonly string[]): Promise<void> {
   const request = ++state.request;
-  state.awaiting = true;
-  const settle = (): void => { if (request === state.request) state.awaiting = false; };
+  state.awaiting = request;
+  const settle = (): void => { if (state.awaiting === request) state.awaiting = null; };
   try {
     // A folder can be named like a file (docs.txt): ask what each path is, not its extension.
     const kinds = await pathKinds(paths);
@@ -362,13 +387,19 @@ async function openFirstOf(paths: readonly string[]): Promise<void> {
   }
 }
 
+/** The newest request that was a launch's. */
+let launch = 0;
+
 /**
  * Opens what the backend queued: files from the command line, Open with, or a second
  * launch. At boot with nothing queued, a page that WebView2's recovery reloaded gets
  * back the file it showed (the backend gives it once, never on a fresh start or after
- * another restore within a minute).
+ * another restore within a minute). It counts as asked for now, not when the backend
+ * answers: whatever the user opens meanwhile stays.
  */
 async function openLaunchFiles(atBoot = false): Promise<void> {
+  state.request += 1;
+  launch = state.request;
   let files: string[] = [];
   try {
     files = await tiny().api.call('consumeLaunchFiles');
@@ -379,7 +410,8 @@ async function openLaunchFiles(atBoot = false): Promise<void> {
   } catch (err) {
     log('Reading launch files', err);
   }
-  if (files.length) await openFirstOf(files);
+  // Two launches at once share a queue, which the first call empties for both.
+  if (files.length && launch === state.request) await openFirstOf(files);
 }
 
 async function pickAndOpen(): Promise<void> {
@@ -517,15 +549,18 @@ document.addEventListener('keydown', (e) => {
 }, true);
 
 // Files dropped on the window, or sent by the OS. Until recentFiles has loaded, the
-// last drop waits, so opening it can't write an empty list over the stored one.
+// last of them waits, so opening it can't write an empty list over the stored one.
 let booted = false;
 let earlyDrop: readonly string[] | null = null;
 tiny().win.onDrop((paths) => {
   if (booted) void openFirstOf(paths);
   else earlyDrop = paths;
 });
-// Boot fetches the queue itself, so a signal before then needs nothing.
-tiny().api.on('files-opened', () => { if (booted) void openLaunchFiles(); });
+tiny().api.on('files-opened', () => {
+  if (booted) void openLaunchFiles();
+  // Boot fetches the queue itself. A drop before this is the older of the two.
+  else earlyDrop = null;
+});
 tiny().api.on('folder-changed', onFolderChanged);
 
 // --- Boot ---
@@ -540,7 +575,8 @@ async function boot(): Promise<void> {
   }
   try {
     const saved = await tiny().store.get('recentFiles');
-    state.recentFiles = normalizeRecent(saved);
+    storedRecent = normalizeRecent(saved);
+    state.recentFiles = storedRecent;
     // spec/interfaces: a stored null is rewritten as [].
     if (saved === null) await tiny().store.set('recentFiles', []);
   } catch (err) {
@@ -548,8 +584,10 @@ async function boot(): Promise<void> {
   }
   rebuildMenus();
   booted = true;
-  await openLaunchFiles(true);
-  if (earlyDrop) await openFirstOf(earlyDrop);
+  // A drop came after the app was started, with a file or without: it is the newer request.
+  const launching = openLaunchFiles(true);
+  if (earlyDrop) void openFirstOf(earlyDrop);
+  await launching;
 }
 
 void boot();

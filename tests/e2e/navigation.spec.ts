@@ -10,7 +10,9 @@ import {
   pushFolderChange,
   readTinyCalls,
   readViewerLog,
+  releaseCall,
   releaseRecentFiles,
+  settleWrite,
 } from './tiny-mock';
 import { fixture, openMedia, player } from './media-helpers';
 
@@ -77,6 +79,62 @@ test.describe('opening', () => {
     await releaseRecentFiles(page);
     await expect(page).toHaveTitle('Prysmix — early.png');
     await expect.poll(() => recent(page)).toEqual([p('early.png'), p('old.png')]);
+  });
+
+  test('a file dropped while the launch files are fetched wins over them', async ({ page }) => {
+    await installTinyMock(page, { launchFiles: [p('launch.png')], heldCalls: ['consumeLaunchFiles'] });
+    await openApp(page);
+    await dropFiles(page, [p('dropped.png')]);
+    await shown(page);
+    await releaseCall(page, 'consumeLaunchFiles');
+    await page.waitForTimeout(100);
+    await expect(page).toHaveTitle('Prysmix — dropped.png');
+    expect(await readViewerLog(page)).toEqual(['load dropped.png']);
+    expect(await recent(page)).toEqual([p('dropped.png')]);
+    expect((await readTinyCalls(page)).backend.filter((c) => c.startsWith('watchFolder'))).toEqual([`watchFolder ${p('dropped.png')}`]);
+  });
+
+  test('a file dropped while a reloaded page asks what it showed wins over that', async ({ page }) => {
+    await installTinyMock(page, { restore: p('before.png'), heldCalls: ['restoreAfterReload'] });
+    await openApp(page);
+    await expect.poll(async () => (await readTinyCalls(page)).backend).toContain('restoreAfterReload');
+    await dropFiles(page, [p('dropped.png')]);
+    await shown(page);
+    await releaseCall(page, 'restoreAfterReload');
+    await page.waitForTimeout(100);
+    await expect(page).toHaveTitle('Prysmix — dropped.png');
+    expect(await readViewerLog(page)).toEqual(['load dropped.png']);
+  });
+
+  test('before the window is ready, the last of a launch file, a drop and a file sent wins', async ({ page }) => {
+    await installTinyMock(page, { launchFiles: [p('slow launch.png')], holdRecentFiles: true });
+    await page.goto('/');
+    await dropFiles(page, [p('dropped.png')]);
+    await releaseRecentFiles(page);
+    await expect(page).toHaveTitle('Prysmix — dropped.png');
+    await shown(page);
+
+    await page.reload();
+    await dropFiles(page, [p('dropped.png')]);
+    await openWithApp(page, [p('sent.png')]);
+    await releaseRecentFiles(page);
+    // Both launch files are in the queue; the first of them is what a launch opens.
+    await expect(page).toHaveTitle('Prysmix — slow launch.png');
+  });
+
+  test('a file sent by a second launch wins over a drop still being listed, and two launches open the first file', async ({ page }) => {
+    await installTinyMock(page, { folders: { 'C:\\Pics': FOLDER }, heldCalls: ['listFolder'] });
+    await openApp(page);
+    await dropFiles(page, ['C:\\Pics']);
+    await openWithApp(page, [p('sent.png')]);
+    await expect(page).toHaveTitle('Prysmix — sent.png');
+    await releaseCall(page, 'listFolder');
+    await page.evaluate(([one, two]) => {
+      const w = window as unknown as { __tinyOpenFiles: (paths: string[]) => void };
+      w.__tinyOpenFiles([one ?? '']);
+      w.__tinyOpenFiles([two ?? '']);
+    }, [p('one.png'), p('two.png')]);
+    await expect(page).toHaveTitle('Prysmix — one.png');
   });
 
   test('a stored recentFiles of null is rewritten as [], and no other key is touched', async ({ page }) => {
@@ -404,6 +462,33 @@ test.describe('live folder', () => {
     await shown(page);
   });
 
+  for (const [what, supersede] of [
+    ['a step', (page: Page) => page.keyboard.press('ArrowRight')],
+    ['Open', (page: Page) => chooseMenu(page, 'file-open')],
+    ['Open Recent', (page: Page) => chooseMenu(page, 'recent:1')],
+  ] as const) {
+    test(`the folder is still followed after ${what} overtakes a slow drop`, async ({ page }) => {
+      const files = [p('a.png'), p('b.png')];
+      await installTinyMock(page, { siblings: files, launchFiles: [p('a.png')], recentFiles: [p('b.png')], pickFile: p('b.png'), folders: { 'D:\\Slow': ['D:\\Slow\\late.png'] }, heldCalls: ['listFolder'] });
+      await openApp(page);
+      await shown(page);
+      await dropFiles(page, ['D:\\Slow']);
+      await expect.poll(async () => (await readTinyCalls(page)).backend).toContain('listFolder D:\\Slow');
+      await supersede(page);
+      await expect(page).toHaveTitle('Prysmix — b.png');
+      await shown(page);
+      await releaseCall(page, 'listFolder');
+      await page.waitForTimeout(100);
+      await expect(page).toHaveTitle('Prysmix — b.png');
+      await pushFolderChange(page, PICS, []);
+      await expect(card(page).locator('p')).toHaveText("This file can't be found. It may have been moved or deleted.");
+      await expect(page.locator('#btn-next')).toBeDisabled();
+      await pushFolderChange(page, PICS, files);
+      await shown(page);
+      await expect(page).toHaveTitle('Prysmix — b.png');
+    });
+  }
+
   test('a 500-file batch applies at once, and stepping reaches its files', async ({ page }) => {
     await watching(page, p('a.png'), [p('a.png')]);
     const batch = Array.from({ length: 500 }, (_, i) => p(`shot${i + 1}.png`));
@@ -465,6 +550,39 @@ test.describe('recent files', () => {
     await dropFiles(page, [p('a.xyz')]);
     await expect(card(page)).toBeVisible();
     await expect.poll(() => recent(page)).toEqual([p('a.xyz')]);
+  });
+
+  test.describe('when Clear Recent could not be saved', () => {
+    const labels = async (page: Page): Promise<(string | undefined)[]> =>
+      (await readTinyCalls(page)).menus.at(-1)?.[0]?.items?.[1]?.submenu?.map((item) => item.label) ?? [];
+    let alerts: string[];
+    test.beforeEach(async ({ page }) => {
+      alerts = [];
+      page.on('dialog', (dialog) => { alerts.push(dialog.message()); void dialog.dismiss(); });
+      await installTinyMock(page, { recentFiles: [p('a.png')], pickFile: p('b.png'), holdRecentWrites: true });
+      await openApp(page);
+      await chooseMenu(page, 'recent-clear');
+      await chooseMenu(page, 'file-open');
+      await shown(page);
+    });
+
+    test('a file opened since stays listed, and once its list is saved the old one is gone for good', async ({ page }) => {
+      await settleWrite(page, 2, false);
+      await settleWrite(page, 2, true);
+      await page.waitForTimeout(100);
+      expect(await labels(page)).toEqual(['b.png', undefined, 'Clear Recent']);
+      expect(alerts).toEqual([]);
+      await page.reload();
+      await expect.poll(() => labels(page)).toEqual(['b.png', undefined, 'Clear Recent']);
+    });
+
+    test('and nor could the list after it, the user is told once, and the menu has all of both', async ({ page }) => {
+      await settleWrite(page, 2, false);
+      expect(alerts).toEqual([]);
+      await settleWrite(page, 2, false);
+      await expect.poll(() => alerts.length).toBe(1);
+      expect(await labels(page)).toEqual(['b.png', 'a.png', undefined, 'Clear Recent']);
+    });
   });
 
   test('no repeats, newest first, at most 10', async ({ page }) => {

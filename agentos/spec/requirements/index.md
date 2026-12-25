@@ -10,3 +10,4 @@
 - [3D models and 3D CAD](models-3d.md)
 - [Packaging](packaging.md)
 - [Documents](documents.md)
+- [Comics and e-books](books.md)

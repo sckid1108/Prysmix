@@ -82,6 +82,7 @@ The error card shows the file's name and one plain sentence. The Edit button sta
 | It's too large to show | This file is too large for Prysmix to show. |
 | A 3D file, and the graphics can't run WebGL 2 (v1.2) | This computer's graphics can't show 3D files. |
 | A password-protected PDF (v1.3) | This PDF is password-protected, and Prysmix doesn't open protected files. |
+| Any other password-protected or copy-protected (DRM) file: a comic or an e-book (v1.7) | This file is password-protected or copy-protected, and Prysmix doesn't open protected files. |
 
 ## Recent files
 
@@ -97,18 +98,18 @@ This table is the one list of keys. The Keys popup (v1.2) shows exactly these.
 |:--|:--|
 | `Ctrl+O` | Open… |
 | `←` `→` | Previous / next file |
-| `F` | Fit to the window (images, 2D CAD, 3D, PDF page width) |
+| `F` | Fit to the window (images, 2D CAD, 3D, PDF page width, comics) |
 | `R` | Re-fit (2D CAD) |
 | `1` | Actual size (images) |
 | `B` | Dark / light sheet (2D CAD); background white, grey or black (3D, v1.3) |
 | `L` | Toggle Layers drawer (2D CAD) |
 | `W` | Textures / wireframe (3D, v1.3) |
 | `G` | Grid on / off (3D, v1.3) |
-| `Home` | Reset view (3D, v1.3); first page (PDF, v1.3) |
-| `End` | Last page (PDF, v1.3) |
-| `PageUp` `PageDown` | Previous / next page (PDF); scroll (text, Markdown, HTML, tables) (v1.3) |
-| `Ctrl` + wheel | Zoom (PDF, v1.3) |
-| `Ctrl+C` | Copy selected text (PDF, text, Markdown, HTML, tables, v1.3) |
+| `Home` | Reset view (3D, v1.3); first page (PDF, v1.3; comics and e-books, v1.7) |
+| `End` | Last page (PDF, v1.3; comics and e-books, v1.7) |
+| `PageUp` `PageDown` | Previous / next page (PDF); scroll (text, Markdown, HTML, tables) (v1.3); previous / next page (comics and e-books, v1.7) |
+| `Ctrl` + wheel | Zoom (PDF, v1.3); text size (e-books, v1.7) |
+| `Ctrl+C` | Copy selected text (PDF, text, Markdown, HTML, tables, v1.3; e-books, v1.7) |
 | `Space` | Play / pause (audio and video) |
 | `S` | Start a Snip |
 | `F1` | Show the Keys popup (v1.2) |

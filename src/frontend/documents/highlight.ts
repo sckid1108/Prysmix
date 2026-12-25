@@ -5,11 +5,13 @@
  * builds its DOM from text nodes and spans and no markup is ever parsed.
  */
 import hljs from 'highlight.js/lib/core';
+import armasm from 'highlight.js/lib/languages/armasm';
 import bash from 'highlight.js/lib/languages/bash';
 import c from 'highlight.js/lib/languages/c';
 import cpp from 'highlight.js/lib/languages/cpp';
 import csharp from 'highlight.js/lib/languages/csharp';
 import css from 'highlight.js/lib/languages/css';
+import diff from 'highlight.js/lib/languages/diff';
 import dos from 'highlight.js/lib/languages/dos';
 import go from 'highlight.js/lib/languages/go';
 import ini from 'highlight.js/lib/languages/ini';
@@ -17,6 +19,7 @@ import java from 'highlight.js/lib/languages/java';
 import javascript from 'highlight.js/lib/languages/javascript';
 import json from 'highlight.js/lib/languages/json';
 import kotlin from 'highlight.js/lib/languages/kotlin';
+import latex from 'highlight.js/lib/languages/latex';
 import lua from 'highlight.js/lib/languages/lua';
 import php from 'highlight.js/lib/languages/php';
 import powershell from 'highlight.js/lib/languages/powershell';
@@ -25,15 +28,17 @@ import ruby from 'highlight.js/lib/languages/ruby';
 import rust from 'highlight.js/lib/languages/rust';
 import sql from 'highlight.js/lib/languages/sql';
 import swift from 'highlight.js/lib/languages/swift';
+import tcl from 'highlight.js/lib/languages/tcl';
 import typescript from 'highlight.js/lib/languages/typescript';
 import verilog from 'highlight.js/lib/languages/verilog';
 import vhdl from 'highlight.js/lib/languages/vhdl';
+import x86asm from 'highlight.js/lib/languages/x86asm';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 
 const LANGUAGES = {
-  bash, c, cpp, csharp, css, dos, go, ini, java, javascript, json, kotlin, lua, php, powershell, python,
-  ruby, rust, sql, swift, typescript, verilog, vhdl, xml, yaml,
+  armasm, bash, c, cpp, csharp, css, diff, dos, go, ini, java, javascript, json, kotlin, latex, lua, php, powershell,
+  python, ruby, rust, sql, swift, tcl, typescript, verilog, vhdl, x86asm, xml, yaml,
 };
 for (const [name, definition] of Object.entries(LANGUAGES)) hljs.registerLanguage(name, definition);
 
@@ -46,7 +51,10 @@ const LANGUAGE_BY_EXTENSION: Readonly<Record<string, keyof typeof LANGUAGES>> = 
   c: 'c', h: 'c', cc: 'cpp', cpp: 'cpp', hpp: 'cpp', cs: 'csharp', java: 'java', kt: 'kotlin',
   swift: 'swift', go: 'go', rs: 'rust', rb: 'ruby', php: 'php', lua: 'lua',
   sh: 'bash', ps1: 'powershell', bat: 'dos', css: 'css', sql: 'sql',
-  v: 'verilog', sv: 'verilog', vhd: 'vhdl', vhdl: 'vhdl',
+  v: 'verilog', vh: 'verilog', sv: 'verilog', svh: 'verilog', vhd: 'vhdl', vhdl: 'vhdl',
+  // Vivado's .xdc and the .sdc timing constraints are Tcl. A bare .s is mostly GNU assembler for ARM, .asm for x86.
+  tcl: 'tcl', xdc: 'tcl', sdc: 'tcl', s: 'armasm', asm: 'x86asm',
+  diff: 'diff', patch: 'diff', tex: 'latex',
 };
 
 /** The language `extension` (lower case, no dot) is highlighted as, or null for plain text. */

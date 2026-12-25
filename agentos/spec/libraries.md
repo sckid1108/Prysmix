@@ -57,7 +57,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 | Library | What it does in Prysmix | Release | Version | Licence |
 |:--|:--|:--|:--|:--|
-| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, direct file reads (`tiny.files`), portable mode, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.83.1 with `patches/tinyjs` on Windows (from 2026-12-18; 1.5.1 shipped v0.82.0; 1.0.0 to 1.5.0 used v0.78.0) | MIT |
+| **tinyjs** ([github.com/tarwin/tinyjsapp](https://github.com/tarwin/tinyjsapp)): txiki.js backend + native WebView | The app shell: window, menus, dialogs, clipboard, store, drag and drop, file associations, single instance, the bridge between backend and frontend, direct file reads (`tiny.files`), portable mode, and the build (`tinyjs dev`, `tinyjs build`) | First pass | v0.83.3 with `patches/tinyjs` on Windows (from 2026-12-25; 1.6.0 shipped v0.83.1; 1.5.1 shipped v0.82.0; 1.0.0 to 1.5.0 used v0.78.0) | MIT |
 | **txiki.js** | The JavaScript runtime behind tinyjs: file reading, folder listing | First pass | bundled with tinyjs | MIT |
 | **WebView2** (Windows) | Renders the frontend and plays audio and video natively | First pass | built into Windows 11 | Microsoft runtime licence, redistributable |
 | **WebKitGTK 4.1** (Linux) | Renders the frontend and plays audio and video through GStreamer | First pass | system package (`libwebkit2gtk-4.1-0` on Debian/Ubuntu) | LGPL-2.1 |
@@ -81,6 +81,8 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 | **Papa Parse** | Parses CSV and TSV for the table view | v1.3 | 5.7.1 | MIT |
 | **mpegts.js** | Repackages `.ts`, `.mts`, `.m2ts` and `.flv` videos into MP4 in memory, so the WebView can play them, fed from a `blob:` URL with no worker and never fetching anything. It handles H.264/H.265 video with AAC/MP3 audio. Sorenson (old FLV) video gets the codec card | v1.3 | 1.8.2 | Apache-2.0 |
 | Parts compiled into mpegts.js's dist build: **es6-promise** (4.2.8) and **events** (3.3.0) | Promise and event-emitter code the demuxer uses | v1.3 | as shipped with mpegts.js 1.8.2 | MIT (es6-promise), MIT (events) |
+| **libarchive-wasm** (libarchive 3.7.7, with zlib 1.3.1, liblzma 5.6.4 and bzip2 1.0.8 compiled in) | Unpacks RAR, 7-Zip and TAR comics, in a worker stopped after each file | v1.7 | 1.2.0 | MIT (libarchive-wasm), BSD-2-Clause (libarchive), Zlib, 0BSD (liblzma), bzip2-1.0.6 |
+| **foliate-js** (its `mobi.js` alone, copied into `src/frontend/books/vendor`) | Reads Kindle books (MOBI 6 and KF8) | v1.7 | commit 78914ae | MIT |
 
 ## Build and test only (not shipped)
 
@@ -104,7 +106,7 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 
 ## Decided
 
-- **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), and to v0.83.1 on 2026-12-18 with Prysmix's own patch on Windows (`patches/tinyjs`: WebView2 browser-process recovery, and nothing under `AppData\Roaming`), all at the owner's request.
+- **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), and to v0.83.1 on 2026-12-18 with Prysmix's own patch on Windows (`patches/tinyjs`: WebView2 browser-process recovery, and nothing under `AppData\Roaming`), and to v0.83.3 on 2026-12-25 with the same patch, all at the owner's request.
   - 0.81.0's security hardening has two breaking changes, a slow `onNavigate` and Windows build paths with shell characters. Neither applies to Prysmix.
   - 0.81.0 also caps a backend-to-launcher message at 16 MiB on Linux. Built apps read file bytes through `tiny.files`, so no backend result comes near it.
 - **WebKitGTK 4.1** isn't bundled. It's the one thing Linux users need, which desktop distributions normally include, and README.txt names it.

@@ -20,10 +20,14 @@ verified:
 
 ## Formats
 
-- **Shown by the WebView directly:** `.png`, `.jpg`, `.jpeg`, `.gif`, `.apng`, `.webp`, `.svg`, `.bmp`, `.ico`, `.avif`, and from v1.3 JPEG's other extensions: `.jfif`, `.jpe`, `.pjpeg`, `.pjp`.
+- **Shown by the WebView directly:** `.png`, `.jpg`, `.jpeg`, `.gif`, `.apng`, `.webp`, `.svg`, `.bmp`, `.ico`, `.avif`, and from v1.3 JPEG's other extensions: `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, and from v1.7 `.svgz` (a gzipped SVG, which Prysmix unpacks).
 - **Decoded by ImageMagick (WASM):** `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, and camera RAWs: `.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`.
+  From v1.7 also `.pnm`, `.pam`, `.pfm`, `.cur`, `.mng`, `.jng`, `.pct`, `.pict`, `.pcd`, `.sgi`, `.ras`, `.xbm`, `.xpm`, `.wbmp`, `.dpx`, `.cin`, and the RAWs `.crw`, `.nrw`, `.srw`, `.rwl`, `.srf`, `.erf`, `.3fr`, `.fff`, `.iiq`, `.kdc`, `.mef`, `.mos`, `.mrw`, `.x3f`.
+- **Camera RAWs** show the picture the camera itself put in the file, the largest JPEG in it, where its longer side is at least 1,200 pixels: it's what the camera's screen showed, and it shows at once. Otherwise the sensor data is developed; if that fails, a smaller picture in the file stands in (v1.7).
+- ImageMagick runs in a background worker, so a slow picture never freezes the window, and moving on stops it (v1.7).
 - If the WebView fails to decode a format in the first group (for example `.avif` on an older WebKitGTK), Prysmix tries ImageMagick before showing the error card.
 - Camera RAWs and the rarer formats are **best effort**: a file ImageMagick can't read gets the "looks damaged or unreadable version" card.
+- DICOM (`.dcm`), FITS, Sony `.sr2` and Kodak `.dcr` files aren't supported: this ImageMagick build fails on ordinary CT and MR scans, shows 16-bit FITS images black, and gets those two RAWs' colours badly wrong.
 - EPS and AI aren't supported: they need Ghostscript, which isn't available in the WASM build. PDF is shown by the PDF viewer from v1.3 (`spec/requirements/documents`), not as an image.
 
 ## Showing

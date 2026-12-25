@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanExport, gitRunner } from '../publish/clean.js';
-import { MISSING_TINYJS, tinyjsCommand } from '../tinyjs.js';
+import { MISSING_TINYJS, setDataAside, tinyjsCommand } from '../tinyjs.js';
 import { list, zip } from './zip.js';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -143,11 +143,14 @@ function build(tinyjs, dir) {
 
 /**
  * What in Prysmix's own tinyjs patch (patches/tinyjs) a built runtime must hold, on Windows:
- * the bridge's portable data folder and the launcher's WebView2 recovery.
+ * the bridge's portable data folder, the launcher's WebView2 recovery, and both sides of giving a
+ * folder grant back.
  */
 export const PATCH_MARKERS = [
   { file: join('runtime', 'bridge.js'), text: 'windowsPortableDir' },
   { file: join('native', 'launcher-win.exe'), text: 'recreating the webviews' },
+  { file: join('runtime', 'bridge.js'), text: 'FREVOKE' },
+  { file: join('native', 'launcher-win.exe'), text: 'FREVOKE' },
 ];
 
 /**
@@ -166,7 +169,7 @@ export function patchedRuntimeProblem(tinyjs, os) {
       return `${join(dir, file)} is missing: a Windows release needs tinyjs built with patches/tinyjs (patches/tinyjs/README.md).`;
     }
     if (!bytes.includes(text)) {
-      return `${join(dir, file)} is stock tinyjs, without Prysmix's patch: build it with patches/tinyjs (patches/tinyjs/README.md) before packaging for Windows.`;
+      return `${join(dir, file)} is stock tinyjs, or without all of Prysmix's patch: build it with patches/tinyjs (patches/tinyjs/README.md) before packaging for Windows.`;
     }
   }
   return null;
@@ -216,17 +219,25 @@ export function main({
     fail('There are uncommitted changes. Commit or discard them first: a release is built from what is committed.');
     return 1;
   }
-  if (!runBuild(tinyjs, base)) {
-    fail('tinyjs build failed.');
+  // A profile in dist/data, from a run of the built app, is kept through the build and put back once
+  // the zip's files have been read, so it is never in the zip.
+  const { problem: dataProblem, restore } = setDataAside(base);
+  if (dataProblem) {
+    fail(dataProblem);
     return 1;
   }
-  let entries;
+  let entries = null;
+  let left;
   try {
-    entries = plan(join(base, 'dist'), join(base, 'release'), os, config.name, { title: config.title ?? config.name });
+    if (runBuild(tinyjs, base)) entries = plan(join(base, 'dist'), join(base, 'release'), os, config.name, { title: config.title ?? config.name });
+    else fail('tinyjs build failed.');
   } catch (err) {
     fail(err instanceof Error ? err.message : String(err));
-    return 1;
+  } finally {
+    left = restore();
+    if (left) fail(left);
   }
+  if (!entries || left) return 1;
   const out = join(base, OUT_DIR);
   mkdirSync(out, { recursive: true });
   const file = join(out, zipName(pkg.version, os, arch));

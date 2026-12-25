@@ -34,4 +34,6 @@
   font-weight: bold;
 }
 .text-view .source :is(.hljs-string, .hljs-regexp, .hljs-symbol) { color: var(--print-ink); font-weight: normal; }
+.text-view .source .hljs-addition { background: #dff3e4; }
+.text-view .source .hljs-deletion { background: #fbe3e1; }
 .text-view .source :is(.hljs-comment, .hljs-quote, .hljs-doctag) { color: var(--muted); font-style: italic; font-weight: normal; }

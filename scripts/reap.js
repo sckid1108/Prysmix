@@ -3,11 +3,11 @@
 // tinyjs quits by killing only the immediate child it started, so what that child started
 // (for `npm start`, cmd -> npm -> node running Vite) outlives the window. This follows a
 // launch's descendants while it runs and, once it has exited, ends those still alive.
-// It finds a launch's processes by process IDs and creation times, never by name or path:
+// It finds a launch's processes by process IDs and creation times, never by name or path alone:
 // AgentOS runs a process called "launcher" too, and a second Prysmix may be running. Of
-// those, it ends only the kinds a launch itself runs (OWNED_IMAGES: the shell, Node and
-// Vite, tinyjs, its launcher and WebView): an editor that Prysmix's Edit started is a
-// descendant too, and must outlive the app.
+// those, it follows only the chains a launch itself makes (OWNED_IMAGES and mayStart: the
+// shell, Node and Vite, tinyjs, its launcher and WebView). An editor that Prysmix's Edit
+// started is a descendant too, and it and everything it runs must outlive the app.
 import { execFile } from 'node:child_process';
 
 /** Creation times of the same process differ by up to this between snapshots (ps counts seconds). */
@@ -16,19 +16,34 @@ const TIME_SLACK_MS = 2500;
 const WINDOWS_LIST =
   'Get-CimInstance Win32_Process | Where-Object { $_.CreationDate } | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId),$([DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds()),$($_.Name)" }';
 
+/** The shell and package runner that start the dev server, and Node running Vite and esbuild. */
+const TOOLS = ['cmd', 'conhost', 'sh', 'bash', 'dash', 'zsh', 'node', 'npm', 'npx', 'esbuild'];
+/** tinyjs: its command and the app's backend under `tinyjs dev`, which start the dev server and the window. */
+const RUNNERS = ['tinyjs', 'tjs', 'txiki'];
+/** The app's window, and the built app's backend. */
+const APP = ['launcher', 'launcher-win', 'launcher-linux', 'launcher-mac', 'prysmix'];
+/** The WebView's own processes. */
+const WEBVIEW = ['msedgewebview2', 'webkitwebprocess', 'webkitnetworkprocess', 'webkitgpuprocess'];
+
 /**
  * The programs a launch runs itself, by image name (lower case, no .exe): only these are
  * ended. Anything else a launch's process started (an editor opened by Edit, a browser
- * opened by a link) is the user's.
+ * opened by a link) is the user's, and so is all that it starts in turn.
  */
-export const OWNED_IMAGES = new Set([
-  // The shell and package runner that start the dev server, and Node running Vite and esbuild.
-  'cmd', 'conhost', 'sh', 'bash', 'dash', 'zsh', 'node', 'npm', 'npx', 'esbuild',
-  // tinyjs, its backend and its window.
-  'tinyjs', 'tjs', 'txiki', 'launcher', 'launcher-win', 'launcher-linux', 'launcher-mac', 'prysmix',
-  // The WebView's own processes.
-  'msedgewebview2', 'webkitwebprocess', 'webkitnetworkprocess', 'webkitgpuprocess',
-]);
+export const OWNED_IMAGES = new Set([...TOOLS, ...RUNNERS, ...APP, ...WEBVIEW]);
+
+/**
+ * Whether a launch's process called `parent` starts one called `child` for the launch itself.
+ * The window opens the user's files (Edit), so a shell or a Node under it is what a file opened
+ * in, not the dev server. `parent` is null for a root that had gone before it was seen.
+ */
+function mayStart(parent, child) {
+  if (!OWNED_IMAGES.has(child)) return false;
+  if (parent === null || RUNNERS.includes(parent)) return true;
+  if (TOOLS.includes(parent)) return !WEBVIEW.includes(child);
+  if (APP.includes(parent)) return APP.includes(child) || WEBVIEW.includes(child) || child === 'conhost';
+  return WEBVIEW.includes(child);
+}
 
 /** A process's image name as OWNED_IMAGES has it: the file name, lower case, without .exe. */
 export function imageName(name) {
@@ -84,9 +99,11 @@ export function listProcesses(isWindows = process.platform === 'win32') {
 }
 
 /**
- * Adds to `tracked` (pid -> creation time) every process in `processes` descended from
+ * Adds to `tracked` (pid -> { created, image }) every process in `processes` descended from
  * `rootPid`, through parents already tracked, even if a parent has since exited. The root
  * is tracked too, once seen. A process counts only if:
+ *  - it is one a launch's process starts for the launch (mayStart): a branch ends where it
+ *    enters another program, so nothing an editor runs is ever followed;
  *  - it was created after its parent and not before `since`;
  *  - the PID of its parent has not been reused (a live process at that PID has the
  *    parent's creation time);
@@ -104,10 +121,10 @@ export function track(processes, tracked, rootPid, since, gone = new Map(), now 
   if (!tracked.has(rootPid) && !gone.has(rootPid)) {
     // The root was started at `since`. Anything at its PID with another creation time is a
     // different process (the root exited and the PID was reused): never adopt it.
-    if (root && Math.abs(root.created - since) <= TIME_SLACK_MS) tracked.set(rootPid, root.created);
+    if (root && Math.abs(root.created - since) <= TIME_SLACK_MS) tracked.set(rootPid, { created: root.created, image: imageName(root.name) });
     else gone.set(rootPid, now);
   }
-  for (const [pid, created] of tracked) {
+  for (const [pid, { created }] of tracked) {
     if (!gone.has(pid) && !sameProcess(pid, created)) gone.set(pid, now);
   }
 
@@ -116,8 +133,9 @@ export function track(processes, tracked, rootPid, since, gone = new Map(), now 
     grew = false;
     for (const p of processes) {
       if (p.pid === rootPid || tracked.has(p.pid)) continue;
-      const parentCreated = tracked.get(p.ppid) ?? (p.ppid === rootPid ? since : undefined);
-      if (parentCreated === undefined) continue;
+      const parent = tracked.get(p.ppid) ?? (p.ppid === rootPid ? { created: since, image: null } : undefined);
+      if (parent === undefined || !mayStart(parent.image, imageName(p.name))) continue;
+      const parentCreated = parent.created;
       if (p.created < since - TIME_SLACK_MS || p.created < parentCreated - TIME_SLACK_MS) continue;
       const liveParent = byPid.get(p.ppid);
       if (liveParent && Math.abs(liveParent.created - parentCreated) > TIME_SLACK_MS) {
@@ -125,7 +143,7 @@ export function track(processes, tracked, rootPid, since, gone = new Map(), now 
       }
       const parentGone = gone.get(p.ppid);
       if (parentGone !== undefined && p.created > parentGone + TIME_SLACK_MS) continue;
-      tracked.set(p.pid, p.created);
+      tracked.set(p.pid, { created: p.created, image: imageName(p.name) });
       grew = true;
     }
   }
@@ -133,13 +151,13 @@ export function track(processes, tracked, rootPid, since, gone = new Map(), now 
 
 /**
  * The tracked processes still alive in `processes` (same PID and creation time) that are
- * the launch's own kind (`owned`, OWNED_IMAGES by default): an editor a launch's process
- * started is tracked as a descendant, but never a survivor to end.
+ * the launch's own kind (`owned`, OWNED_IMAGES by default). Only the root can be another kind:
+ * nothing else is tracked.
  */
 export function survivors(processes, tracked, owned = isOwned) {
   return processes.filter((p) => {
-    const created = tracked.get(p.pid);
-    return created !== undefined && Math.abs(created - p.created) <= TIME_SLACK_MS && owned(p);
+    const seen = tracked.get(p.pid);
+    return seen !== undefined && Math.abs(seen.created - p.created) <= TIME_SLACK_MS && owned(p);
   });
 }
 

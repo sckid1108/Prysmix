@@ -14,16 +14,34 @@ interface FakeDisk {
   readLimit?: number;
   /** Links: a path, and the path it leads to, as realPath resolves them. */
   links?: Record<string, string>;
+  /** Called as each file is opened, and as each call about it is made: a disk that changes under the reader. */
+  onCall?: (what: 'open' | 'stat' | 'read' | 'close', path: string) => void;
 }
 
-function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity, links = {} }: FakeDisk): TjsRuntime {
+function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity, links = {}, onCall = () => undefined }: FakeDisk): TjsRuntime {
   const missing = (path: string): Error => new Error(`ENOENT ${path}`);
+  /** Where a path leads, links followed. */
+  const real = (path: string): string => {
+    for (const [link, target] of Object.entries(links)) {
+      if (path === link || path.startsWith(`${link}/`)) return target + path.slice(link.length);
+    }
+    return path;
+  };
+  const loose = (path: string): string => path.replace(/\\/g, '/').toLowerCase();
+  /** The file at a path: what a link leads to, and on a Windows drive in any case. */
+  const fileAt = (path: string): Uint8Array | undefined =>
+    files[real(path)] ?? (/^[a-z]:/i.test(path) ? Object.entries(files).find(([name]) => loose(name) === loose(path))?.[1] : undefined);
+  /** Each file's own number, whatever names it. */
+  const numbers = new Map<Uint8Array, number>();
+  const ino = (bytes: Uint8Array): number => {
+    if (!numbers.has(bytes)) numbers.set(bytes, numbers.size + 1);
+    return numbers.get(bytes) ?? 0;
+  };
+  const statOf = (bytes: Uint8Array) => ({ isFile: true, isDirectory: false, size: bytes.length, dev: 7, ino: ino(bytes) });
   return {
     realPath: (path) => {
-      for (const [link, target] of Object.entries(links)) {
-        if (path === link || path.startsWith(`${link}/`)) return Promise.resolve(target + path.slice(link.length));
-      }
-      return path in files || path in dirs ? Promise.resolve(path) : Promise.reject(missing(path));
+      if (real(path) !== path) return Promise.resolve(real(path));
+      return fileAt(path) || path in dirs ? Promise.resolve(path) : Promise.reject(missing(path));
     },
     readFile: (path) => {
       const bytes = files[path];
@@ -39,23 +57,32 @@ function fakeTjs({ files = {}, dirs = {}, unreadable = [], readLimit = Infinity,
       );
     },
     stat: (path) => {
-      const bytes = files[path];
-      if (bytes) return Promise.resolve({ isFile: true, isDirectory: false, size: bytes.length });
-      if (path in dirs) return Promise.resolve({ isFile: false, isDirectory: true, size: 0 });
+      const bytes = fileAt(path);
+      if (bytes) return Promise.resolve(statOf(bytes));
+      if (path in dirs) return Promise.resolve({ isFile: false, isDirectory: true, size: 0, dev: 7, ino: 999 });
       return Promise.reject(missing(path));
     },
     open: (path) => {
       if (unreadable.includes(path)) return Promise.reject(new Error(`EACCES ${path}`));
-      const bytes = files[path];
+      const bytes = fileAt(path);
       if (!bytes) return Promise.reject(missing(path));
+      onCall('open', path);
       return Promise.resolve({
+        stat: () => {
+          onCall('stat', path);
+          return Promise.resolve(statOf(bytes));
+        },
         // As txiki.js's FileHandle.read: the bytes read at `position`, or null at the end of the file.
         read: (buffer, position) => {
+          onCall('read', path);
           const piece = bytes.subarray(position, position + Math.min(buffer.length, readLimit));
           buffer.set(piece);
           return Promise.resolve(piece.length ? piece.length : null);
         },
-        close: () => Promise.resolve(),
+        close: () => {
+          onCall('close', path);
+          return Promise.resolve();
+        },
       });
     },
     watch: () => {
@@ -265,7 +292,7 @@ describe('api.siblingSize and api.readSiblingBytes', () => {
   it('reads a file in the document\'s folder or below it', async () => {
     vi.stubGlobal('tjs', fakeTjs({ files: { [MODEL]: Uint8Array.of(0), [TEX]: PNG }, dirs: { '/m': [], '/m/tex': [] } }));
     await expect(backend.api.siblingSize({ document: MODEL, path: TEX })).resolves.toBe(4);
-    await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX })).resolves.toBe(encodeBase64(PNG));
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX, size: 4 })).resolves.toBe(encodeBase64(PNG));
   });
 
   it('refuses a file whose real path, links resolved, is outside the folder', async () => {
@@ -275,12 +302,12 @@ describe('api.siblingSize and api.readSiblingBytes', () => {
       links: { '/m/tex': '/secret' },
     }));
     await expect(backend.api.siblingSize({ document: MODEL, path: '/m/tex/key.png' })).rejects.toThrow(new Error('not-found'));
-    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m/tex/key.png' })).rejects.toThrow(new Error('not-found'));
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m/tex/key.png', size: 4 })).rejects.toThrow(new Error('not-found'));
   });
 
   it('refuses a folder that only shares the document folder\'s name as a prefix', async () => {
     vi.stubGlobal('tjs', fakeTjs({ files: { [MODEL]: Uint8Array.of(0), '/m2/a.png': PNG }, dirs: { '/m': [], '/m2': [] } }));
-    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m2/a.png' })).rejects.toThrow(new Error('not-found'));
+    await expect(backend.api.readSiblingBytes({ document: MODEL, path: '/m2/a.png', size: 4 })).rejects.toThrow(new Error('not-found'));
   });
 
   it('compares Windows drive paths without case', async () => {
@@ -290,6 +317,55 @@ describe('api.siblingSize and api.readSiblingBytes', () => {
       links: { 'C:\\Pics\\hull.png': 'c:/pics/hull.png' },
     }));
     await expect(backend.api.siblingSize({ document: 'C:\\Pics\\ship.obj', path: 'C:\\Pics\\hull.png' })).resolves.toBe(4);
+  });
+
+  describe('on a disk that changes while it is read', () => {
+    const SECRET = Uint8Array.of(9, 9, 9, 9);
+    const disk = () => ({ files: { [MODEL]: Uint8Array.of(0), [TEX]: PNG, '/secret/hull.png': SECRET } as Record<string, Uint8Array>, dirs: { '/m': [], '/m/tex': [], '/secret': [] }, links: {} as Record<string, string> });
+
+    it('reads only what it checked, though a link takes its place at once', async () => {
+      const d = disk();
+      // As soon as the file is open, its folder becomes a link that leads out.
+      vi.stubGlobal('tjs', fakeTjs({ ...d, onCall: (what) => { if (what === 'open') d.links['/m/tex'] = '/secret'; } }));
+      await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX, size: 4 })).rejects.toThrow(new Error('not-found'));
+    });
+
+    it('refuses a file opened through a link that is gone by the time it is looked at', async () => {
+      const d = disk();
+      d.links['/m/tex'] = '/secret';
+      const calls: string[] = [];
+      vi.stubGlobal('tjs', fakeTjs({ ...d, onCall: (what) => { calls.push(what); if (what === 'open') delete d.links['/m/tex']; } }));
+      await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX, size: 4 })).rejects.toThrow(new Error('not-found'));
+      await expect(backend.api.siblingSize({ document: MODEL, path: TEX })).resolves.toBe(4);
+      expect(calls).not.toContain('read');
+      expect(calls.filter((c) => c === 'close')).toHaveLength(2);
+    });
+
+    it('never gives more than the size that was agreed on, of a file that grew', async () => {
+      vi.stubGlobal('tjs', fakeTjs(disk()));
+      await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX, size: 3 })).rejects.toThrow('changed');
+      await expect(backend.api.readSiblingBytes({ document: MODEL, path: TEX, size: -1 })).rejects.toThrow(RangeError);
+    });
+
+    it('refuses a file on a disk that does not tell files apart', async () => {
+      const tjs = fakeTjs(disk());
+      vi.stubGlobal('tjs', { ...tjs, open: async (path: string) => {
+        const handle = await tjs.open(path, 'r');
+        return { ...handle, stat: async () => ({ ...await handle.stat(), ino: 0 }) };
+      } });
+      await expect(backend.api.siblingSize({ document: MODEL, path: TEX })).rejects.toThrow(new Error('not-found'));
+    });
+  });
+});
+
+describe('api.revokeFolderRead', () => {
+  it("passes the window's token on, and says false where tinyjs can't take a grant back", async () => {
+    const revoke = vi.fn(() => Promise.resolve(true));
+    await expect(backend.api.revokeFolderRead({ token: 'ab' }, { files: { grant: vi.fn(), revoke } }, { window: 'w2' })).resolves.toBe(true);
+    expect(revoke).toHaveBeenCalledWith('w2', 'ab');
+    await expect(backend.api.revokeFolderRead({ token: 'ab' }, { files: { grant: vi.fn() } }, { window: 'w2' })).resolves.toBe(false);
+    revoke.mockRejectedValueOnce(new Error('gone'));
+    await expect(backend.api.revokeFolderRead({ token: 'ab' }, { files: { grant: vi.fn(), revoke } }, { window: 'w2' })).resolves.toBe(false);
   });
 });
 
@@ -694,7 +770,7 @@ describe('rejectionReason', () => {
   });
 });
 
-/** tinyjs v0.83.1's backend runtime, as copied into docs/tinyjs (patched: patches/tinyjs). */
+/** tinyjs v0.83.3's backend runtime, as copied into docs/tinyjs (patched: patches/tinyjs). */
 const TINYJS_BRIDGE = readFileSync(new URL('../../docs/tinyjs/runtime/bridge.js', import.meta.url), 'utf8');
 
 describe('onOpenFiles', () => {
@@ -713,6 +789,13 @@ describe('onOpenFiles', () => {
     backend.onOpenFiles(['/x/first.png'], { push: vi.fn() });
     backend.onOpenFiles(['/x/second.png'], { push: vi.fn() });
     expect(backend.api.consumeLaunchFiles()).toEqual(['/x/first.png', '/x/second.png']);
+  });
+
+  it('hands a second launch over before starting a launcher of its own, whose WebView2 would be left behind', () => {
+    const handOver = TINYJS_BRIDGE.indexOf('await handOverWindows({');
+    const launch = TINYJS_BRIDGE.indexOf('proc = tjs.spawn([launcherExe');
+    expect(handOver).toBeGreaterThan(0);
+    expect(launch).toBeGreaterThan(handOver);
   });
 
   it('never pushes an event tinyjs pushes itself, such as its own open-files with { paths }', () => {

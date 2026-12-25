@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.6.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.7.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -19,8 +19,8 @@ All supported file types count when stepping through a folder in natural order (
 
 | Family | Formats | Notes |
 | :--- | :--- | :--- |
-| **Images (native)** | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, `.gif`, `.apng`, `.webp`, `.svg`, `.bmp`, `.ico`, `.avif` | Fitted on open, zoom 5%–3200%, pan, EXIF orientation honoured, checkerboard transparency, animated GIF/APNG/WebP playback. |
-| **Images (ImageMagick WASM)** | `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, and camera RAWs (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`) | Multi-page TIFF and layered PSD show the first page or flattened image; camera RAWs and rarer formats are best effort. Up to 16,384 px per side / 256 MP. |
+| **Images (native)** | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, `.gif`, `.apng`, `.webp`, `.svg`, `.svgz`, `.bmp`, `.ico`, `.avif` | Fitted on open, zoom 5%–3200%, pan, EXIF orientation honoured, checkerboard transparency, animated GIF/APNG/WebP playback. |
+| **Images (ImageMagick WASM)** | `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, `.pnm`, `.pam`, `.pfm`, `.cur`, `.mng`, `.jng`, `.pct`, `.pict`, `.pcd`, `.sgi`, `.ras`, `.xbm`, `.xpm`, `.wbmp`, `.dpx`, `.cin`, and camera RAWs (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`, `.crw`, `.nrw`, `.srw`, `.rwl`, `.srf`, `.erf`, `.3fr`, `.fff`, `.iiq`, `.kdc`, `.mef`, `.mos`, `.mrw`, `.x3f`) | Multi-page TIFF and layered PSD show the first page or flattened image; camera RAWs show the camera's own preview at once where it is large enough, and are developed otherwise; RAWs and rarer formats are best effort. Decoded in a background worker. Up to 16,384 px per side / 256 MP. |
 | **Video** | `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg` | Streamed straight from disk through the system WebView; `.ts`, `.mts`, `.m2ts`, and `.flv` (up to 200 MB) are repackaged in memory with `mpegts.js`. |
 | **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff` | Streamed from disk in a centred player card with native playback controls. |
 | **2D CAD** | `.dxf`, `.dwg` | Parsed via LibreDWG WASM; flat top-down view, X/Y coordinate and zoom readout, dark/light sheet toggle, and per-layer visibility drawer (`All` / `None`). |
@@ -28,19 +28,21 @@ All supported file types count when stepping through a folder in natural order (
 | **Gaussian Splats** | `.splat`, `.ksplat`, `.spz`, splat `.ply` | Rendered inside the same 3D viewport with full orbit, pan, zoom, background, and grid controls. |
 | **3D CAD** | `.step`, `.stp`, `.iges`, `.igs`, `.brep`, `.brp` | Meshed in a background Web Worker via OpenCascade WASM, preserving face colours with crisp drawn edges. Up to 200 MB. |
 | **PDF** | `.pdf` | Rendered with pdf.js (up to 1 GB, read in pieces as pages are shown); continuous page scroll fitted to width, page counter, zoom/fit toolbar, selectable text, read-only forms and annotations. Password-protected PDFs are not opened. |
+| **Comics** | `.cbz`, `.cbr`, `.cb7`, `.cbt` | A page at a time in natural order, with the image viewer's zoom, pan and Snip. RAR, 7-Zip and TAR are unpacked in memory by libarchive WASM (up to 512 MB); ZIP comics are read a page at a time. Password-protected comics are not opened. |
+| **E-books** | `.epub`, `.mobi`, `.azw`, `.azw3`, `.fb2`, `.fbz` | A chapter at a time with a contents drawer, text size, the book's own style, and links inside the book, in the same script-free, network-free frame as HTML. Copy-protected (DRM) books are not opened. |
 | **Markdown** | `.md`, `.markdown` | Clean rendered view (headings, lists, tables, code blocks, quotes, and local in-folder images only); sanitised with DOMPurify. |
 | **HTML (safe preview)** | `.html`, `.htm` | Locked-down sandboxed frame with no scripts and no network access; loads only images and style sheets from the page's own folder or below. |
-| **Text, Data & Code** | `.txt`, `.log`, `.json` *(pretty-printed)*, `.xml`, `.yaml`, `.yml`, `.ini`, `.toml`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.swift`, `.go`, `.rs`, `.rb`, `.php`, `.lua`, `.sh`, `.ps1`, `.bat`, `.css`, `.sql`, `.v`, `.sv`, `.vhd`, `.vhdl` | Fixed-width font with wrapped lines and `highlight.js` syntax colouring (up to 50 MB). A `.ts` file is checked by bytes: MPEG transport streams open as video, while text `.ts` files open as TypeScript. |
+| **Text, Data & Code** | `.txt`, `.log`, `.cir`, `.sp`, `.ld`, `.srt`, `.vtt`, `.json` *(pretty-printed)*, `.xml`, `.yaml`, `.yml`, `.ini`, `.toml`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.swift`, `.go`, `.rs`, `.rb`, `.php`, `.lua`, `.sh`, `.ps1`, `.bat`, `.css`, `.sql`, `.v`, `.vh`, `.sv`, `.svh`, `.vhd`, `.vhdl`, `.tcl`, `.xdc`, `.sdc`, `.asm`, `.s`, `.diff`, `.patch`, `.tex` | Fixed-width font with wrapped lines and `highlight.js` syntax colouring (up to 50 MB). A `.ts` file is checked by bytes: MPEG transport streams open as video, while text `.ts` files open as TypeScript. |
 | **Tables** | `.csv`, `.tsv` | First row as header; handles quoted fields, commas, tabs, and line breaks inside quotes, with smooth virtualised scrolling up to 100,000 rows (up to 50 MB). |
 
-Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls`) are not rendered inside Prysmix; click **Edit** on the bottom bar to open any file in your computer's default app.
+Office formats (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls`) are not rendered inside Prysmix; click **Edit** on the bottom bar to open any file in your computer's default app.
 
 ---
 
 ## Highlights
 
 - **Live folder watching:** While a file is open, Prysmix watches its folder and keeps the stepping list in sync automatically without restarting or reopening. New files appear in their natural sort position, deleted files are skipped (advancing to the next file if the current one is removed), and renames are followed automatically. Rapid bursts of changes are batched cleanly so the view never flickers.
-- **Snip to clipboard:** Press `S` or click **Snip** to drag a box over an image, video frame, 2D CAD drawing, 3D model, or PDF page. Releasing copies that exact region to the clipboard as a PNG — excluding the HUD, chevrons, and toolbars — without writing anything to disk. On text, Markdown, HTML, and table views, select text and press `Ctrl+C`.
+- **Snip to clipboard:** Press `S` or click **Snip** to drag a box over an image, video frame, 2D CAD drawing, 3D model, comic page, or PDF page. Releasing copies that exact region to the clipboard as a PNG — excluding the HUD, chevrons, and toolbars — without writing anything to disk. On text, Markdown, HTML, e-book, and table views, select text and press `Ctrl+C`.
 - **3D view controls:** Turn any 3D mesh, Gaussian splat, or 3D CAD part freely 360° in every direction (over the top and underneath, with no fixed "up"), pan with right-drag or `Shift` + drag, and zoom toward the pointer. The floating 3D toolbar gives one-click access to **Textures / Wireframe** (`W`), **Brightness**, **Background** colour cycling (`B`: default canvas, white, grey, black), ground **Grid** (`G`), **Reset view** (`Home`), and **Fit** (`F`). Choices persist across 3D files during the session and reset when Prysmix closes.
 - **Private and read-only by design:**
   - Never modifies the files you view, and writes no logs or file copies.
@@ -67,7 +69,7 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 
 ## How it was built
 
-- **Shell & runtime:** Built on **tinyjs** (v0.83.1, patched on Windows), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
+- **Shell & runtime:** Built on **tinyjs** (v0.83.3, patched on Windows), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
 - **Frontend & build:** Written in **TypeScript** and bundled with **Vite**. The single-window frontend (`src/frontend`) communicates with the backend (`src/backend`) exclusively through tinyjs's typed bridge (`src/shared/bridge.ts`).
 - **Main bundled libraries** (full versions, licences, and copyleft source links are in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt)):
   - **Images:** `@imagemagick/magick-wasm` (ImageMagick)
@@ -75,6 +77,7 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
   - **2D CAD:** `@mlightcad/libredwg-web` (LibreDWG) and `three` (Three.js)
   - **3D Models & Splats:** `three` (with bundled Draco, Basis Universal, meshoptimizer, fflate, ktx-parse, and zstddec) and `@mkkellogg/gaussian-splats-3d`
   - **3D CAD:** `occt-import-js` (OpenCascade)
+  - **Comics & e-books:** `libarchive-wasm` (libarchive, with zlib, liblzma and bzip2) and the Kindle reader from `foliate-js`
   - **Documents:** `pdfjs-dist` (pdf.js, with bundled Foxit and Liberation fonts, Adobe CMaps, OpenJPEG, JBIG2, qcms, and core-js), `marked`, `dompurify`, `highlight.js`, and `papaparse`
 - **Built by AI agents in AgentOS:** Prysmix was planned, designed, implemented, tested, and reviewed by a room of AI agents operating in **AgentOS**, starting from an initial JavaScript prototype. The complete specification, architectural decisions, implementation plan, and review records are kept in [`agentos/`](agentos/index.md).
 
@@ -89,6 +92,7 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 - **1.4.0** — Live folder watching, automatically updating the stepping list as files in the shown folder are added, deleted, or renamed.
 - **1.5.0** — The first release on GitHub, built there for Windows, Linux, and macOS. The Linux and macOS zips are new and not yet checked on those systems.
 - **1.6.0** — Fixes from a full review: files a document or 3D model refers to are never read through a link that leads out of its folder; audio and video on other drives play; a WebView2 restart reopens the file you were viewing; Clear Recent says when it can't save; a shorter-than-expected PDF, an abandoned 3D CAD conversion, a restored file and very deep JSON or looping style sheets no longer get stuck; quoted empty CSV rows are kept; and much more (see `CHANGELOG.md`). tinyjs v0.83.1 with Prysmix's own patch on Windows, where Prysmix is always portable and writes nothing to `AppData\Roaming`.
+- **1.7.0** — Comics (`.cbz`, `.cbr`, `.cb7`, `.cbt`) and e-books (`.epub`, `.mobi`, `.azw`, `.azw3`, `.fb2`, `.fbz`); 30 more image and camera RAW types, and more text and code types. Camera RAWs now show properly: many showed a tiny thumbnail or failed before. ImageMagick runs in the background, and its pictures show several times faster. tinyjs v0.83.3.
 - **1.5.1** — Faster file reads (PDFs are read in pieces as their pages are shown, and PDFs up to 1 GB open), an estimated loading percentage while a STEP, IGES, or BREP part loads, Make Default and Open with fixed on macOS, tinyjs v0.82.0 (from v0.78.0) with its security hardening, and portable mode: a `data` folder beside Prysmix (or `Prysmix Data` on Linux and macOS) keeps its recent files and settings with it, for a USB stick.
 
 ---
@@ -97,14 +101,14 @@ Office and e-book formats (`.docx`, `.xlsx`, `.epub`, `.pptx`, `.odt`, `.ods`, `
 
 ### Prebuilt download
 
-Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.6.0 has one self-contained zip for each system, plus the complete GPLv3 source:
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.7.0 has one self-contained zip for each system, plus the complete GPLv3 source:
 
 | Download | For |
 | :--- | :--- |
-| `Prysmix-1.6.0-windows-x64.zip` | Windows 11 (x64) |
-| `Prysmix-1.6.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
-| `Prysmix-1.6.0-macos-arm64.zip` | macOS on Apple silicon |
-| `Prysmix-1.6.0-source.zip` | The source code |
+| `Prysmix-1.7.0-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.7.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.7.0-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.7.0-source.zip` | The source code |
 
 > The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
 
@@ -119,7 +123,7 @@ Full usage, **Open with**, and removal steps are in [`release/README.txt`](relea
 
 ### Build from source
 
-Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.83.1** (on Windows, with the patch in `patches/tinyjs` built in) unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
+Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.83.3** (on Windows, with the patch in `patches/tinyjs` built in) unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
 
 ```bash
 npm ci
@@ -182,21 +186,21 @@ Press `F1` (or open **Help → Keys**) inside Prysmix to view this reference at 
 | `B` | Cycle background colour (default, white, grey, black) |
 | `G` | Show or hide the ground grid |
 
-### Documents
+### Comics, e-books, and documents
 
 | Control | Action |
 | :--- | :--- |
-| `Ctrl` + wheel | Zoom (PDF) |
-| `F` | Fit page width (PDF) |
-| `PageUp` / `PageDown` | Previous / next page (PDF) or scroll |
-| `Home` / `End` | First / last page (PDF) |
+| `Ctrl` + wheel | Zoom (PDF); text size (e-books) |
+| `F` | Fit page width (PDF); fit page (comics) |
+| `PageUp` / `PageDown` | Previous / next page (PDF, comics); a screen back / on (e-books); or scroll |
+| `Home` / `End` | First / last page (PDF, comics); start / end (e-books) |
 | `Ctrl+C` | Copy selected text |
 
 ### Snip
 
 | Control | Action |
 | :--- | :--- |
-| `S` | Start a Snip (images, video frames, 2D CAD, 3D views, PDF pages) |
+| `S` | Start a Snip (images, video frames, 2D CAD, 3D views, comic pages, PDF pages) |
 | `Esc` / Right-click | Cancel a Snip |
 
 ---

@@ -31,7 +31,9 @@ Every interface is typed in `src/shared/bridge.ts`.
 |:--|:--|
 | `readFileBytes({ path })` | The file's bytes as binary data. It rejects with `not-found` or `no-permission` when those apply. Never returns a JSON array of numbers. Used where `tiny.files` isn't available. |
 | `readFileRange({ path, offset, length })` | Up to `length` bytes from `offset`, encoded as `readFileBytes` encodes them. Fewer near the end of the file, none past it. Rejects as `readFileBytes` does. Used where `tiny.files` isn't available. |
-| `grantFileRead({ path })` | A token the page opens with `tiny.files.fromGrant`, giving the calling window read-only access to that one file. Rejects with `not-found` or `no-permission` when those apply. |
+| `grantFolderRead({ path })` | A token the page opens with `tiny.files.fromGrant`, giving the calling window read-only access to that folder and what is below it, following no link. Rejects with `not-found` or `no-permission` when those apply. The page holds at most 64 of these. |
+| `revokeFolderRead({ token })` | Gives one back. `false` where tinyjs can't (Prysmix's patch adds it, on Windows). |
+| `siblingSize({ document, path })`, `readSiblingBytes({ document, path, size })` | The size and bytes of a file a document refers to, only if the very file opened is in the document's folder or below it, and no more bytes than `size`. Rejects with `not-found` if it isn't. Used where the page can't open the folder itself. |
 | `fileSize({ path })` | The file's size in bytes, so callers can reject oversized files (such as 3D models over 200 MB) before reading them. Rejects with `not-found` or `no-permission` when those apply. |
 | `listSiblingFiles({ path })` | Full paths of the supported, non-hidden files in `path`'s folder, in natural, case-insensitive order. Includes `path` itself if it still exists. |
 | `listFolder({ path })` | The same list for a dropped folder. |

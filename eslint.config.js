@@ -7,6 +7,7 @@ export default tseslint.config(
     ignores: [
       'dist',
       'dist-backend',
+      'dist-frontend',
       'node_modules',
       'reference',
       'agentos',
@@ -21,8 +22,10 @@ export default tseslint.config(
       // dist/data, kept here while npm run app rebuilds dist (scripts/tinyjs.js).
       '.prysmix-data-keep',
       '.build',
-      // tinyjs v0.83.1's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
+      // tinyjs v0.83.3's docs and source, copied for reference only (docs/tinyjs/SOURCE.md).
       'docs/tinyjs',
+      // Other projects' code, copied in unchanged (its licences: release/THIRD_PARTY_LICENSES.txt).
+      'src/frontend/books/vendor/*.js',
     ],
   },
   js.configs.recommended,

@@ -1,6 +1,6 @@
 {
   "name": "prysmix",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Single-window media and model viewer for Windows and Linux, built on tinyjs",
   "author": "Tenuvah Designs",
   "license": "GPL-3.0-only",
@@ -26,6 +26,7 @@
     "@mlightcad/libredwg-web": "0.9.7",
     "dompurify": "3.5.1",
     "highlight.js": "11.12.0",
+    "libarchive-wasm": "1.2.0",
     "marked": "18.4.0",
     "mpegts.js": "1.8.2",
     "occt-import-js": "0.0.23",

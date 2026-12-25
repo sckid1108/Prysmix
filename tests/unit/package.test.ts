@@ -28,9 +28,9 @@ const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: s
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
 describe('release versions', () => {
-  it('keeps package.json and tinyjs.json at the same version, 1.5.1', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.7.0', () => {
     expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
-    expect(readJson('package.json').version).toBe('1.5.1');
+    expect(readJson('package.json').version).toBe('1.7.0');
   });
 
   it('has the same version in package-lock.json, and in the README that ships', () => {
@@ -377,6 +377,36 @@ describe('the release zip contents', () => {
     expect(errors).toEqual(['No source zip was written: no HEAD']);
   }, GIT_TEST_TIMEOUT_MS);
 
+  it("keeps a profile in dist/data through the build, out of the zip, and builds nothing if it can't", () => {
+    const { build } = fake('windows');
+    const base = join(build, '..');
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
+    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
+    const data = join(build, 'data');
+    const kept = join(base, '.prysmix-data-keep');
+    mkdirSync(data);
+    writeFileSync(join(data, 'store.json'), 'active');
+    let built = 0;
+    const errors: string[] = [];
+    const options = {
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, log: () => undefined,
+      runBuild: () => { built++; expect(existsSync(data)).toBe(false); return true; },
+      archive: (_dir: string, file: string) => { writeFileSync(file, 'x'); }, fail: (m: string) => errors.push(m),
+    };
+    expect(run(options)).toBe(0);
+    expect(readFileSync(join(data, 'store.json'), 'utf8')).toBe('active');
+    expect(run({ ...options, runBuild: () => false })).toBe(1);
+    expect(readFileSync(join(data, 'store.json'), 'utf8')).toBe('active');
+
+    mkdirSync(kept);
+    writeFileSync(join(kept, 'store.json'), 'stale');
+    errors.length = 0;
+    expect(run(options)).toBe(1);
+    expect(built).toBe(1);
+    expect(errors.join()).toContain('.prysmix-data-keep');
+    expect([data, kept].map((dir) => readFileSync(join(dir, 'store.json'), 'utf8'))).toEqual(['active', 'stale']);
+  });
+
   it('refuses uncommitted changes, a missing tinyjs and unequal versions, without building', () => {
     const { build } = fake('windows');
     const base = join(build, '..');
@@ -418,12 +448,14 @@ describe('the tinyjs a Windows release is built with', () => {
   }
 
   it("takes Prysmix's patched tinyjs", () => {
-    expect(problem(tinyjsDir('function windowsPortableDir() {}', 'WebView2 browser process lost; recreating the webviews'), 'windows')).toBeNull();
+    expect(problem(tinyjsDir('function windowsPortableDir() {} FREVOKE', 'WebView2 browser process lost; recreating the webviews FREVOKE '), 'windows')).toBeNull();
   });
 
   it('refuses a stock tinyjs, or one missing a file, for Windows, and packages nothing', () => {
     expect(problem(tinyjsDir('stock bridge', 'recreating the webviews'), 'windows')).toMatch(/stock tinyjs/);
     expect(problem(tinyjsDir('windowsPortableDir', 'stock launcher'), 'windows')).toMatch(/stock tinyjs/);
+    // An older patch of Prysmix's.
+    expect(problem(tinyjsDir('windowsPortableDir FREVOKE', 'recreating the webviews'), 'windows')).toMatch(/without all of Prysmix's patch/);
     expect(problem(tinyjsDir(null, 'recreating the webviews'), 'windows')).toMatch(/missing/);
     let built = 0;
     const errors: string[] = [];

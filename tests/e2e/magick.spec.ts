@@ -18,7 +18,8 @@ const MAGICK_FIXTURES: Readonly<Record<string, { width: number; height: number }
     ['tif', 'tiff', 'psd', 'psb', 'xcf', 'tga', 'dds', 'exr', 'hdr', 'heic', 'heif', 'jxl', 'jp2', 'qoi', 'pcx', 'ppm', 'pgm', 'pbm']
       .map((ext) => [ext, { width: 320, height: 240 }]),
   ),
-  dng: { width: 160, height: 120 },
+  ...Object.fromEntries(['pnm', 'pam', 'mng', 'jng', 'pct', 'pict', 'sgi', 'ras', 'xbm', 'wbmp'].map((ext) => [ext, { width: 320, height: 240 }])),
+  ...Object.fromEntries(['dng', 'cur', 'xpm', 'pfm', 'dpx', 'cin'].map((ext) => [ext, { width: 160, height: 120 }])),
 };
 
 const picture = (page: Page) => page.locator('#stage img');
@@ -75,6 +76,18 @@ test.describe('formats', () => {
       await expect(readout(page)).toHaveText('100%');
     });
   }
+
+  test("a camera RAW shows the camera's own preview, turned upright, and ImageMagick never starts", async ({ page }) => {
+    const wasm: string[] = [];
+    // The dev server also answers `?url` with a module that only names the file.
+    page.on('request', (request) => { if (/magick\.wasm(?!\?.*\burl\b)/.test(request.url())) wasm.push(request.url()); });
+    await open(page, [fixture('images/magick/preview.nef')]);
+    const { width, height } = await shown(page);
+    expect({ width, height }).toEqual({ width: 1200, height: 1600 });
+    expectColour(await pixel(page, 600, 100), [40, 80, 220]);
+    expectColour(await pixel(page, 600, 1500), [220, 40, 40]);
+    expect(wasm).toEqual([]);
+  });
 
   test('a multi-page TIFF shows its first page', async ({ page }) => {
     await open(page, [fixture('images/magick/sample.tiff')]);

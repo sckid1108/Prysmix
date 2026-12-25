@@ -77,6 +77,12 @@ export interface TinyMockOptions {
   windowCentred?: boolean;
   /** Holds back reading recentFiles from the store until `releaseRecentFiles`. */
   holdRecentFiles?: boolean;
+  /** Backend calls held back until `releaseCall`, once each: `name`, or `name path` for that path alone. */
+  heldCalls?: string[];
+  /** Holds back each write of recentFiles until `settleWrite` says how it went. */
+  holdRecentWrites?: boolean;
+  /** What `restoreAfterReload` gives back: the file a page that WebView2's recovery reloaded showed. */
+  restore?: string;
   /** `store.set` answers false for these keys, as tinyjs does when it can't write the store. */
   unwritableKeys?: string[];
   /** What `tiny.system.os()` says. Windows, where the project's baselines are taken, unless given. */
@@ -89,6 +95,8 @@ interface MockControls {
   __tinyDrop: (paths: string[]) => void;
   __tinyOpenFiles: (paths: string[]) => void;
   __tinyReleaseRecent: () => void;
+  __tinyReleaseCall: (name: string) => void;
+  __tinySettleWrite: (stored: boolean) => void;
   __tinyFolderChanged: (change: BackendEvents['folder-changed']) => void;
   /** `fileUrl`, put on the page for the mock's `tiny.fileURL`. */
   __tinyFileUrl: typeof fileUrl;
@@ -168,12 +176,20 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
       readSiblingBytes: noBytes,
       // A path is a folder here if the test gave it a list of files.
       pathKinds: (args) => (args as { paths: string[] }).paths.map((path) => (opts.folders?.[path] ? 'directory' : 'file')),
-      // A fresh page, never one WebView2's recovery reloaded.
-      restoreAfterReload: () => null,
+      // A fresh page, unless the test says WebView2's recovery reloaded it.
+      restoreAfterReload: () => opts.restore ?? null,
       noteShown: () => undefined,
       // Every folder can be watched here: a test sends its changes with pushFolderChange.
       watchFolder: () => true,
     };
+
+    /** The calls held back, until each is released. */
+    const gates = new Map((opts.heldCalls ?? []).map((name) => {
+      let open: () => void = () => undefined;
+      const opened = new Promise<void>((resolve) => { open = resolve; });
+      return [name, { open, opened }];
+    }));
+    const heldWrites: ((stored: boolean) => void)[] = [];
 
     let onMenu: (id: string) => void = () => undefined;
     let onDrop: (paths: string[]) => void = () => undefined;
@@ -195,6 +211,8 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
         emit('files-opened', null);
       },
       __tinyReleaseRecent: () => { releaseRecent(); },
+      __tinyReleaseCall: (name) => { gates.get(name)?.open(); },
+      __tinySettleWrite: (stored) => { heldWrites.shift()?.(stored); },
       __tinyFolderChanged: (change) => { emit('folder-changed', change); },
     };
 
@@ -205,7 +223,8 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
             calls.backend.push(args === undefined ? name : `${name} ${pathOf(args)}`);
             const handler = backend[name];
             if (!handler || (opts.failingCalls ?? []).includes(name)) return fail(`No backend call ${name}`);
-            return Promise.resolve(handler(args));
+            const gate = gates.get(name) ?? gates.get(`${name} ${args === undefined ? '' : pathOf(args)}`);
+            return gate ? gate.opened.then(() => handler(args)) : Promise.resolve(handler(args));
           },
           on: (event: string, handler: (data: unknown) => void) => {
             eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler]);
@@ -218,10 +237,14 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
           },
           set: (key: string, value: unknown) => {
             calls.storeWrites.push([key, value]);
-            if (opts.unwritableKeys?.includes(key)) return Promise.resolve(false);
-            store.set(key, value);
-            sessionStorage.setItem(storeKey, JSON.stringify([...store]));
-            return Promise.resolve();
+            const write = (stored: boolean): boolean | undefined => {
+              if (!stored) return false;
+              store.set(key, value);
+              sessionStorage.setItem(storeKey, JSON.stringify([...store]));
+              return undefined;
+            };
+            if (opts.holdRecentWrites && key === 'recentFiles') return new Promise<boolean>((resolve) => { heldWrites.push(resolve); }).then(write);
+            return Promise.resolve(write(!opts.unwritableKeys?.includes(key)));
           },
         },
         menu: {
@@ -289,6 +312,17 @@ export function openWithApp(page: Page, paths: string[]): Promise<void> {
  */
 export function pushFolderChange(page: Page, folder: string, files: string[]): Promise<void> {
   return page.evaluate((change) => { (window as unknown as MockControls).__tinyFolderChanged(change); }, { folder, files });
+}
+
+/** Lets a held backend call go through (see `heldCalls`). */
+export function releaseCall(page: Page, name: string): Promise<void> {
+  return page.evaluate((held) => { (window as unknown as MockControls).__tinyReleaseCall(held); }, name);
+}
+
+/** Finishes the oldest held write of recentFiles, stored or not (see `holdRecentWrites`), once there is one. */
+export async function settleWrite(page: Page, write: number, stored: boolean): Promise<void> {
+  await expect.poll(async () => (await readTinyCalls(page)).storeWrites.length).toBeGreaterThanOrEqual(write);
+  await page.evaluate((ok) => { (window as unknown as MockControls).__tinySettleWrite(ok); }, stored);
 }
 
 /** Lets a held read of recentFiles finish (see `holdRecentFiles`). */

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeBase64 } from '../../src/shared/bytes';
 import { createMediaViewer } from '../../src/frontend/viewers/media';
 import { ViewerError, type ViewerFile } from '../../src/frontend/viewers/types';
 
@@ -186,6 +187,79 @@ describe('media viewer', () => {
     const err: unknown = await loading.catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ViewerError);
     expect((err as ViewerError).reason).toBe('codec');
+  });
+
+  describe('where the page has no grant of the folder', () => {
+    const BYTES = Uint8Array.from({ length: 9_000_000 }, (_, i) => i % 251);
+    /** A bridge whose file URL answers `served` (404 and the like if false), for a file of this size. */
+    function noGrant({ served = false, size = BYTES.length, status = 'ok' } = {}) {
+      const read = vi.fn(({ offset, length }: { offset: number; length: number }) => encodeBase64(BYTES.subarray(offset, offset + length)));
+      const calls: Record<string, (args: never) => unknown> = { fileStatus: () => status, fileSize: () => size, readFileRange: read };
+      vi.stubGlobal('tiny', { fileURL, api: { call: (name: string, args: never) => Promise.resolve(calls[name]?.(args)) } });
+      vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('', { status: served ? 200 : 403 }))));
+      const blobs: Blob[] = [];
+      vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => `blob:${String(blobs.push(blob as Blob))}`);
+      const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+      return { read, blobs, revoke };
+    }
+    const until = (check: () => void): Promise<void> => vi.waitFor(check);
+
+    it('plays a copy of a file tinyjs would not serve, and frees it after', async () => {
+      const { blobs, revoke } = noGrant();
+      const { doc, viewer } = setUp();
+      const loading = viewer.load(VIDEO, new AbortController().signal);
+      await settle();
+      doc.player.fire('error');
+      await until(() => { expect(doc.player.src).toBe('blob:1'); });
+      expect(new Uint8Array(await (blobs[0] as Blob).arrayBuffer())).toEqual(BYTES);
+      doc.player.fire('loadeddata');
+      await loading;
+      expect(revoke).not.toHaveBeenCalled();
+      viewer.dispose();
+      expect(revoke).toHaveBeenCalledWith('blob:1');
+    });
+
+    it.each([
+      ['its codec, for one that was served', { served: true }, 'codec', 0],
+      ['its size, for one too large to copy', { size: 257 * 1024 * 1024 }, 'too-large', 0],
+      ['its codec, for a large one that was served', { size: 257 * 1024 * 1024, served: true }, 'codec', 0],
+      ['that it is gone', { status: 'not-found' }, 'not-found', 0],
+    ] as const)('gives a file it cannot play %s', async (_what, options, why, copies) => {
+      const { blobs } = noGrant(options);
+      const { doc, viewer } = setUp();
+      const loading = viewer.load(VIDEO, new AbortController().signal);
+      await settle();
+      doc.player.fire('error');
+      await expect(loading).rejects.toMatchObject({ reason: why });
+      expect(blobs).toHaveLength(copies);
+    });
+
+    it('blames the codec once the copy does not play either', async () => {
+      const { blobs, revoke } = noGrant();
+      const { doc, viewer } = setUp();
+      const loading = viewer.load(VIDEO, new AbortController().signal);
+      await settle();
+      doc.player.fire('error');
+      await until(() => { expect(blobs).toHaveLength(1); });
+      doc.player.fire('error');
+      await expect(loading).rejects.toMatchObject({ reason: 'codec' });
+      viewer.dispose();
+      expect(revoke).toHaveBeenCalledWith('blob:1');
+    });
+
+    it('stops copying when a newer file is opened', async () => {
+      const { read, blobs } = noGrant();
+      const { doc, viewer } = setUp();
+      const controller = new AbortController();
+      const loading = viewer.load(VIDEO, controller.signal);
+      await settle();
+      read.mockImplementation(() => { controller.abort(new Error('overtaken')); return ''; });
+      doc.player.fire('error');
+      await expect(loading).rejects.toThrow('overtaken');
+      await settle();
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(blobs).toEqual([]);
+    });
   });
 
   it('rejects when the load is abandoned for a newer file', async () => {

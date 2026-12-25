@@ -1,10 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Thu, 17 Dec 2026 17:46:01 -0800
+Date: Fri, 25 Dec 2026 13:49:27 -0800
 Subject: [PATCH] Windows: WebView2 browser-process recovery, and nothing under
- AppData\Roaming (on v0.83.1)
+ AppData\Roaming (on v0.83.3)
 
-v0.83.1 already Close()s every controller at quit and waits for
+v0.83.x already Close()s every controller at quit and waits for
 BrowserProcessExited (#129); this builds on that.
 
 - win32_edge.hh: tinyjs_recreate() rebuilds the environment + controller in
@@ -22,12 +22,20 @@ BrowserProcessExited (#129); this builds on that.
   (made if missing; dev uses <project>/data), never falls back to %APPDATA%
   (launcher --fatal box instead); WebView2 data fallback beside the exe; no
   Start Menu shortcut and FOS_DONTADDTORECENT when portable.
+- bridge.js: a second launch hands its files to the running instance before
+  it starts a launcher of its own. It used to start one, and WebView2 with
+  it, then exit; the msedgewebview2.exe still starting stayed behind.
+- app.files.revoke(window, token) gives one folder grant back (FREVOKE):
+  the launcher closes the folder's handle and drops its urls and opens, so
+  an app that goes from folder to folder holds only as many as it keeps.
+  Windows only; missing elsewhere.
 ---
  .../webview/detail/backends/win32_edge.hh     | 166 +++++--
  native/include/webview/detail/engine_base.hh  |  11 +
- native/launcher-win.cc                        | 408 +++++++++++++++---
- runtime/bridge.js                             |  62 ++-
- 4 files changed, 565 insertions(+), 82 deletions(-)
+ native/launcher-win.cc                        | 417 +++++++++++++++---
+ native/tiny_files_win.h                       |  19 +
+ runtime/bridge.js                             | 110 ++++-
+ 5 files changed, 637 insertions(+), 86 deletions(-)
 
 diff --git a/native/include/webview/detail/backends/win32_edge.hh b/native/include/webview/detail/backends/win32_edge.hh
 index b161b55..774060c 100644
@@ -301,7 +309,7 @@ index 01c8d29..e2e623d 100644
      if (m_bind_script) {
        m_bind_script = replace_user_script(*m_bind_script, create_bind_script());
 diff --git a/native/launcher-win.cc b/native/launcher-win.cc
-index 65e55fb..ccd8e6c 100644
+index d2c02a4..8697364 100644
 --- a/native/launcher-win.cc
 +++ b/native/launcher-win.cc
 @@ -251,6 +251,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
@@ -339,7 +347,7 @@ index 65e55fb..ccd8e6c 100644
    dlg->SetOptions(opts);
    // types: comma-separated extensions from the bridge (pre-normalized). One
    // combined filter plus an explicit "All files" — a lone filter would
-@@ -7456,7 +7470,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
+@@ -7455,7 +7469,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
                     (status == 0 ? "true" : "false") + "," +
                     json_escape(json) + ")";
    if (winid == "main") {
@@ -353,7 +361,7 @@ index 65e55fb..ccd8e6c 100644
    } else {
      secwin_eval(winid, js);
    }
-@@ -7938,7 +7957,8 @@ static bool g_env_creating = false;
+@@ -7937,7 +7956,8 @@ static bool g_env_creating = false;
  static unsigned g_env_attempts = 0;
  
  // embed()'s user data folder (see the tinyjs patch in win32_edge.hh): the
@@ -363,7 +371,7 @@ index 65e55fb..ccd8e6c 100644
  static std::wstring webview2_data_dir() {
    wchar_t own[MAX_PATH];
    DWORD n = GetEnvironmentVariableW(L"TINYJS_WEBVIEW2_DATA", own, MAX_PATH);
-@@ -7946,11 +7966,9 @@ static std::wstring webview2_data_dir() {
+@@ -7945,11 +7965,9 @@ static std::wstring webview2_data_dir() {
      SHCreateDirectoryExW(nullptr, own, nullptr);
      return own;
    }
@@ -377,7 +385,7 @@ index 65e55fb..ccd8e6c 100644
    return dir;
  }
  
-@@ -8925,23 +8943,105 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
+@@ -8924,23 +8942,105 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
  // while a page is hung and may come back, so it isn't one either. After
  // BROWSER_PROCESS_EXITED every window is dead and Reload can't help — the
  // app has to restart; docs/docs/backend.md#crash says so.
@@ -487,7 +495,7 @@ index 65e55fb..ccd8e6c 100644
      return S_OK;
    }
  };
-@@ -8957,13 +9057,25 @@ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
+@@ -8956,13 +9056,25 @@ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
  static ICoreWebView2Environment5 *g_exit_env = nullptr;
  static EventRegistrationToken g_exit_tok{};
  
@@ -515,7 +523,7 @@ index 65e55fb..ccd8e6c 100644
      return S_OK;
    }
  };
-@@ -9040,6 +9152,18 @@ static void webviews_wait_exit(DWORD ms) {
+@@ -9039,6 +9151,18 @@ static void webviews_wait_exit(DWORD ms) {
    g_exit_env = nullptr;
  }
  
@@ -534,7 +542,7 @@ index 65e55fb..ccd8e6c 100644
  // popup windows adopt the page's own title once it has one (macOS twin:
  // didFinishNavigation's popup branch)
  struct PopupTitleHandler
-@@ -10200,9 +10324,11 @@ static void do_title_win(webview_t, void *arg) {
+@@ -10199,9 +10323,11 @@ static void do_title_win(webview_t, void *arg) {
  }
  
  static void do_reload(webview_t w, void *) {
@@ -549,7 +557,23 @@ index 65e55fb..ccd8e6c 100644
      webview_eval(w, "location.reload()");
    else // windowless: app.reload() means the named windows that are open
      for (auto &kv : g_windows)
-@@ -11894,6 +12020,206 @@ static void ensure_start_menu_shortcut() {
+@@ -11241,6 +11367,15 @@ static void pipe_read_loop() {
+                               : tf::jerr(EINVAL);
+           pipe_write_line("GOT " + qid + " " + j);
+         }).detach();
++      } else if (line.rfind("FREVOKE ", 0) == 0) {
++        //   FREVOKE <qid> <win>\t<token>   (app.files.revoke)
++        size_t sp = line.find(' ', 8);
++        if (sp == std::string::npos) continue;
++        std::string qid = line.substr(8, sp - 8);
++        std::vector<std::string> p = split_tabs(line.substr(sp + 1));
++        std::thread([qid, p]() {
++          pipe_write_line("GOT " + qid + " " + (p.size() == 2 ? tf::revoke(p[0], p[1]) : tf::jerr(EINVAL)));
++        }).detach();
+       } else if (line.rfind("FAPPDIR ", 0) == 0) {
+         tf::set_appdir(wire_unescape(line.substr(8)));
+       } else if (line.rfind("NAVR ", 0) == 0) {
+@@ -11893,6 +12028,206 @@ static void ensure_start_menu_shortcut() {
    }
  }
  
@@ -756,7 +780,7 @@ index 65e55fb..ccd8e6c 100644
  // "mainWindow": false. No webview library instance, no main window, no
  // WebView2 environment yet (the first named window creates it, see
  // create_sec_controller) — just a hidden host window for the tray, hotkeys,
-@@ -12146,41 +12472,11 @@ static int run(int argc, char **argv) {
+@@ -12145,41 +12480,11 @@ static int run(int argc, char **argv) {
    }
  
    // Stash the controller + ICoreWebView2 for Reload()/settings/context-menu
@@ -803,7 +827,7 @@ index 65e55fb..ccd8e6c 100644
    // Give the page the keyboard from the start, the way a mac window's webview
    // is first responder the moment it opens. Without it document.hasFocus() is
    // false until the first click in the page — and an app that gates on it
-@@ -12328,6 +12624,16 @@ static int run(int argc, char **argv) {
+@@ -12327,6 +12632,16 @@ static int run(int argc, char **argv) {
    ExitProcess(0);
  }
  
@@ -820,7 +844,7 @@ index 65e55fb..ccd8e6c 100644
  int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
    int argc = 0;
-@@ -12338,5 +12644,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+@@ -12337,5 +12652,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
      args.push_back(narrow(wargv[i]));
    for (auto &a : args)
      argv.push_back(&a[0]);
@@ -828,11 +852,50 @@ index 65e55fb..ccd8e6c 100644
 +    return fatal_box(argc, wargv); // wide: the text may be any language
    return run(argc, argv.data());
  }
+diff --git a/native/tiny_files_win.h b/native/tiny_files_win.h
+index 08638ed..4d1d0bc 100644
+--- a/native/tiny_files_win.h
++++ b/native/tiny_files_win.h
+@@ -540,6 +540,25 @@ inline void revoke_win(const std::string &win) {
+     it = it->second->win == win ? S().grants.erase(it) : std::next(it);
+ }
+ 
++// One grant given back (app.files.revoke): its folder handle, its urls and
++// what is open through it go. A read under way has its own handle and ends as
++// it would. {ok:true} | {err}
++inline std::string revoke(const std::string &win, const std::string &token) {
++  GrantP g; // released after the lock: closing a handle on a share can stall
++  std::lock_guard<std::mutex> lk(S().mx);
++  auto gi = S().grants.find(token);
++  if (gi == S().grants.end() || gi->second->win != win) return "{\"err\":\"EREVOKED\"}";
++  for (auto it = S().opens.begin(); it != S().opens.end();) {
++    if (it->second->token == token) { open_release(it->second); it = S().opens.erase(it); }
++    else ++it;
++  }
++  for (auto it = S().urls.begin(); it != S().urls.end();)
++    it = it->second.token == token ? S().urls.erase(it) : std::next(it);
++  g = gi->second;
++  S().grants.erase(gi);
++  return "{\"ok\":true}";
++}
++
+ inline std::string grant_name(const Grant &g) {
+   if (!g.dir) return g.leaf;
+   size_t sl = g.path.find_last_of('\\');
 diff --git a/runtime/bridge.js b/runtime/bridge.js
-index f03248c..68db8f6 100644
+index 9844662..cd298e7 100644
 --- a/runtime/bridge.js
 +++ b/runtime/bridge.js
-@@ -1598,13 +1598,26 @@ async function makePrivateLinux(bundle, dir) {
+@@ -874,7 +874,7 @@ function redact(line) {
+   const hide = () => op + (id ? ' ' + id : '') + ' [redacted]';
+   switch (op.replace(/@.*/, '')) {
+     case 'CLIPWRITE': case 'CLIPCHANGE': return op + ' [redacted]';
+-    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': quietIds.add(id); return hide();
++    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': case 'FREVOKE': quietIds.add(id); return hide();
+     case 'GET': if (/ clipboard$/.test(line)) quietIds.add(id); return line;
+     case 'CALL': if (!QUIET_CALL.test(rest)) return line; quietIds.add(id); return hide();
+     case 'GOT': case 'RET': return quietIds.delete(id) ? hide() : line;
+@@ -1604,13 +1604,26 @@ async function makePrivateLinux(bundle, dir) {
  export async function portableDataDir(bundle, portable, {
    secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
    beside = IS_LINUX, title = 'tinyjs',
@@ -860,7 +923,7 @@ index f03248c..68db8f6 100644
    // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
    // would fall back to the profile every tinyjs app shares.
    let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
-@@ -1618,10 +1631,54 @@ export async function portableDataDir(bundle, portable, {
+@@ -1624,10 +1637,54 @@ export async function portableDataDir(bundle, portable, {
      } catch (e) { why = e?.message ?? String(e); }
    }
    if (!why) return dir;
@@ -915,7 +978,38 @@ index f03248c..68db8f6 100644
  // A portable copy's part of the single-instance name: it and an installed copy
  // (or two portable ones) hold different data, so they're different instances.
  export async function portableInstance(dir) {
-@@ -1856,7 +1913,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -1637,6 +1694,30 @@ export async function portableInstance(dir) {
+   return '-' + Array.from(h.subarray(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
+ }
+ 
++// The running instance's pipe (Windows), named for the app, the user and a
++// portable copy's folder.
++async function windowsInstancePipe(id, dir) {
++  return '\\\\.\\pipe\\tinyjs-app-' + (id || 'tinyjs-app') + '-' +
++    String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_') +
++    await portableInstance(dir);
++}
++
++// Hands this launch's documents to the instance already running, if there is
++// one of this user's, and exits. Returns if there is none to hand over to: the
++// check after startup still settles two launches made at the same moment.
++async function handOverWindows({ launcher, id, dir, paths }) {
++  try {
++    const instPipe = await windowsInstancePipe(id, dir);
++    const conn = await tjs.connect('pipe', instPipe);
++    await conn.opened;
++    conn.close(); // unsent: only the launcher can ask who the server is
++    const msg = JSON.stringify(paths.length ? { activate: true, paths } : { activate: true });
++    const st = await tjs.spawn([launcher, '--handoff', instPipe, msg],
++      { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).wait();
++    if (st.exit_status === 0) tjs.exit(0);
++  } catch {}
++}
++
+ // Linux XDG user dirs (Downloads, Desktop, Documents) from user-dirs.dirs, the
+ // file g_get_user_special_dir reads, so the bridge agrees with the launcher
+ // on a localized desktop (~/Téléchargements). Missing keys fall back to
+@@ -1862,7 +1943,8 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
    // exe is the shared tjs runtime), so it keeps the usual place. A packaged
    // .app's launcher drops inherited TINYJS_* before setting this one.
    portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
@@ -925,6 +1019,46 @@ index f03248c..68db8f6 100644
    const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
    let proc = null;
    let readable, writable;
--- 
-2.56.0.windows.4
-
+@@ -1883,6 +1965,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+     }
+     if (IS_WIN) { runPrefix = [launcher, '--run']; runPrefixTried = true; }
+ 
++    // Already running? Hand over before the launcher starts. A second launch
++    // used to start its own launcher and WebView2 first, then exit once it
++    // found the running instance (below): the launcher then quit while its
++    // WebView2 was still starting, and that msedgewebview2.exe stayed behind,
++    // holding the app's profile, one for each file opened from Explorer.
++    if (IS_WIN && bp && !tjs.args.includes(RELAUNCH_FLAG))
++      await handOverWindows({ launcher, id, dir: portableDir, paths: await argvPaths() });
++
+     // Private rendezvous dir for the materialized frontend. The transport is a
+     // Unix domain socket inside it — or, on Windows, a named pipe whose name
+     // is derived from the (random) dir name; both are per-user namespaces.
+@@ -3092,6 +3182,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+     files: {
+       grant: async (win, path, opts) =>
+         (await fileGrant(typeof win === 'object' && win ? win.id : String(win || 'main'), String(path), opts)).t,
++      // Gives a grant back: its token, handles and urls stop working, and the
++      // launcher closes the folder it held. false if the window had no such
++      // grant. Windows only: elsewhere a grant lasts as long as the page.
++      ...(IS_WIN ? {
++        revoke: async (win, token) => {
++          if (!isGrantToken(token)) throw new TypeError('app.files.revoke: not a grant token');
++          const id = wireField(typeof win === 'object' && win ? win.id : String(win || 'main'), 'window id');
++          return (await ask('FREVOKE', id + '\t' + token))?.ok === true;
++        },
++      } : {}),
+     },
+     shell: {
+       open: (target) => shellOp('open', target),
+@@ -5048,9 +5148,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+     // the pipe's DACL to this user once we own it, and a hand-off only goes
+     // to a pipe whose server runs as this user (#29.2, the #12 twin).
+     const instPipe = IS_WIN
+-      ? '\\\\.\\pipe\\tinyjs-app-' + (id || 'tinyjs-app') + '-' +
+-        String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_') +
+-        await portableInstance(portableDir)
++      ? await windowsInstancePipe(id, portableDir)
+       : await linuxInstanceSock((id || 'tinyjs-app') + await portableInstance(portableDir));
+     const handoffExe = exeDir + 'launcher.exe';
+     let haveInstancePipe = false;

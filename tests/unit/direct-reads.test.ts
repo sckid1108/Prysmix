@@ -22,6 +22,10 @@ interface Fakes {
   opened: string[];
   /** Bytes the page read itself through tiny.files. */
   bytesReadDirectly: number;
+  /** Folders whose native handle is held now. */
+  held: Set<string>;
+  /** How many URL records tinyjs keeps. */
+  urls: number;
 }
 
 interface FakeOptions {
@@ -31,6 +35,10 @@ interface FakeOptions {
   read?: () => never;
   /** More files on the disk, by full path. */
   disk?: Record<string, Uint8Array>;
+  /** Whether the backend can take a folder grant back, as the patched tinyjs can (Windows). */
+  revokes?: boolean;
+  /** Folders whose grant fails this many times before it works. */
+  failingGrants?: Record<string, number>;
   /** Full paths that are links (symlinks, junctions): tinyjs refuses to open them by name (ELOOP). */
   links?: string[];
 }
@@ -43,7 +51,7 @@ interface FakeOptions {
  * stand in for how tinyjs fails.
  */
 function fakeTiny(opts: FakeOptions = {}): Fakes {
-  const fakes: Fakes = { calls: [], opened: [], bytesReadDirectly: 0 };
+  const fakes: Fakes = { calls: [], opened: [], bytesReadDirectly: 0, held: new Set(), urls: 0 };
   const disk: Record<string, Uint8Array> = { [PATH]: BYTES, ...opts.disk };
   const links = new Set(opts.links ?? []);
   const fileAt = (path: string): Uint8Array => {
@@ -59,8 +67,15 @@ function fakeTiny(opts: FakeOptions = {}): Fakes {
     return Promise.resolve().then(() => {
       if (name === 'grantFolderRead') {
         if (!isFolder(params.path)) throw 'not-found'; // eslint-disable-line @typescript-eslint/only-throw-error
+        const failures = opts.failingGrants?.[params.path] ?? 0;
+        if (failures > 0) {
+          opts.failingGrants = { ...opts.failingGrants, [params.path]: failures - 1 };
+          throw 'EIO: busy'; // eslint-disable-line @typescript-eslint/only-throw-error
+        }
+        fakes.held.add(params.path);
         return `token:${params.path}`;
       }
+      if (name === 'revokeFolderRead') return opts.revokes ? fakes.held.delete((params as unknown as { token: string }).token.replace(/^token:/, '')) : false;
       const bytes = fileAt(params.path);
       if (name === 'readFileBytes' || name === 'readSiblingBytes') return encodeBase64(bytes);
       if (name === 'fileSize' || name === 'siblingSize') return bytes.length;
@@ -98,7 +113,7 @@ function fakeTiny(opts: FakeOptions = {}): Fakes {
       return Promise.resolve({
         kind: 'file',
         getFile: () => Promise.resolve(lazyFile(bytes, 0, bytes.length)),
-        url: () => Promise.resolve(`app://files/${path}`),
+        url: () => Promise.resolve(`app://files/${path}/${String(++fakes.urls)}`),
       });
     },
     getDirectoryHandle: (name: string) => {
@@ -212,13 +227,42 @@ describe('folder grants', () => {
     expect(fakes.opened).toEqual([`token:${DIR}`]);
   });
 
-  it(`reads files in folders past the first ${String(64)} through the backend, holding no more native handles`, async () => {
-    const disk: Record<string, Uint8Array> = {};
-    for (let i = 0; i <= bridge.MAX_FOLDER_GRANTS; i += 1) disk[`/d${String(i)}/f.bin`] = BYTES.slice(0, 4);
-    const fakes = fakeTiny({ disk });
-    for (let i = 0; i <= bridge.MAX_FOLDER_GRANTS; i += 1) expect(await bridge.readFileBytes(`/d${String(i)}/f.bin`)).toEqual(BYTES.slice(0, 4));
-    expect(fakes.opened).toHaveLength(bridge.MAX_FOLDER_GRANTS);
-    expect(fakes.calls.filter((c) => c === 'readFileBytes')).toEqual(['readFileBytes']);
+  /** This many folders, each with a file in it. */
+  const folders = (count: number): Record<string, Uint8Array> => Object.fromEntries(Array.from({ length: count }, (_, i) => [`/d${String(i)}/f.bin`, BYTES.slice(0, 4)]));
+
+  it('gives the folder used longest ago back for each past the limit, and grants it anew when it is needed', async () => {
+    const count = bridge.MAX_FOLDER_GRANTS;
+    const fakes = fakeTiny({ revokes: true, disk: folders(count + 2) });
+    for (let i = 0; i < count; i += 1) await bridge.readFileBytes(`/d${String(i)}/f.bin`);
+    await bridge.readFileBytes('/d0/f.bin'); // now the newest
+    for (const i of [count, count + 1]) expect(await bridge.mediaUrl(`/d${String(i)}/f.bin`)).toMatchObject({ granted: true });
+    expect(fakes.held.size).toBe(count);
+    expect([fakes.held.has('/d0'), fakes.held.has('/d1'), fakes.held.has('/d2'), fakes.held.has('/d3')]).toEqual([true, false, false, true]);
+    expect(await bridge.mediaUrl('/d1/f.bin')).toMatchObject({ granted: true });
+    expect(fakes.held.size).toBe(count);
+    expect(fakes.calls).not.toContain('readFileBytes');
+  });
+
+  it('never holds more than the limit where a grant cannot be given back: the backend reads the rest', async () => {
+    const count = bridge.MAX_FOLDER_GRANTS;
+    const fakes = fakeTiny({ disk: folders(count + 2) });
+    for (let i = 0; i < count + 2; i += 1) expect(await bridge.readFileBytes(`/d${String(i)}/f.bin`)).toEqual(BYTES.slice(0, 4));
+    expect(fakes.held.size).toBe(count);
+    expect(fakes.calls.filter((c) => c === 'readFileBytes')).toHaveLength(2);
+    // It is asked once, not for every folder after.
+    expect(fakes.calls.filter((c) => c === 'revokeFolderRead')).toHaveLength(1);
+    expect(await bridge.mediaUrl(`/d${String(count)}/f.bin`)).toEqual({ url: `file-url:/d${String(count)}/f.bin`, granted: false });
+    // The ones granted before still are.
+    expect(await bridge.mediaUrl('/d0/f.bin')).toMatchObject({ granted: true });
+  });
+
+  it('asks again for a folder that could not be granted, and it takes no place among those that are', async () => {
+    const count = bridge.MAX_FOLDER_GRANTS;
+    const failingGrants = Object.fromEntries(Array.from({ length: count }, (_, i) => [`/d${String(i)}`, 1]));
+    const fakes = fakeTiny({ disk: folders(count), failingGrants });
+    for (let i = 0; i < count; i += 1) expect(await bridge.mediaUrl(`/d${String(i)}/f.bin`)).toMatchObject({ granted: false });
+    for (let i = 0; i < count; i += 1) expect(await bridge.mediaUrl(`/d${String(i)}/f.bin`)).toMatchObject({ granted: true });
+    expect(fakes.held.size).toBe(count);
   });
 
   it('reads a file that is a link through the backend, as the user chose it', async () => {
@@ -231,12 +275,23 @@ describe('folder grants', () => {
 describe('mediaUrl', () => {
   it("gives the folder grant's URL, which tinyjs serves on any drive", async () => {
     fakeTiny();
-    expect(await bridge.mediaUrl(PATH)).toBe(`app://files/${PATH}`);
+    const { url, granted } = await bridge.mediaUrl(PATH);
+    expect(url).toContain(`app://files/${PATH}`);
+    expect(granted).toBe(true);
+  });
+
+  it('has tinyjs keep one record of a file however often it is opened, with an address of its own each time', async () => {
+    const fakes = fakeTiny({ disk: { [`${DIR}/b.png`]: BYTES } });
+    const urls = new Set<string>();
+    for (let i = 0; i < 20; i += 1) for (const path of [PATH, `${DIR}/b.png`]) urls.add((await bridge.mediaUrl(path)).url);
+    expect(fakes.urls).toBe(2);
+    // The WebView never shows a picture it kept from before the file was changed.
+    expect(urls.size).toBe(40);
   });
 
   it("falls back to tinyjs's file URL where the page has no grant", async () => {
     fakeTiny({ files: false });
-    expect(await bridge.mediaUrl(PATH)).toBe(`file-url:${PATH}`);
+    expect(await bridge.mediaUrl(PATH)).toEqual({ url: `file-url:${PATH}`, granted: false });
   });
 });
 

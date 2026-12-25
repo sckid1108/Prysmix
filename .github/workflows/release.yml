@@ -1,6 +1,8 @@
 # Builds the release zips and attaches them to a GitHub release (spec/requirements/packaging, "Building").
 # Runs when a release is published, or by hand with the release's tag to rebuild one.
-# Each platform builds its own zip, because tinyjs builds only for the OS it runs on.
+# Each platform builds its own zip, because tinyjs builds only for the OS it runs on. Nothing on the
+# release changes until the tag has been checked against the version it holds, the checks have passed,
+# and every platform has built: then one job uploads all the zips.
 name: Release
 
 on:
@@ -13,29 +15,58 @@ on:
         required: true
         type: string
 
-# Uploading release assets needs this and nothing more. Only the built-in GITHUB_TOKEN is used.
+# Only the last job may change the release. Only the built-in GITHUB_TOKEN is used.
 permissions:
-  contents: write
+  contents: read
+
+# Two runs for one release take turns, so their zips are never mixed.
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
 
 env:
   # The release's tag, from whichever trigger ran the workflow.
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   # Pinned tinyjs, never "latest": its GitHub release tag. Each job downloads that release's archive
   # and checks it against the SHA-256 in the matrix, so no remote installer script runs.
-  TINYJS_VERSION: v0.83.1
+  TINYJS_VERSION: v0.83.3
   # The commit that tag named when Prysmix's patch was made and checked on it: the Windows build
   # of the patched launcher refuses any other.
-  TINYJS_SOURCE_COMMIT: 55a4d9d3852338f6ec66499f0a3c2bd9265ba801
+  TINYJS_SOURCE_COMMIT: 6756a50ee201dc9e799ea4e7ddbd0208f8d2751b
   # Every patch in patches/tinyjs, in order (patches/tinyjs/README.md): no more, no fewer.
   TINYJS_PATCHES: 0001-webview2-recovery-and-self-contained-data.patch
 
 jobs:
+  # The browser tests aren't here: their screenshots are of Windows with Edge, taken on the project's own machine.
+  check:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check the tag against the version it holds
+        run: node scripts/release/index.js check "$TAG"
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+
   package:
     name: package (${{ matrix.zip_os }}-${{ matrix.arch }})
+    needs: check
     strategy:
-      # One platform failing shouldn't stop the others uploading their zips.
+      # One platform failing fails the release, but the others still say whether they would have built.
       fail-fast: false
-      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.83.1 release asset for the platform and its
+      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.83.3 release asset for the platform and its
       # SHA-256, as listed in that release's checksums.txt. Change them together with TINYJS_VERSION.
       matrix:
         include:
@@ -43,19 +74,19 @@ jobs:
             zip_os: windows
             arch: x64
             tinyjs_asset: tinyjs-windows-x86_64.zip
-            tinyjs_sha256: 33bf08681d46656a077067d437d85808f991366e578f90bdd5a03c6ee2d0d060
+            tinyjs_sha256: 82b5169bb647ffe559489c2b6f8e0488909d63056b3190d49cce367c3e54994d
           # 22.04 is the glibc floor (2.35) tinyjs supports. A newer runner would build a Linux zip
           # that refuses to load on older distributions (docs/tinyjs/skill/references/release.md).
           - runner: ubuntu-22.04
             zip_os: linux
             arch: x64
             tinyjs_asset: tinyjs-linux-x86_64.tar.gz
-            tinyjs_sha256: 8dfd2a0e056c7f07e163f2ceec68adaaaae2831b96767da613d7d5c28fa66ae8
+            tinyjs_sha256: 8b368f72878fe764951b36f6bc705bd9dc3fee90a8fdd21b8c85f9fd6c93eaaa
           - runner: macos-latest
             zip_os: macos
             arch: arm64
             tinyjs_asset: tinyjs-macos-arm64.tar.gz
-            tinyjs_sha256: 990e66f05c89586ec97467b64a23a14ec84a277e1974ba9142aeeb390334b81d
+            tinyjs_sha256: 557f5ef109fdd43d78ef228f47fb83c17136a836e2fec59e6ea5a6dd3b80f682
     runs-on: ${{ matrix.runner }}
     env:
       TINYJS_ASSET: ${{ matrix.tinyjs_asset }}
@@ -132,9 +163,13 @@ jobs:
           Copy-Item (Join-Path $src 'native/launcher-win.exe') tools/tinyjs/native/launcher-win.exe -Force
           Copy-Item (Join-Path $src 'runtime/bridge.js') tools/tinyjs/runtime/bridge.js -Force
           # What the patch adds must be in what was built (npm run package checks the same markers).
-          if (-not (Select-String -Quiet -SimpleMatch 'windowsPortableDir' tools/tinyjs/runtime/bridge.js)) { throw 'runtime/bridge.js is not patched' }
+          foreach ($marker in 'windowsPortableDir', 'FREVOKE') {
+            if (-not (Select-String -Quiet -SimpleMatch $marker tools/tinyjs/runtime/bridge.js)) { throw "runtime/bridge.js is not patched: it has no $marker" }
+          }
           $launcher = [IO.File]::ReadAllText((Resolve-Path tools/tinyjs/native/launcher-win.exe), [Text.Encoding]::Latin1)
-          if (-not $launcher.Contains('recreating the webviews')) { throw 'native/launcher-win.exe is not patched' }
+          foreach ($marker in 'recreating the webviews', 'FREVOKE') {
+            if (-not $launcher.Contains($marker)) { throw "native/launcher-win.exe is not patched: it has no $marker" }
+          }
           "launcher-win.exe SHA-256: $((Get-FileHash -Algorithm SHA256 tools/tinyjs/native/launcher-win.exe).Hash)"
 
       # The Linux and macOS archives hold one tinyjs/ folder, with the tinyjs command at its top level.
@@ -181,22 +216,41 @@ jobs:
             exit 1
           fi
 
-      - name: Upload the zip
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ZIP_OS: ${{ matrix.zip_os }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          version=$(node -p "require('./package.json').version")
-          gh release upload "$TAG" "release-out/Prysmix-$version-$ZIP_OS-$ARCH.zip" --clobber --repo "$GITHUB_REPOSITORY"
+      # Kept for the publish job. Every job writes the source zip, but one copy is enough.
+      - name: Keep the zips
+        uses: actions/upload-artifact@v4
+        with:
+          name: zips-${{ matrix.zip_os }}-${{ matrix.arch }}
+          path: |
+            release-out/Prysmix-*-${{ matrix.zip_os }}-${{ matrix.arch }}.zip
+            ${{ matrix.zip_os == 'linux' && 'release-out/Prysmix-*-source.zip' || '' }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-      # Every job writes the source zip, but one copy is enough.
-      - name: Upload the source zip (Linux only)
-        if: runner.os == 'Linux'
-        shell: bash
+  publish:
+    needs: package
+    runs-on: ubuntu-22.04
+    # Uploading release assets needs this and nothing more.
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch every platform's zips
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zips-*
+          path: assets
+          merge-multiple: true
+      # Uploads only if all four zips are there, whole, and of the tag's version.
+      - name: Upload the zips
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(node -p "require('./package.json').version")
-          gh release upload "$TAG" "release-out/Prysmix-$version-source.zip" --clobber --repo "$GITHUB_REPOSITORY"
+        run: node scripts/release/index.js upload "$TAG" assets

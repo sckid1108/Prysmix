@@ -30,10 +30,11 @@ const FORBIDDEN_ATTRIBUTES = [
  * in them local before anything is shown, and the frame's policy stops what is left. Everything else
  * `cleanHtml` forbids stays forbidden: scripts, handlers, frames, forms, media, `<base>`, `<meta>`.
  * The element belongs to an inert document, so nothing in it loads until it is added to a page.
+ * With `mathMl`, for the pages of an e-book, formulas (MathML) are kept too.
  */
-export function cleanPage(html: string): Element {
+export function cleanPage(html: string, { mathMl = false } = {}): Element {
   const root = DOMPurify.sanitize(html, {
-    USE_PROFILES: { html: true },
+    USE_PROFILES: { html: true, mathMl },
     ADD_TAGS: ['link'],
     FORBID_TAGS: FORBIDDEN_TAGS.filter((tag) => tag !== 'style' && tag !== 'link'),
     FORBID_ATTR: FORBIDDEN_ATTRIBUTES.filter((attribute) => attribute !== 'style'),

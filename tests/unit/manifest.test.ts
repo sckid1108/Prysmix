@@ -113,7 +113,7 @@ describe('tinyjs.json', () => {
     for (const ext of ['step', 'stp', 'iges', 'igs', 'brep', 'brp']) expect(manifest.fileExtensions).toContain(ext);
   });
 
-  // With "portable": true, tinyjs v0.83.1 looks for `data` beside the exe on Windows, and for
+  // With "portable": true, tinyjs v0.83.3 looks for `data` beside the exe on Windows, and for
   // "<title> Data" beside the app's folder on Linux and beside the .app on macOS
   // (docs/tinyjs/runtime/bridge.js portableDataDir, docs/tinyjs/docs/docs/portable-apps.md).
   // On Windows the patched tinyjs (patches/tinyjs) makes `data` itself and never uses %APPDATA%.

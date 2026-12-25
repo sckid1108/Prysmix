@@ -16,11 +16,11 @@ describe('the languages', () => {
   });
 
   it('give plain text, and any other extension, no language', () => {
-    for (const ext of ['txt', 'log', 'png', '']) expect(languageFor(ext), ext).toBeNull();
+    for (const ext of ['txt', 'log', 'cir', 'sp', 'ld', 'srt', 'vtt', 'png', '']) expect(languageFor(ext), ext).toBeNull();
   });
 
   it('read Verilog and SystemVerilog as Verilog, and .vhd and .vhdl as VHDL', () => {
-    expect([languageFor('v'), languageFor('sv')]).toEqual(['verilog', 'verilog']);
+    expect(['v', 'vh', 'sv', 'svh'].map(languageFor)).toEqual(['verilog', 'verilog', 'verilog', 'verilog']);
     expect([languageFor('vhd'), languageFor('vhdl')]).toEqual(['vhdl', 'vhdl']);
   });
 });
@@ -73,6 +73,17 @@ describe('highlight', () => {
     const json = highlight('{\n  "part": "Cover",\n  "n": 3\n}\n', 'json') ?? [];
     expect(classesOf(json, '"part"')).toContain('hljs-attr');
     expect(classesOf(json, '"Cover"')).toContain('hljs-string');
+  });
+
+  it('colours Tcl constraints, assembly, a patch and LaTeX', () => {
+    const has = (source: string, extension: string, classes: string, text: string): void => {
+      expect(highlight(source, extension)).toContainEqual(expect.objectContaining({ classes: expect.stringContaining(classes) as string, text }));
+    };
+    has('set period 10.0\n', 'xdc', 'hljs-keyword', 'set');
+    has('mov eax, 1 ; one\n', 'asm', 'hljs-comment', '; one');
+    has('  bx lr @ return\n', 's', 'hljs-comment', '@ return');
+    has('--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new\n', 'patch', 'hljs-addition', '+new');
+    has('\\section{Gain}\n', 'tex', 'hljs-keyword', '\\section');
   });
 
   it('shows plain text without runs', () => {

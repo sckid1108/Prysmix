@@ -7,7 +7,8 @@
 // commit it would push.
 // It refuses to push over changes made on GitHub since the last publish (a file added or edited
 // there) that the export would undo, listing them, unless --allow-remote-changes is given: bring
-// them into the local master first.
+// them into the local master first. What GitHub had at the last publish is what that is told by, so
+// where there has been none, it pushes only with --first-publish.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,12 +66,12 @@ const lines = (buffer) => buffer.toString('utf8').split('\n').map((l) => l.trim(
 /**
  * The files GitHub's master (`tip`) changed since the last publish that the export (`tree`)
  * would undo: changed there since that publish, and different in the export from what GitHub
- * has now. Null if no earlier publish is in GitHub's history (the first publish), as then
- * there is nothing to compare with.
+ * has now. Null if no earlier publish is in GitHub's history, all of it, as then there is
+ * nothing to compare with. Publishes go straight onto master, so only its first parents are
+ * looked through.
  */
 export function remoteChangesUndone(workGit, tip, tree) {
-  const history = lines(workGit(['log', '--format=%H%x09%an%x09%s', '-n', '500', tip]));
-  const last = history
+  const last = lines(workGit(['log', '--first-parent', `--author=${PUBLISHER.name}`, '--format=%H%x09%an%x09%s', tip]))
     .map((line) => line.split('\t'))
     .find(([, author, subject]) => author === PUBLISHER.name && /^Publish [0-9a-f]+ of master$/.test(subject ?? ''));
   if (!last) return null;
@@ -99,6 +100,7 @@ export function main({
 } = {}) {
   const dryRun = args.includes('--dry-run');
   const allowRemoteChanges = args.includes('--allow-remote-changes');
+  const firstPublish = args.includes('--first-publish');
   const temp = makeTemp();
   try {
     const hash = git(['rev-parse', '--verify', `${BRANCH}^{commit}`]).toString('utf8').trim();
@@ -118,7 +120,13 @@ export function main({
     const workGit = gitIn(work);
     const { commit, parent, tree } = commitExport({ git, workGit, fetch, work, remote, dir, files, shortHash });
     const undone = commit ? remoteChangesUndone(workGit, parent, tree) : [];
-    if (undone === null) log(`No earlier publish is in GitHub's ${BRANCH}: nothing to check for changes made there.`);
+    if (undone === null) {
+      if (!firstPublish) {
+        fail(`No earlier publish is in GitHub's ${BRANCH}, so there is no telling which of its files this one would undo changes to. If it has never been published to, run again with --first-publish. Nothing was pushed.`);
+        return 1;
+      }
+      log(`No earlier publish is in GitHub's ${BRANCH}: this is the first (--first-publish).`);
+    }
     if (undone?.length) {
       const list = undone.map((p) => `  ${p}`).join('\n');
       if (!allowRemoteChanges) {

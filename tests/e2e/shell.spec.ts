@@ -152,7 +152,7 @@ test.describe('each state, as in the design reference', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Prysmix' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('VERSION 1.6.0');
+    await expect(dialog).toContainText('VERSION 1.7.0');
     await expect(dialog).toContainText('Built by Tenuvah Designs');
     await expect(dialog.locator('dt:text-is("tinyjs") + dd')).toHaveText('MIT');
     await expect(dialog.locator('dt:text-is("txiki.js") + dd')).toHaveText('MIT');
@@ -251,7 +251,7 @@ test.describe('About box', () => {
     await expect(page.locator('#viewport')).toHaveJSProperty('inert', false);
   }
 
-  test('credits list the libraries 1.3 ships, and tinyjs is MIT', async ({ page }) => {
+  test('credits list the libraries 1.7 ships, and tinyjs is MIT', async ({ page }) => {
     const credits = aboutDialog(page).locator('.credits');
     const rows = await credits.locator('dt').allTextContents();
     expect(rows).toEqual([
@@ -286,6 +286,12 @@ test.describe('About box', () => {
       'mpegts.js',
       'es6-promise',
       'events',
+      'libarchive-wasm',
+      'libarchive',
+      'zlib',
+      'liblzma',
+      'bzip2',
+      'foliate-js',
     ]);
     const licences = await credits.locator('dd').allTextContents();
     expect(licences[rows.indexOf('tinyjs')]).toBe('MIT');

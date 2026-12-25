@@ -1,0 +1,49 @@
+/* E-books: a section at a time in the HTML preview's frame (html.css), with the contents and page tools over it, as the 2D CAD tools are. */
+.viewer.book { --media-footer: calc(var(--control) + var(--edge) * 2); --book-drawer: var(--measure-350px); }
+.book .document {
+  position: absolute;
+  /* Clear of the tools above, the chevrons at the sides and the HUD below. */
+  inset: var(--media-footer) var(--media-footer) var(--media-footer);
+}
+.book .frame-paper {
+  box-sizing: border-box;
+  height: var(--measure-100pct);
+  background: var(--on-accent);
+  border: var(--measure-1px) solid var(--line);
+}
+.book .frame-paper iframe { display: block; width: var(--measure-100pct); height: var(--measure-100pct); border: 0; }
+.book-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+.book .cad-toolbar [aria-expanded="true"] { background: var(--hover); }
+.book-contents {
+  box-sizing: border-box;
+  width: min(var(--book-drawer), 80vw);
+  /* Clear of the chevron at the window's side. */
+  margin-right: var(--measure-48px);
+  /* Stops above the HUD, however small the window. */
+  max-height: calc(100vh - var(--media-footer) * 2);
+  padding: var(--measure-12px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.book-contents[hidden] { display: none; }
+.book-contents h2 { margin: 0 0 var(--measure-8px); font-size: var(--type-label); }
+.book-contents ol { margin: 0; padding: 0; list-style: none; }
+.book-contents button {
+  display: block;
+  width: var(--measure-100pct);
+  height: auto;
+  min-height: 0;
+  /* Set from each line's depth in the contents. */
+  padding: var(--measure-5px) var(--measure-8px) var(--measure-5px) calc(var(--measure-8px) + var(--depth, 0) * var(--measure-16px));
+  text-align: start;
+  white-space: normal;
+}
+.book-contents [aria-current="true"] { color: var(--accent); }

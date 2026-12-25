@@ -10,7 +10,8 @@ export type ErrorCause =
   | 'codec'
   | 'too-large'
   | 'no-webgl'
-  | 'password';
+  | 'password'
+  | 'protected';
 
 /** The error card's sentence for each cause, word for word from spec/requirements/opening-files. */
 export const CARD_SENTENCES: Readonly<Record<ErrorCause, string>> = {
@@ -23,6 +24,7 @@ export const CARD_SENTENCES: Readonly<Record<ErrorCause, string>> = {
   'too-large': 'This file is too large for Prysmix to show.',
   'no-webgl': "This computer's graphics can't show 3D files.",
   password: "This PDF is password-protected, and Prysmix doesn't open protected files.",
+  protected: "This file is password-protected or copy-protected, and Prysmix doesn't open protected files.",
 };
 
 /** What a viewer's `load` rejects with, for the shell to turn into the error card. */

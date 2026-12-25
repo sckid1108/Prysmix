@@ -9,6 +9,65 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
+### Added
+
+- Comics: `.cbz`, `.cbr`, `.cb7` and `.cbt`, a page at a time in natural order, with the image viewer's zoom,
+  pan and Snip. `PageUp`, `PageDown`, `Home`, `End` and a small toolbar turn the pages. The archive's kind is
+  read from its bytes, so a `.cbr` that is really a ZIP opens. ZIPs are read a page at a time; RAR, 7-Zip and
+  TAR are unpacked in memory by libarchive (WASM), in a worker that is stopped if it fails, hangs or isn't needed.
+- E-books: `.epub` (2 and 3, fixed layout, right-to-left and vertical text, MathML), Kindle books without
+  copy protection (`.mobi`, `.azw`, `.azw3`), and FictionBook (`.fb2`, `.fbz`). A chapter shows at a time in the
+  HTML preview's locked-down frame, with a contents drawer, text size, links inside the book, and `PageDown`
+  reading on into the next chapter. Copy-protected books get a card that says so.
+- A comic that is damaged or cut off shows the pages that are whole, a `.cbz` that lost its directory included, and
+  the toolbar says it is incomplete.
+- Pictures: `.svgz`, `.pnm`, `.pam`, `.pfm`, `.cur`, `.mng`, `.jng`, `.pct`, `.pict`, `.pcd`, `.sgi`, `.ras`,
+  `.xbm`, `.xpm`, `.wbmp`, `.dpx`, `.cin`, and camera RAWs `.crw`, `.nrw`, `.srw`, `.rwl`, `.srf`, `.erf`, `.3fr`,
+  `.fff`, `.iiq`, `.kdc`, `.mef`, `.mos`, `.mrw`, `.x3f`.
+- Text and code: `.vh`, `.svh`, `.tcl`, `.xdc`, `.sdc`, `.asm`, `.s`, `.diff`, `.patch`, `.tex`, `.cir`, `.sp`, `.ld`,
+  `.srt`, `.vtt`.
+
+### Fixed
+
+- Camera RAWs show properly. ImageMagick took many for the TIFF files they are inside, so NEF and DNG files
+  could show a thumbnail as small as 128 x 96, and ARW and some PEF files the damaged card. Prysmix now shows the
+  camera's own full picture from the file, turned the right way up, and develops the sensor data (telling
+  ImageMagick which RAW it is) where there is none of a useful size.
+- On Windows, opening a file from Explorer while Prysmix was running could leave a `msedgewebview2.exe` process
+  behind each time. The second launch now hands the file over before it starts anything of its own, which is
+  quicker too.
+- A slow picture no longer freezes the window: ImageMagick runs in a background worker, and moving on stops it.
+- Pictures ImageMagick decodes show several times faster: most of the wait was compressing them again for the
+  window, which now takes the fastest lossless setting.
+- Added and deleted lines in a patch are told apart.
+- A page that links to the same style sheet over and over can no longer fill memory: a page's sheets add 8 MB at most.
+- HTML pages with very many elements side by side show instead of failing.
+- After a slow drop was overtaken by another file, Prysmix stopped noticing files added to or deleted from the
+  folder. And a file dropped while the app was starting could be replaced by the one it was started with.
+- If Clear Recent couldn't be saved, the menu could lose a file opened just after it.
+- Files in more than 64 folders in one session: on Windows, Prysmix now gives the oldest folder back to tinyjs, so
+  videos on another drive keep playing, however many folders are opened. Elsewhere, and for a file that is a link,
+  media tinyjs won't serve plays from a copy in memory, up to 256 MB. Showing the same picture again no longer adds to what tinyjs keeps.
+- One picture or CAD file whose background worker couldn't start no longer blocks every one after it.
+
+### Changed
+
+- tinyjs v0.83.3 (from v0.83.1), with Prysmix's own patch on Windows moved to it.
+- Where tinyjs can't open a document's files by folder (Linux and macOS links, `tinyjs dev`), the backend checks the
+  very file it has open, not just its path, before reading it.
+
+### Development
+
+- Building can no longer lose the built app's data: `npm run app` and `npm run package` move it by renaming, and build
+  nothing if there are two copies or it can't be moved; a bare `tinyjs build` stops while it is there; and the front
+  end is built into `dist-frontend/`.
+- Closing `npm start` or `npm run app` no longer ends what an editor opened by Edit has started, such as its terminal
+  or language server.
+- Publishing looks through all of GitHub's history for the last publish, and stops if there is none (`--first-publish`).
+- The release workflow checks the tag, runs the checks, and uploads all the zips together, only once every platform has built.
+
 ## [1.6.0] - 2026-12-17
 
 ### Security

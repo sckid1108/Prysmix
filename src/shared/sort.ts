@@ -48,6 +48,12 @@ function comparer(): Compare {
   return compare;
 }
 
+/** A new array of `items` in the natural, case-insensitive order of their names. Those of one name keep their order. */
+export function sortNaturalBy<T>(items: Iterable<T>, nameOf: (item: T) => string): T[] {
+  const by = comparer();
+  return [...items].sort((a, b) => by(nameOf(a), nameOf(b)));
+}
+
 /** A new array of the paths in natural, case-insensitive order. */
 export function sortNatural(paths: Iterable<string>): string[] {
   const by = comparer();

@@ -1,9 +1,9 @@
 # tinyjs patches
 
-Prysmix builds with tinyjs v0.83.1 plus the patch here, which matters on Windows only.
-`tools/tinyjs` (git-ignored) is the v0.83.1 release with `native/launcher-win.exe` built from
+Prysmix builds with tinyjs v0.83.3 plus the patch here, which matters on Windows only.
+`tools/tinyjs` (git-ignored) is the v0.83.3 release with `native/launcher-win.exe` built from
 the patched source and the patched `runtime/bridge.js`; the release's own files sit beside them
-as `native/launcher-win.v0.83.1-stock.exe` and `runtime/bridge.v0.83.1-stock.js`. The release
+as `native/launcher-win.v0.83.3-stock.exe` and `runtime/bridge.v0.83.3-stock.js`. The release
 workflow (`.github/workflows/release.yml`) does the same on its Windows runner, and fails if the
 patch no longer applies.
 
@@ -37,6 +37,13 @@ browser process dies "reloading can't bring them back. The app has to be started
   `crash` event still goes out. Its `error` names the failure, ending `(recovering)` or
   `(reloading)` when tinyjs is dealing with it.
 
+**No stray WebView2 from a second launch**
+
+- Opening a file from Explorer while the app runs starts the exe again, only to hand the file over. Stock
+  tinyjs starts that second launch's own launcher and WebView2 first and exits when it finds the running
+  instance, so a `msedgewebview2.exe` that was still starting stayed behind each time, holding the data
+  folder. The hand-over now comes first, and no launcher starts.
+
 **Nothing under `AppData\Roaming`**
 
 - With `"portable"` set, a built app always uses `data` beside its exe and makes it if missing;
@@ -47,11 +54,19 @@ browser process dies "reloading can't bring them back. The app has to be started
 - A portable copy makes no Start Menu shortcut (even for toasts), and its Open/Save dialogs set
   `FOS_DONTADDTORECENT`. As before, it writes no Open with entries.
 
+**Giving a folder grant back**
+
+- `app.files.revoke(window, token)` (`FREVOKE` to the launcher) ends one `app.files.grant`: the folder's
+  native handle is closed, and its URLs stop working. Stock tinyjs keeps every grant until the page goes, so
+  Prysmix, which grants the folder of each file it shows, could keep only its first 64 folders. With this it
+  keeps the last 64 used. It isn't there on Linux and macOS, where Prysmix's backend reads files in further
+  folders, and media in them plays from tinyjs's file URL or a copy in memory.
+
 ## Rebuilding `tools/tinyjs` by hand (Windows)
 
-1. Unpack the v0.83.1 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
+1. Unpack the v0.83.3 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
    `tools/tinyjs`.
-2. `git -c core.autocrlf=false clone --depth 1 --branch v0.83.1 https://github.com/tarwin/tinyjsapp.git`,
+2. `git -c core.autocrlf=false clone --depth 1 --branch v0.83.3 https://github.com/tarwin/tinyjsapp.git`,
    then in it `git config core.autocrlf false` and
    `git apply <Prysmix>\patches\tinyjs\0001-webview2-recovery-and-self-contained-data.patch`.
 3. `powershell -ExecutionPolicy Bypass -File setup.ps1 -SkipPath` there. It needs MinGW-w64 g++

@@ -73,14 +73,22 @@ export interface BackendApi {
    */
   grantFolderRead(args: { path: string }, app: { files: TinyAppFiles }, meta: TinyApiMeta): Promise<string>;
   /**
+   * Gives a folder's grant back: its native handle and URLs go, and its token no longer
+   * opens. False, never a rejection, where tinyjs can't do that (Prysmix's patch adds it on Windows).
+   */
+  revokeFolderRead(args: { token: string }, app: { files: TinyAppFiles }, meta: TinyApiMeta): Promise<boolean>;
+  /**
    * The size of `path`, a file a document at `document` refers to, if it really is
    * in that document's folder or below it once every link is resolved; rejects with
-   * 'not-found' if it isn't, else as `readFileBytes` does. For when the page can't
-   * read through a folder grant.
+   * 'not-found' if it isn't, else as `readFileBytes` does. What is checked is the file
+   * it opened, not only its name. For when the page can't read through a folder grant.
    */
   siblingSize(args: { document: string; path: string }): Promise<number>;
-  /** `path`'s bytes, base64, on the same terms as `siblingSize`. */
-  readSiblingBytes(args: { document: string; path: string }): Promise<string>;
+  /**
+   * `path`'s bytes, base64, on the same terms as `siblingSize`, which are those of the very
+   * file it checked. `size` is what `siblingSize` said: a file that has more by now rejects.
+   */
+  readSiblingBytes(args: { document: string; path: string; size: number }): Promise<string>;
   /** What each path is: 'file', 'directory', or 'missing' (nothing there, or not readable). */
   pathKinds(args: { paths: string[] }): Promise<PathKind[]>;
   /**
@@ -250,6 +258,8 @@ export interface TinyLazyFile {
 export interface TinyAppFiles {
   /** A token the window opens the folder with. Rejects with "files: can't grant <path>: <code>". */
   grant(win: string, path: string, opts: { kind: 'directory'; mode: 'read' }): Promise<string>;
+  /** Prysmix's patch (patches/tinyjs, Windows only): takes the window's grant back. False if it had none. */
+  revoke?(win: string, token: string): Promise<boolean>;
 }
 
 /** What tinyjs passes a backend call after its app handle. */
@@ -271,7 +281,16 @@ export interface TjsStat {
   size: number;
 }
 
+/** Which file something is, whatever its name: the same two numbers mean the same file. */
+export interface TjsFileIdentity {
+  readonly dev: number;
+  /** 0 on a file system that doesn't number its files. */
+  readonly ino: number;
+}
+
 export interface TjsFileHandle {
+  /** Of the open file itself, whatever is at its path by now. */
+  stat(): Promise<TjsStat & TjsFileIdentity>;
   /** Reads into `buffer` from `position` in the file: the bytes read, or null at the end of the file. */
   read(buffer: Uint8Array, position: number): Promise<number | null>;
   close(): Promise<void>;
@@ -288,7 +307,7 @@ export interface TjsRuntime {
   /** The path with every link and `.`/`..` resolved. Rejects if nothing is there. */
   realPath(path: string): Promise<string>;
   readDir(path: string): Promise<AsyncIterable<TjsDirEntry>>;
-  stat(path: string): Promise<TjsStat>;
+  stat(path: string): Promise<TjsStat & TjsFileIdentity>;
   open(path: string, flags: 'r'): Promise<TjsFileHandle>;
   /**
    * Watches a folder, calling `handler` with the changed entry's name inside it
@@ -329,20 +348,31 @@ export function fileUrl(path: string): string {
 let directReads: boolean | undefined;
 
 /**
- * The most folders this page asks tinyjs for. Each folder grant holds one native
- * directory handle until the page goes away (tinyjs can't give one back), so past
- * this many folders, files in new folders are read by the backend instead, which
- * opens and closes them per read. Folders already granted keep being read directly.
+ * The most folders this page has granted at once. Each grant holds one native directory
+ * handle. Past this many, the one used longest ago is given back; where tinyjs can't take
+ * it (only Prysmix's patched one does), files in new folders are read by the backend
+ * instead, which opens and closes them per read, and the folders already granted stay so.
  */
 export const MAX_FOLDER_GRANTS = 64;
 
-/** Folder grants by path, opened or being opened; null for a folder tinyjs wouldn't grant. */
-const folderGrants = new Map<string, Promise<TinyDirectoryHandle | null>>();
+/** A folder this page may read. */
+interface FolderGrant {
+  token: string;
+  handle: TinyDirectoryHandle;
+  /** The URL of each file in it that was asked for, by name: tinyjs keeps a record of every one it makes. */
+  urls: Map<string, Promise<string>>;
+}
+
+/** Folder grants by path, opened or being opened, the one used longest ago first. One that fails is taken out. */
+const folderGrants = new Map<string, Promise<FolderGrant | null>>();
+/** Whether tinyjs takes a grant back: unknown until the first time one is given back. */
+let canRevoke: boolean | undefined;
 
 /** Forgets every folder grant: for tests, as a new page would. */
 export function resetFolderGrants(): void {
   folderGrants.clear();
   directReads = undefined;
+  canRevoke = undefined;
 }
 
 /** A failure of `tiny.files` as callers know it: a `ReadFileError` where its code means one. */
@@ -364,30 +394,58 @@ async function readLazy(file: TinyLazyFile): Promise<Uint8Array> {
   }
 }
 
+/** Makes room for one more grant by giving back the one used longest ago. False if there is no room to be had. */
+async function makeRoom(): Promise<boolean> {
+  if (folderGrants.size < MAX_FOLDER_GRANTS) return true;
+  const [oldest] = folderGrants;
+  if (canRevoke === false || !oldest) return false;
+  const [dir, granting] = oldest;
+  // Out at once, so that two folders opened together don't both count on it.
+  folderGrants.delete(dir);
+  const grant = await granting;
+  const revoked = !grant || await tiny().api.call('revokeFolderRead', { token: grant.token }).catch(() => false);
+  if (!revoked) {
+    canRevoke = false;
+    folderGrants.set(dir, granting);
+  }
+  return revoked;
+}
+
 /**
  * The folder at `dir`, granted to this page for reading, or null where the page
  * can't read it itself: tinyjs doesn't give `tiny.files` (tinyjs dev, the browser
- * tests), the folder can't be granted, or MAX_FOLDER_GRANTS folders are already
- * granted. A folder is granted once per page.
+ * tests), the folder can't be granted just now, or there is no room for another
+ * (MAX_FOLDER_GRANTS).
  */
-function folderHandle(dir: string): Promise<TinyDirectoryHandle | null> {
+async function folderGrant(dir: string): Promise<FolderGrant | null> {
   const files = tiny().files;
-  if (!files || directReads === false) return Promise.resolve(null);
+  if (!files || directReads === false) return null;
   const known = folderGrants.get(dir);
-  if (known) return known;
-  if (folderGrants.size >= MAX_FOLDER_GRANTS) return Promise.resolve(null);
-  const granted = (async (): Promise<TinyDirectoryHandle | null> => {
+  if (known) {
+    // The newest is last.
+    folderGrants.delete(dir);
+    folderGrants.set(dir, known);
+    return known;
+  }
+  const room = makeRoom();
+  if (folderGrants.size >= MAX_FOLDER_GRANTS) return null;
+  const granting = (async (): Promise<FolderGrant | null> => {
     try {
-      const handle = await files.fromGrant(await tiny().api.call('grantFolderRead', { path: dir }));
+      if (!await room) return null;
+      const token = await tiny().api.call('grantFolderRead', { path: dir });
+      const handle = await files.fromGrant(token);
       directReads = true;
-      return handle.kind === 'directory' ? handle : null;
+      return handle.kind === 'directory' ? { token, handle, urls: new Map() } : null;
     } catch (err) {
       if (isNotSupported(err)) directReads = false;
       return null; // The backend reads this folder's files instead.
     }
   })();
-  folderGrants.set(dir, granted);
-  return granted;
+  folderGrants.set(dir, granting);
+  const grant = await granting;
+  // It may do next time: a drive that was busy, or a folder that has come back.
+  if (!grant && folderGrants.get(dir) === granting) folderGrants.delete(dir);
+  return grant;
 }
 
 /**
@@ -407,10 +465,10 @@ async function openUnder(root: TinyDirectoryHandle, names: readonly string[]): P
  * as the user chose it), for the caller to ask the backend instead.
  */
 async function openDirect(path: string): Promise<TinyFileHandle | null> {
-  const folder = await folderHandle(dirname(path));
+  const folder = await folderGrant(dirname(path));
   if (!folder) return null;
   try {
-    return await folder.getFileHandle(baseName(path));
+    return await folder.handle.getFileHandle(baseName(path));
   } catch (err) {
     if (isLink(err)) return null;
     throw asReadFailure(err);
@@ -435,19 +493,31 @@ export async function readFileBytes(path: string): Promise<Uint8Array> {
   return decodeBase64(await tiny().api.call('readFileBytes', { path }));
 }
 
+/** Told apart from every one before it, so the WebView never shows what it kept from an earlier one of the same file. */
+let opening = 0;
+
 /**
  * A URL a `<video>`, `<audio>` or `<img>` can load the file at `path` from, with byte
- * ranges: through its folder's grant where the page has one, which works on any drive,
- * else tinyjs's file URL, which tinyjs serves only inside the home folder.
+ * ranges: through its folder's grant where the page has one, which works on any drive
+ * (`granted`), else tinyjs's file URL, which tinyjs serves only inside the home folder.
  */
-export async function mediaUrl(path: string): Promise<string> {
+export async function mediaUrl(path: string): Promise<{ url: string; granted: boolean }> {
   try {
-    const handle = await openDirect(path);
-    if (handle) return await handle.url();
+    const folder = await folderGrant(dirname(path));
+    if (folder) {
+      const name = baseName(path);
+      // Opened each time all the same: it may have gone, or become a link.
+      const handle = await folder.handle.getFileHandle(name);
+      const url = folder.urls.get(name) ?? handle.url();
+      folder.urls.set(name, url);
+      url.catch(() => { folder.urls.delete(name); });
+      opening += 1;
+      return { url: `${await url}?${String(opening)}`, granted: true };
+    }
   } catch {
     // The file URL below reports the failure as the WebView sees it.
   }
-  return fileUrl(path);
+  return { url: fileUrl(path), granted: false };
 }
 
 /** A file's size in bytes, without reading it. Rejects as `readFileBytes` does. */
@@ -508,15 +578,15 @@ function namesBelow(document: string, path: string): string[] | null {
  * or texture), only if it really is in the document's folder or below it: null if it
  * isn't (a link on the way leads out, or `path` was never inside), or it can't be read.
  * The page opens it through the folder's grant, a name at a time, where tinyjs refuses
- * every link; where it can't, the backend checks the resolved path before each read.
+ * every link; where it can't, the backend checks the file it opened before each read.
  */
 export async function openSibling(document: string, path: string): Promise<SiblingFile | null> {
   const names = namesBelow(document, path);
   if (!names) return null;
-  const folder = await folderHandle(dirname(document));
+  const folder = await folderGrant(dirname(document));
   if (folder) {
     try {
-      const file = await lazyOf(await openUnder(folder, names));
+      const file = await lazyOf(await openUnder(folder.handle, names));
       return { size: file.size, read: () => readLazy(file) };
     } catch {
       return null; // A link (ELOOP), a missing file or one that can't be read: skipped.
@@ -524,7 +594,7 @@ export async function openSibling(document: string, path: string): Promise<Sibli
   }
   try {
     const size = await tiny().api.call('siblingSize', { document, path });
-    return { size, read: async () => decodeBase64(await tiny().api.call('readSiblingBytes', { document, path })) };
+    return { size, read: async () => decodeBase64(await tiny().api.call('readSiblingBytes', { document, path, size })) };
   } catch {
     return null;
   }

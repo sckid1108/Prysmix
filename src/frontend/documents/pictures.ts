@@ -1,4 +1,5 @@
 import { openSibling } from '../../shared/bridge';
+import { encodeBase64 } from '../../shared/bytes';
 import { getExtension } from '../../shared/formats';
 import { resolveSibling } from '../../shared/siblings';
 import { decodeText } from '../../shared/text';
@@ -54,17 +55,50 @@ export interface PictureLoader {
    * would skip, a file that isn't `.css`, a `data:` URI, or one that doesn't read as text.
    */
   loadStylesheet(ref: string): Promise<string | null>;
+  /**
+   * A picture as a `data:` URI, or null to skip it, as `load` would: for a drawing, which can show no picture
+   * but those written into it. One used in several places is there again each time, and counts each time
+   * towards a total of its own, as large as the pictures'.
+   */
+  loadInline(ref: string): Promise<string | null>;
+  /** The URL to show for a drawing (SVG) made here, freed with the others. */
+  addDrawing(svg: string): string;
   /** Frees every in-memory copy made so far. */
   release(): void;
 }
 
-/** A loader for the pictures and style sheets of the document at `documentPath`. */
+/** What a document's reference means to a ResourceSource: a file it can open, with its type where its name doesn't say, or a `data:` URI. */
+export type ResourceRef = { kind: 'file'; path: string; type?: string } | { kind: 'inline' };
+
+/** Where a document's pictures, fonts and style sheets are kept: the folder it is in, or the book it is part of. */
+export interface ResourceSource {
+  /** What `ref` means, or null to skip it. */
+  resolve(ref: string): ResourceRef | null;
+  /** Opens a file `resolve` gave the path of, reading none of it yet, or null if it isn't there. */
+  open(path: string): Promise<{ size: number; read(): Promise<Uint8Array> } | null>;
+}
+
+/** A loader for the pictures and style sheets of the document at `documentPath`, from its own folder. */
 export function createPictureLoader(documentPath: string, signal: AbortSignal): PictureLoader {
+  return createResourceLoader({
+    resolve: (ref) => resolveSibling(documentPath, ref),
+    open: (path) => openSibling(documentPath, path),
+  }, signal);
+}
+
+/** The types a picture or font may have, which are those its extension could give it. */
+const IS_PICTURE_TYPE = new Set(Object.values(PICTURE_TYPES));
+const IS_FONT_TYPE = new Set(Object.values(FONT_TYPES));
+
+/** A loader for the pictures and style sheets a document takes from `source`. */
+export function createResourceLoader(source: ResourceSource, signal: AbortSignal): PictureLoader {
   /** Each file once, so a picture used twice is read and held once. */
   const loaded = new Map<string, Promise<string | null>>();
   const sheets = new Map<string, Promise<string | null>>();
   const urls: string[] = [];
+  const inlined = new Map<string, Promise<string | null>>();
   let budget = MAX_PICTURES_BYTES;
+  let inlineBudget = MAX_PICTURES_BYTES;
 
   /**
    * The file's bytes, or null if it is over `max` or the budget left, or can't be read, or
@@ -72,7 +106,7 @@ export function createPictureLoader(documentPath: string, signal: AbortSignal): 
    */
   const readLimited = async (path: string, max: number): Promise<Uint8Array | null> => {
     try {
-      const file = await openSibling(documentPath, path);
+      const file = await source.open(path);
       signal.throwIfAborted();
       if (!file) return null;
       const { size } = file;
@@ -88,12 +122,20 @@ export function createPictureLoader(documentPath: string, signal: AbortSignal): 
     }
   };
 
-  const loadPicture = async (path: string): Promise<string | null> => {
-    const bytes = await readLimited(path, MAX_PICTURE_BYTES);
-    if (!bytes) return null;
-    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: PICTURE_TYPES[getExtension(path)] ?? FONT_TYPES[getExtension(path)] }));
+  const urlOf = (content: BlobPart, type: string): string => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
     urls.push(url);
     return url;
+  };
+
+  const loadPicture = async (path: string, type: string): Promise<string | null> => {
+    const bytes = await readLimited(path, MAX_PICTURE_BYTES);
+    return bytes && urlOf(bytes as Uint8Array<ArrayBuffer>, type);
+  };
+
+  const inlinePicture = async (path: string, type: string): Promise<string | null> => {
+    const bytes = await readLimited(path, MAX_PICTURE_BYTES);
+    return bytes && `data:${type};base64,${encodeBase64(bytes)}`;
   };
 
   const loadSheet = async (path: string): Promise<string | null> => {
@@ -101,18 +143,27 @@ export function createPictureLoader(documentPath: string, signal: AbortSignal): 
     return bytes ? decodeText(bytes) : null;
   };
 
-  /** What `ref` names in the document's folder, made once per file by `make`; null if it is not a file with an extension `accepts`. */
+  /** The type of a file: what its source says, or else what its extension means. */
+  const typeOf = (path: string, type?: string): string => {
+    if (type) return type;
+    const extension = getExtension(path);
+    return [PICTURE_TYPES, FONT_TYPES].find((types) => Object.hasOwn(types, extension))?.[extension] ?? (extension === 'css' ? 'text/css' : '');
+  };
+
+  /** What `ref` names in the source, made once per file by `make`; null if it is not a file of a type `accepts` takes. */
   const once = (
     ref: string,
-    accepts: (extension: string) => boolean,
+    accepts: (type: string) => boolean,
     cache: Map<string, Promise<string | null>>,
-    make: (path: string) => Promise<string | null>
+    make: (path: string, type: string) => Promise<string | null>
   ): Promise<string | null> => {
-    const target = resolveSibling(documentPath, ref);
-    if (target?.kind !== 'file' || !accepts(getExtension(target.path))) return Promise.resolve(null);
+    const target = source.resolve(ref);
+    if (target?.kind !== 'file') return Promise.resolve(null);
+    const type = typeOf(target.path, target.type);
+    if (!accepts(type)) return Promise.resolve(null);
     let result = cache.get(target.path);
     if (!result) {
-      result = make(target.path);
+      result = make(target.path, type);
       cache.set(target.path, result);
     }
     return result;
@@ -120,21 +171,33 @@ export function createPictureLoader(documentPath: string, signal: AbortSignal): 
 
   return {
     load(ref, fonts = false) {
-      if (resolveSibling(documentPath, ref)?.kind === 'inline') {
+      if (source.resolve(ref)?.kind === 'inline') {
         return Promise.resolve(PICTURE_DATA_URI.test(ref) || (fonts && FONT_DATA_URI.test(ref)) ? ref.trim() : null);
       }
-      return once(ref, (extension) => Object.hasOwn(PICTURE_TYPES, extension) || (fonts && Object.hasOwn(FONT_TYPES, extension)), loaded, loadPicture);
+      return once(ref, (type) => IS_PICTURE_TYPE.has(type) || (fonts && IS_FONT_TYPE.has(type)), loaded, loadPicture);
     },
 
     loadStylesheet(ref) {
-      return once(ref, (extension) => extension === 'css', sheets, loadSheet);
+      return once(ref, (type) => type === 'text/css', sheets, loadSheet);
     },
+
+    async loadInline(ref) {
+      const uri = source.resolve(ref)?.kind === 'inline'
+        ? (PICTURE_DATA_URI.test(ref) ? ref.trim() : null)
+        : await once(ref, (type) => IS_PICTURE_TYPE.has(type), inlined, inlinePicture);
+      if (uri === null || uri.length > inlineBudget) return null;
+      inlineBudget -= uri.length;
+      return uri;
+    },
+
+    addDrawing: (svg) => urlOf(svg, 'image/svg+xml'),
 
     release() {
       for (const url of urls) URL.revokeObjectURL(url);
       urls.length = 0;
       loaded.clear();
       sheets.clear();
+      inlined.clear();
     },
   };
 }

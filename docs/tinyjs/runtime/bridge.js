@@ -874,7 +874,7 @@ function redact(line) {
   const hide = () => op + (id ? ' ' + id : '') + ' [redacted]';
   switch (op.replace(/@.*/, '')) {
     case 'CLIPWRITE': case 'CLIPCHANGE': return op + ' [redacted]';
-    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': quietIds.add(id); return hide();
+    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': case 'FREVOKE': quietIds.add(id); return hide();
     case 'GET': if (/ clipboard$/.test(line)) quietIds.add(id); return line;
     case 'CALL': if (!QUIET_CALL.test(rest)) return line; quietIds.add(id); return hide();
     case 'GOT': case 'RET': return quietIds.delete(id) ? hide() : line;
@@ -1545,6 +1545,12 @@ export function mediaTrustLines(spec, ownOrigins) {
   return lines.join('\n');
 }
 
+// Windows takes either slash, but app.paths() should hand out one kind: its
+// folders come from the system with \, and the bridge joins with / (#132).
+// Null fields (no resources/) stay null.
+export const backslashPaths = (rec) => Object.fromEntries(Object.entries(rec)
+  .map(([k, v]) => [k, typeof v === 'string' ? v.replace(/\//g, '\\') : v]));
+
 // Per-app data root: ~/Library/Application Support/<id> (macOS),
 // %APPDATA%\<id> (Windows), or $XDG_DATA_HOME/<id> (Linux). A built app
 // running portable uses its own folder instead (set by createApp).
@@ -1686,6 +1692,30 @@ export async function portableInstance(dir) {
   const real = (await tjs.realPath(dir).catch(() => dir)).replace(/\\/g, '/').toLowerCase();
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(real)));
   return '-' + Array.from(h.subarray(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The running instance's pipe (Windows), named for the app, the user and a
+// portable copy's folder.
+async function windowsInstancePipe(id, dir) {
+  return '\\\\.\\pipe\\tinyjs-app-' + (id || 'tinyjs-app') + '-' +
+    String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_') +
+    await portableInstance(dir);
+}
+
+// Hands this launch's documents to the instance already running, if there is
+// one of this user's, and exits. Returns if there is none to hand over to: the
+// check after startup still settles two launches made at the same moment.
+async function handOverWindows({ launcher, id, dir, paths }) {
+  try {
+    const instPipe = await windowsInstancePipe(id, dir);
+    const conn = await tjs.connect('pipe', instPipe);
+    await conn.opened;
+    conn.close(); // unsent: only the launcher can ask who the server is
+    const msg = JSON.stringify(paths.length ? { activate: true, paths } : { activate: true });
+    const st = await tjs.spawn([launcher, '--handoff', instPipe, msg],
+      { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }).wait();
+    if (st.exit_status === 0) tjs.exit(0);
+  } catch {}
 }
 
 // Linux XDG user dirs (Downloads, Desktop, Documents) from user-dirs.dirs, the
@@ -1934,6 +1964,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
       throw new Error('tinyjs launcher binary not found (looked at: ' + (launcher || exeDir + launcherName) + ')');
     }
     if (IS_WIN) { runPrefix = [launcher, '--run']; runPrefixTried = true; }
+
+    // Already running? Hand over before the launcher starts. A second launch
+    // used to start its own launcher and WebView2 first, then exit once it
+    // found the running instance (below): the launcher then quit while its
+    // WebView2 was still starting, and that msedgewebview2.exe stayed behind,
+    // holding the app's profile, one for each file opened from Explorer.
+    if (IS_WIN && bp && !tjs.args.includes(RELAUNCH_FLAG))
+      await handOverWindows({ launcher, id, dir: portableDir, paths: await argvPaths() });
 
     // Private rendezvous dir for the materialized frontend. The transport is a
     // Unix domain socket inside it — or, on Windows, a named pipe whose name
@@ -3144,6 +3182,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     files: {
       grant: async (win, path, opts) =>
         (await fileGrant(typeof win === 'object' && win ? win.id : String(win || 'main'), String(path), opts)).t,
+      // Gives a grant back: its token, handles and urls stop working, and the
+      // launcher closes the folder it held. false if the window had no such
+      // grant. Windows only: elsewhere a grant lasts as long as the page.
+      ...(IS_WIN ? {
+        revoke: async (win, token) => {
+          if (!isGrantToken(token)) throw new TypeError('app.files.revoke: not a grant token');
+          const id = wireField(typeof win === 'object' && win ? win.id : String(win || 'main'), 'window id');
+          return (await ask('FREVOKE', id + '\t' + token))?.ok === true;
+        },
+      } : {}),
     },
     shell: {
       open: (target) => shellOp('open', target),
@@ -4280,7 +4328,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     Object.defineProperty(fn, 'toJSON', { value: () => ({ ...obj }) });
     return fn;
   };
-  const pathsRecord = app.paths;
+  const pathsRecord = IS_WIN ? backslashPaths(app.paths) : app.paths;
   app.info = callableRecord('info', app.info);
   // The per-app dirs exist by the time paths() resolves, so a first
   // writeFile(paths.logs + '/x.log') just works (#71). Once per run; a dir
@@ -5100,9 +5148,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs', 
     // the pipe's DACL to this user once we own it, and a hand-off only goes
     // to a pipe whose server runs as this user (#29.2, the #12 twin).
     const instPipe = IS_WIN
-      ? '\\\\.\\pipe\\tinyjs-app-' + (id || 'tinyjs-app') + '-' +
-        String(tjs.system.userInfo.userName ?? '').replace(/[^\w.-]/g, '_') +
-        await portableInstance(portableDir)
+      ? await windowsInstancePipe(id, portableDir)
       : await linuxInstanceSock((id || 'tinyjs-app') + await portableInstance(portableDir));
     const handoffExe = exeDir + 'launcher.exe';
     let haveInstancePipe = false;

@@ -1,15 +1,15 @@
 PRYSMIX
 =======
-Look at pictures, drawings, 3D models and documents, and play videos and songs, all in one
-simple window.
-Built by Tenuvah Designs. Version 1.6.0.
+Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
+songs, all in one simple window.
+Built by Tenuvah Designs. Version 1.7.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.6.0-windows-x64.zip
-- Linux:   Prysmix-1.6.0-linux-x64.zip
-- Mac:     Prysmix-1.6.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.7.0-windows-x64.zip
+- Linux:   Prysmix-1.7.0-linux-x64.zip
+- Mac:     Prysmix-1.7.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -60,7 +60,7 @@ try your usual app instead.
 Press the Left or Right arrow key to see the previous or next file in the same folder.
 You can also click the arrows at the sides of the window.
 - Files go in natural order, so img2 comes before img10.
-- Pictures, drawings, 3D models, documents, videos and songs all count.
+- Pictures, drawings, 3D models, documents, comics, e-books, videos and songs all count.
 - After the last file you go back to the first.
 - Hidden files and sub-folders are skipped.
 
@@ -71,9 +71,10 @@ anything.
 
 4. LOOK CLOSER AT A PICTURE, DRAWING, 3D MODEL OR DOCUMENT
 -----------------------------------------------------------
-Pictures open as .png, .jpg, .jpeg, .jfif, .jpe, .pjpeg, .pjp, .gif, .apng, .webp, .svg, .bmp,
-.ico and .avif. Camera and other special picture types open too, such as .tif, .tiff, .psd,
-.heic, .jxl, .exr, .dng and .cr2. The .jfif, .jpe, .pjpeg and .pjp files are JPEG pictures and
+Pictures open as .png, .jpg, .jpeg, .jfif, .jpe, .pjpeg, .pjp, .gif, .apng, .webp, .svg,
+.svgz, .bmp, .ico and .avif. Camera and other special picture types open too, such as .tif,
+.tiff, .psd, .heic, .jxl, .exr, .cur, .dpx, .dng, .cr2, .nef and .arw. A camera's raw file
+shows the picture the camera made of it, at once, if that is in the file. The .jfif, .jpe, .pjpeg and .pjp files are JPEG pictures and
 open the same way as .jpg.
 
 - Turn the mouse wheel to zoom in or out.
@@ -140,6 +141,22 @@ Markdown (.md, .markdown)
   A picture from the web, or from anywhere else, becomes a small empty box.
 - A link to a web page opens in your usual browser when you click it. Any other link does nothing.
 
+Comics (.cbz, .cbr, .cb7, .cbt)
+- Shown a page at a time, in order. Zoom, move and Snip a page as you would a picture.
+- Press Page Down or Page Up to turn the page, Home for the first page and End for the last,
+  or use the buttons at the top right. The arrow keys go to the next file, as always.
+- A comic with a password is not opened.
+
+E-books (.epub, .mobi, .azw, .azw3, .fb2, .fbz)
+- Shown a chapter at a time. Click Contents to see the list of chapters and go to one.
+- Press Page Down to read on, a screen at a time and then into the next chapter, and Page Up
+  to go back. Home goes to the start of the book and End to its end.
+- Click A+ or A- for larger or smaller text, or hold Ctrl and turn the mouse wheel.
+- A book bought with copy protection (DRM), as most from the Kindle shop are, is not opened.
+- Nothing in a book runs, and nothing comes from the web. A link to a web page opens in your
+  usual browser when you click it.
+- Prysmix does not keep your place in a book. It opens at the start.
+
 Web pages (.html, .htm): the safe preview
 - Shown in a locked frame. No scripts run, and nothing comes from the web.
 - Pictures and style sheets show only if they are in the same folder as the page, or in a folder
@@ -148,11 +165,12 @@ Web pages (.html, .htm): the safe preview
 - A link to a web page opens in your usual browser when you click it. Any other link does nothing.
 
 Text and code
-- Plain text and logs: .txt, .log.
+- Plain text: .txt, .log, .cir, .sp, .ld, and subtitles (.srt, .vtt).
 - Data files, with colours: .json (laid out neatly), .xml, .yaml, .yml, .ini, .toml.
 - Programs, with colours: .js, .jsx, .ts, .tsx, .py, .c, .h, .cc, .cpp, .hpp, .cs, .java,
-  .kt, .swift, .go, .rs, .rb, .php, .lua, .sh, .ps1, .bat, .css, .sql, .v, .sv (Verilog
-  and SystemVerilog), .vhd and .vhdl (VHDL).
+  .kt, .swift, .go, .rs, .rb, .php, .lua, .sh, .ps1, .bat, .css, .sql, .v, .vh, .sv,
+  .svh (Verilog and SystemVerilog), .vhd, .vhdl (VHDL), .tcl, .xdc, .sdc, .asm, .s, .diff,
+  .patch and .tex.
 - Shown in a fixed-width font, with long lines wrapped.
 - A .ts file is a video if it is an MPEG transport stream. Otherwise, if it reads as text,
   Prysmix shows it as TypeScript.
@@ -163,10 +181,10 @@ Tables (.csv, .tsv)
   quotes are handled.
 - Even a table of 100,000 rows scrolls smoothly.
 
-In Markdown, web pages, text and tables, Snip is greyed out. Select text with the mouse and
+In Markdown, web pages, e-books, text and tables, Snip is greyed out. Select text with the mouse and
 press Ctrl+C to copy it instead.
 
-These are not shown: .docx, .xlsx, .epub, .pptx, .odt, .ods, .rtf, .doc and .xls. The Edit
+These are not shown: .docx, .xlsx, .pptx, .odt, .ods, .rtf, .doc and .xls. The Edit
 button opens them in your usual app.
 
 Other keys:
@@ -181,7 +199,7 @@ The bar at the bottom of the window has three buttons.
 
 Snip (or press S)
   Drag a box over part of what you see. When you let go, that part is copied.
-  It works on pictures, videos, drawings, 3D models and PDF pages.
+  It works on pictures, videos, drawings, 3D models, comics and PDF pages.
   Paste it anywhere you like, such as an email or a document.
   To cancel, press Esc, right-click, or drag a very tiny box.
   Nothing is saved to your disk.
@@ -279,6 +297,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.6.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.7.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

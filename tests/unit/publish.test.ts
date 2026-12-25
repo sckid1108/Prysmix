@@ -56,12 +56,12 @@ afterEach(() => {
 });
 
 /** A repository at home/name, committed to as `email`, holding `files`. */
-function repo(name: string, email: string, files: Record<string, string | Buffer>, options: { bare?: boolean } = {}): string {
+function repo(name: string, email: string, files: Record<string, string | Buffer>, options: { bare?: boolean; author?: string; message?: string } = {}): string {
   const dir = join(home, name);
   mkdirSync(dir);
   const git = runner(dir);
   git(['init', '--quiet', '--initial-branch=master']);
-  for (const [key, value] of Object.entries({ 'user.name': 'Fixture Committer', 'user.email': email, 'commit.gpgsign': 'false', 'core.autocrlf': 'false' })) {
+  for (const [key, value] of Object.entries({ 'user.name': options.author ?? 'Fixture Committer', 'user.email': email, 'commit.gpgsign': 'false', 'core.autocrlf': 'false' })) {
     git(['config', key, value]);
   }
   for (const [path, data] of Object.entries(files)) {
@@ -69,7 +69,7 @@ function repo(name: string, email: string, files: Record<string, string | Buffer
     writeFileSync(join(dir, path), data);
   }
   git(['add', '--all']);
-  git(['commit', '--quiet', '-m', 'fixture']);
+  git(['commit', '--quiet', '-m', options.message ?? 'fixture']);
   if (!options.bare) return dir;
   const bare = `${dir}.git`;
   execFileSync('git', ['init', '--quiet', '--bare', '--initial-branch=master', bare], { stdio: 'pipe' });
@@ -118,7 +118,7 @@ function project(extra: Record<string, string | Buffer> = {}): string {
 
 /** GitHub's side: a bare repository whose master has one earlier publish. */
 function github(): string {
-  return repo('github', PUBLIC, { 'README.md': 'an earlier publish\n' }, { bare: true });
+  return repo('github', PUBLIC, { 'README.md': 'an earlier publish\n' }, { bare: true, author: 'Tenuvah Designs', message: 'Publish abc1234 of master' });
 }
 
 /** What a push was asked to send, read from the throwaway repository while it still exists. */
@@ -256,6 +256,43 @@ describe('the publish', () => {
     expect(forced.code).toBe(0);
     expect(pushes).toHaveLength(1);
     expect(forced.logs).toContain('.github/FUNDING.yml');
+  }, GIT_TEST_TIMEOUT_MS);
+
+  /** Puts `count` commits on GitHub's master, each changing CHANGES.md, the last adding `file`. */
+  function busyGitHub(remote: string, count: number, file: string): void {
+    const commits = Array.from({ length: count }, (_, i) => {
+      const data = `change ${String(i)}\n`;
+      const added = i === count - 1 ? `M 100644 inline ${file}\ndata 5\nkept\n\n` : '';
+      return `commit refs/heads/master\ncommitter Someone Else <${PUBLIC}> ${String(1_700_000_000 + i)} +0000\ndata 4\nedit\n${i === 0 ? 'from refs/heads/master^0\n' : ''}M 100644 inline CHANGES.md\ndata ${String(data.length)}\n${data}\n${added}`;
+    });
+    runner(remote)(['fast-import', '--quiet'], { input: commits.join('') });
+  }
+
+  it('finds the last publish however many commits there have been on GitHub since, and still refuses to undo them', () => {
+    const base = project();
+    const remote = github();
+    busyGitHub(remote, 520, 'only-on-github.md');
+    const { pushes, push } = recorder();
+    const { code, errors } = publish(base, remote, { push });
+    expect(code).toBe(1);
+    expect(errors).toContain('only-on-github.md');
+    expect(pushes).toEqual([]);
+  }, GIT_TEST_TIMEOUT_MS);
+
+  it('pushes nothing where GitHub has never been published to, unless it is told that this is the first time', () => {
+    const base = project();
+    const remote = repo('other', PUBLIC, { 'README.md': 'made by hand\n', 'theirs.md': 'x' }, { bare: true });
+    const { pushes, push } = recorder();
+    const refused = publish(base, remote, { push });
+    expect(refused.code).toBe(1);
+    expect(refused.errors).toContain('--first-publish');
+    expect(pushes).toEqual([]);
+    expect(publish(base, remote, { push, args: ['--first-publish'] }).code).toBe(0);
+    expect(pushes).toHaveLength(1);
+    // A later one needs no telling, and the flag does not get past a change made there.
+    expect(publish(base, remote, { args: ['--first-publish'] }).code).toBe(0);
+    onGitHub(remote, { 'theirs.md': 'y' });
+    expect(publish(base, remote, { args: ['--first-publish'] }).code).toBe(1);
   }, GIT_TEST_TIMEOUT_MS);
 
   it('publishes over changes made on GitHub once the local master holds them too', () => {
