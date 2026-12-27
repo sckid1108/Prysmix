@@ -213,7 +213,7 @@ test.describe('converting', () => {
     const path = fixture('video/sample.ts');
     // Its first 73 KB are the fixture, and there is nothing in the rest: only the size it gives counts.
     await serveFileBytes(page);
-    await installTinyMock(page, { launchFiles: [path], siblings: [path], sizes: { [path]: 200 * 1024 * 1024 + 1 } });
+    await installTinyMock(page, { launchFiles: [path], siblings: [path], atEnd: 'repeat', sizes: { [path]: 200 * 1024 * 1024 + 1 } });
     await openApp(page);
     await loaded(page, CONVERT_LOAD_TIMEOUT_MS);
     await viewing(page);
@@ -305,6 +305,85 @@ test.describe('screenshots', () => {
     await expectPlaying(page);
     await holdAtStart(page);
     await expect(page).toHaveScreenshot('audio.png');
+  });
+});
+
+test.describe('at the end', () => {
+  const same = (path: string): string => path;
+  const repeat = (page: Page) => page.getByRole('switch', { name: 'Repeat' });
+  const playNext = (page: Page) => page.getByRole('switch', { name: 'Play next' });
+  const ended = (page: Page): Promise<boolean> => player(page).evaluate((el: HTMLMediaElement) => el.ended);
+
+  test('both switches start off, and a file stops at its end', async ({ page }) => {
+    await openMedia(page, [fixture('video/sample.mp4'), fixture('audio/sample.mp3')], same, 'stop');
+    await viewing(page);
+    await expect(repeat(page)).toHaveAttribute('aria-checked', 'false');
+    await expect(playNext(page)).toHaveAttribute('aria-checked', 'false');
+    await expect.poll(() => ended(page)).toBe(true);
+    await expect(page).toHaveTitle('Prysmix — sample.mp4');
+  });
+
+  test('one switch turns the other off, takes effect on what is playing, and is remembered at the next start', async ({ page }) => {
+    await openMedia(page, [fixture('video/sample.mp4')], same, 'next');
+    await viewing(page);
+    await expect(playNext(page)).toHaveAttribute('aria-checked', 'true');
+    await repeat(page).click();
+    await expect(playNext(page)).toHaveAttribute('aria-checked', 'false');
+    expect(await player(page).evaluate((el: HTMLMediaElement) => el.loop)).toBe(true);
+    await page.reload();
+    await viewing(page);
+    await expect(repeat(page)).toHaveAttribute('aria-checked', 'true');
+    expect(await player(page).evaluate((el: HTMLMediaElement) => el.loop)).toBe(true);
+  });
+
+  test('Play next goes on to the next video or song, converted ones too, past a picture, and stops after the last', async ({ page }) => {
+    await serveFileBytes(page);
+    await openMedia(page, [fixture('video/sample.avi'), fixture('images/webview/sample.png'), fixture('audio/sample.mp3')], same, 'next');
+    await expect(page).toHaveTitle('Prysmix — sample.mp3', { timeout: CONVERT_LOAD_TIMEOUT_MS });
+    await expect.poll(() => ended(page)).toBe(true);
+    await expect(page).toHaveTitle('Prysmix — sample.mp3');
+    await expect(playNext(page)).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+test.describe('level display', () => {
+  /** How many of the display's pixels have the colour a band's lit segments have. */
+  const lit = (page: Page, colour: [number, number, number]): Promise<number> => page.locator('canvas.levels').evaluate((el: HTMLCanvasElement, [r, g, b]) => {
+    const { data } = el.getContext('2d')?.getImageData(0, 0, el.width, el.height) ?? { data: [] };
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b) count += 1;
+    return count;
+  }, colour);
+  const HZ_500: [number, number, number] = [0x3f, 0xae, 0x8a];
+  const HZ_64: [number, number, number] = [0x2b, 0xbd, 0xd3];
+
+  test('a 440 Hz tone lights the 500 Hz band, which falls at the end and lights again when it is played again', async ({ page }) => {
+    await openMedia(page, [fixture('audio/sample.mp3')], (path) => path, 'stop');
+    await viewing(page);
+    await expect.poll(() => lit(page, HZ_500)).toBeGreaterThan(2000);
+    expect(await lit(page, HZ_500)).toBeGreaterThan(3 * await lit(page, HZ_64));
+    await expect.poll(() => lit(page, HZ_500), { timeout: 10_000 }).toBe(0);
+    await page.keyboard.press(' ');
+    await expect.poll(() => lit(page, HZ_500)).toBeGreaterThan(2000);
+  });
+
+  test('the card and the five tools fit the smallest window', async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 480 });
+    await openMedia(page, [fixture('audio/sample.mp3'), fixture('video/sample.mp4')]);
+    await viewing(page);
+    const [card, hud, prev] = await Promise.all(['#stage .card', '.hud', '#btn-prev'].map((what) => page.locator(what).boundingBox()));
+    if (!card || !hud || !prev) throw new Error('not on screen');
+    expect(card.y).toBeGreaterThanOrEqual(0);
+    expect(card.y + card.height).toBeLessThanOrEqual(hud.y);
+    expect(card.x).toBeGreaterThanOrEqual(prev.x + prev.width);
+    expect(hud.x).toBeGreaterThanOrEqual(0);
+    expect(hud.x + hud.width).toBeLessThanOrEqual(640);
+  });
+
+  test('it is not on a video', async ({ page }) => {
+    await openMedia(page, [fixture('video/sample.mp4')]);
+    await viewing(page);
+    await expect(page.locator('canvas.levels')).toHaveCount(0);
   });
 });
 

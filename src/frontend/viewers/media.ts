@@ -2,6 +2,7 @@ import './media.css';
 import { fileSize, mediaUrl, openFileSource, tiny } from '../../shared/bridge';
 import { baseName } from '../../shared/paths';
 import { canConvert, type ConvertedFile, openConverted } from '../media/convert';
+import { canShowLevels, showLevels } from './levels';
 import { type DemuxedSource, isDemuxed, playDemuxed } from './transport';
 import { type SnapRect, type Viewer, ViewerError, type ViewerFactory } from './types';
 
@@ -57,7 +58,7 @@ const OWN_SPACE = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
  * disk by its folder grant's URL (else tinyjs's file URL, or a copy in memory of a file that isn't
  * served there), or for a transport stream or FLV, through mpegts.js. What it can't play is converted as
  * it plays (media/convert.ts), on the same player. Video fills the viewer, keeping its proportions; audio
- * sits in a centred card under its file name.
+ * sits in a centred card under its file name, with a level display where the WebView can (levels.ts).
  */
 export const createMediaViewer: ViewerFactory = (host) => {
   const doc = host.ownerDocument;
@@ -73,6 +74,8 @@ export const createMediaViewer: ViewerFactory = (host) => {
   let copied: string | null = null;
   /** The file being played converted, if it is. */
   let converted: ConvertedFile | null = null;
+  /** Stops the level display, if there is one. */
+  let stopLevels: (() => void) | null = null;
 
   /** Space plays and pauses, wherever focus is but in another control. */
   const onKey = (e: KeyboardEvent): void => {
@@ -139,8 +142,6 @@ export const createMediaViewer: ViewerFactory = (host) => {
       video = file.kind === 'video' ? doc.createElement('video') : null;
       const el: HTMLMediaElement = video ?? doc.createElement('audio');
       el.controls = true;
-      // design/audio.html and design/video.html play on a loop.
-      el.loop = true;
       el.preload = 'auto';
       el.setAttribute('aria-label', baseName(file.path));
       if (video) {
@@ -153,9 +154,19 @@ export const createMediaViewer: ViewerFactory = (host) => {
         const title = doc.createElement('h1');
         title.textContent = baseName(file.path);
         root.append(title, el);
+        if (canShowLevels(el)) {
+          const canvas = doc.createElement('canvas');
+          canvas.className = 'levels';
+          canvas.setAttribute('role', 'img');
+          canvas.setAttribute('aria-label', 'Sound level in ten bands, from 32 Hz to 16 kHz');
+          root.className += ' with-levels';
+          title.after(canvas);
+          stopLevels = showLevels(el, canvas);
+        }
       }
       host.append(root);
       media = el;
+      el.addEventListener('ended', () => { if (el === media) viewer.onEnded?.(); });
       win?.addEventListener('keydown', onKey, true);
 
       return new Promise<void>((resolve, reject) => {
@@ -276,7 +287,13 @@ export const createMediaViewer: ViewerFactory = (host) => {
       });
     },
 
+    setRepeat: (on) => {
+      if (media) media.loop = on;
+    },
+
     dispose() {
+      stopLevels?.();
+      stopLevels = null;
       win?.removeEventListener('keydown', onKey, true);
       stopWaitingForGesture();
       if (media) {

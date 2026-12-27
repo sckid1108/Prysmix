@@ -12,4 +12,16 @@
 }
 .viewer.media-audio { display: grid; place-items: center; }
 .media-audio h1 { overflow-wrap: anywhere; }
+/* The level display needs more room: as wide as the window leaves between the chevrons, up to 680px. */
+.media-audio .with-levels {
+  --levels-width: 680px;
+  --levels-height: 306px;
+  --chevrons: 156px;
+  width: min(var(--levels-width), calc(100vw - var(--chevrons)));
+}
+.levels { display: block; width: var(--measure-100pct); height: var(--levels-height); margin-top: var(--edge); }
+@media (max-height: 640px) {
+  .media-audio .with-levels { --levels-height: 152px; padding: var(--measure-16px); }
+  .levels, .with-levels audio { margin-top: var(--measure-12px); }
+}
 .media-audio audio { display: block; width: var(--measure-100pct); margin-top: var(--edge); }

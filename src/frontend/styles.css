@@ -138,6 +138,32 @@ kbd, small { font: var(--mono); }
   font-weight: var(--semibold);
   font-size: var(--type-label);
 }
+/* Repeat and Play next, shown for a video or song. */
+.playback { display: flex; align-items: center; gap: var(--measure-2px); padding-right: var(--measure-4px); border-right: var(--measure-1px) solid var(--line); }
+.playback button { white-space: nowrap; }
+.switch {
+  position: relative;
+  width: 32px;
+  height: var(--measure-18px);
+  border: var(--measure-1px) solid var(--muted);
+  border-radius: var(--pill-radius);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: var(--measure-3px);
+  left: var(--measure-3px);
+  width: var(--measure-10px);
+  height: var(--measure-10px);
+  border-radius: var(--round);
+  background: var(--muted);
+}
+[aria-checked="true"] .switch { background: var(--accent); border-color: var(--accent); }
+[aria-checked="true"] .switch::after { left: auto; right: var(--measure-3px); background: var(--on-accent); }
+/* All five fit the smallest window, 640px wide. */
+@media (max-width: 700px) {
+  .playback:not([hidden]) button, .playback:not([hidden]) ~ button { padding-inline: var(--measure-8px); }
+}
 /* A viewer's own toolbar, top right: the 2D CAD tools and the PDF tools (design/cad-light.html, pdf.html). */
 .cad-tools {
   position: absolute;

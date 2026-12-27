@@ -30,6 +30,14 @@
     </button>
 
     <div class="glass hud" role="group" aria-label="Viewer tools">
+      <div id="playback" class="playback" hidden>
+        <button id="btn-repeat" type="button" role="switch" aria-checked="false" title="Play this file again each time it ends">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" /></svg>Repeat<span class="switch" aria-hidden="true"></span>
+        </button>
+        <button id="btn-play-next" type="button" role="switch" aria-checked="false" title="When this file ends, play the next video or song in its folder">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l9 7-9 7zM18 5v14" /></svg>Play next<span class="switch" aria-hidden="true"></span>
+        </button>
+      </div>
       <button id="btn-snip" type="button" title="Open a file to snip a region" aria-label="Snip" disabled>
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="m8 8 12 12M8 16 20 4" /></svg>Snip
       </button>
@@ -47,7 +55,7 @@
       <div class="brand">
         <img src="./assets/Icon.jpg" alt="" />
         <div>
-          <small class="eyebrow">VERSION 1.9.0</small>
+          <small class="eyebrow">VERSION 1.10.0</small>
           <h1 id="about-name">Prysmix</h1>
           <p>Built by Tenuvah Designs</p>
         </div>

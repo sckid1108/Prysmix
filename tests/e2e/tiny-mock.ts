@@ -54,6 +54,8 @@ export interface TinyCalls {
 
 export interface TinyMockOptions {
   recentFiles?: unknown;
+  /** The stored choice of Repeat or Play next, where there is one. */
+  atEnd?: 'stop' | 'repeat' | 'next';
   launchFiles?: string[];
   /**
    * What `listSiblingFiles` returns: one list for any path, or a list per folder
@@ -118,6 +120,7 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
     const kept = sessionStorage.getItem(storeKey);
     const store = new Map<string, unknown>(kept === null ? [] : (JSON.parse(kept) as [string, unknown][]));
     if (kept === null && 'recentFiles' in opts) store.set('recentFiles', opts.recentFiles);
+    if (kept === null && opts.atEnd) store.set('atEnd', opts.atEnd);
     if (kept === null && opts.windowCentred) store.set('windowCentred', true);
 
     const pathOf = (args: unknown): string => (args as { path: string }).path;

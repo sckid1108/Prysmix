@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type Page } from '@playwright/test';
 import { encodeBase64 } from '../../src/shared/bytes';
-import { installTinyMock, openApp } from './tiny-mock';
+import { installTinyMock, openApp, type TinyMockOptions } from './tiny-mock';
 
 /** A file in tests/fixtures, as a full path on this computer. */
 export const fixture = (name: string): string => resolve('tests/fixtures', name);
@@ -104,11 +104,14 @@ export async function serveFileBytes(page: Page, onDisk: (path: string) => strin
 
 /**
  * Opens `paths[0]` as a launch file, with `paths` as its folder. Returns the file URLs the page loads,
- * each served from `onDisk` of its path (the file itself, unless given).
+ * each served from `onDisk` of its path (the file itself, unless given). Repeat is on unless `atEnd` says
+ * otherwise: the fixtures last 2 seconds, so a test that finds one playing would else race its end.
  */
-export async function openMedia(page: Page, paths: string[], onDisk: (path: string) => string = (path) => path): Promise<string[]> {
+export async function openMedia(
+  page: Page, paths: string[], onDisk: (path: string) => string = (path) => path, atEnd: TinyMockOptions['atEnd'] = 'repeat',
+): Promise<string[]> {
   const asked = await serveFileUrls(page, onDisk);
-  await installTinyMock(page, { launchFiles: [paths[0] ?? ''], siblings: paths });
+  await installTinyMock(page, { launchFiles: [paths[0] ?? ''], siblings: paths, atEnd });
   await openApp(page);
   return asked;
 }

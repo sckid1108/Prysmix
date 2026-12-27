@@ -83,6 +83,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 | 1.7.0 | Comics and e-books, more image, RAW and text formats, camera RAWs shown from their own previews, ImageMagick in a background worker, tinyjs v0.83.3 |
 | 1.8.0 | Films and sounds the WebView can't play, converted as they play by FFmpeg WASM; no blank picture where only a video's sound can be played |
 | 1.9.0 | Word, Rich Text and OpenDocument text, spreadsheets, presentations, and more video and sound types |
+| 1.10.0 | Repeat and Play next for video and audio, and a live level display for songs on Windows |
 
 ## Building
 

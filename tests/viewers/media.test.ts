@@ -154,13 +154,32 @@ describe('media viewer', () => {
     expect(fileURL).toHaveBeenCalledExactlyOnceWith(VIDEO.path);
     expect(video.src).toBe('app://localhost/__tiny/file/C%3A%5CClips%5Ctake%20%231.mp4');
     expect(video.controls).toBe(true);
-    expect(video.loop).toBe(true);
+    expect(video.loop).toBe(false);
     expect(host.children).toEqual([video]);
     expect(host.classes).toEqual(new Set(['media-video']));
     expect(doc.log).toContain('play');
     video.fire('loadeddata');
     await expect(loading).resolves.toBeUndefined();
     expect(video.muted).toBe(false);
+  });
+
+  it('repeats only while told to, and says when it has played to its end, until disposed', async () => {
+    const { doc, viewer } = setUp();
+    const loading = viewer.load(AUDIO, new AbortController().signal);
+    const audio = doc.player;
+    audio.fire('loadeddata');
+    await loading;
+    viewer.setRepeat?.(true);
+    expect(audio.loop).toBe(true);
+    viewer.setRepeat?.(false);
+    expect(audio.loop).toBe(false);
+    const ended = vi.fn();
+    viewer.onEnded = ended;
+    audio.fire('ended');
+    expect(ended).toHaveBeenCalledOnce();
+    viewer.dispose();
+    audio.fire('ended');
+    expect(ended).toHaveBeenCalledOnce();
   });
 
   it('shows audio in a card under its file name, and has nothing to snip', async () => {

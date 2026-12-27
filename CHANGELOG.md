@@ -9,10 +9,20 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-27
+
+### Added
+
+- **Repeat** and **Play next**, two switches in the toolbar while a video or song is open. Repeat plays the file again each
+  time it ends. Play next goes on to the next video or song in the folder, past any other files, and stops after the last
+  one. Turning one on turns the other off. Both start off, and Prysmix remembers your choice.
+- On Windows, a song shows how loud it is in ten bands, from 32 Hz to 16 kHz, as it plays. The sound itself isn't changed.
+
 ### Changed
 
+- A video or song now stops at its end. Before, each one always played again; turn on Repeat for that.
 - For developers: the unit tests take about a quarter of the time they did (81 s to 21 s on the
-  development PC). The app itself is unchanged.
+  development PC).
 
 ## [1.9.0] - 2026-12-26
 
@@ -271,7 +281,8 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.10.0
 [1.9.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.9.0
 [1.8.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.8.0
 [1.7.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.7.0

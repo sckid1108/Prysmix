@@ -7,6 +7,7 @@ import { folderChange } from './folder-change';
 import { OPEN_MENU_KEY, shellAction } from './help/keys';
 import { renderKeyGroups } from './help/keys-list';
 import { Popup } from './help/popup';
+import { type AtEnd, nextMedia, normalizeAtEnd } from './playback';
 import { Snip } from './snip';
 import { ViewerHost } from './viewers/host';
 import { viewerFor } from './viewers/registry';
@@ -29,8 +30,8 @@ interface ShellState {
   /**
    * Counts the user's own open requests (a drop, Open, Open Recent, a launch file, a
    * step), from when each is made, so one overtaken while it waits for the backend opens
-   * nothing. A file the folder watch opens by itself doesn't count: it must never overtake
-   * the user's request.
+   * nothing. A file the folder watch or Play next opens by itself doesn't count: it must never
+   * overtake the user's request.
    */
   request: number;
   /**
@@ -40,6 +41,8 @@ interface ShellState {
   awaiting: number | null;
   /** The shown file went from its folder and the viewer was cleared: if it comes back, it's opened again. */
   missing: boolean;
+  /** What a video or song does when it ends, as the user last chose: the HUD's Repeat and Play next. */
+  atEnd: AtEnd;
 }
 
 const state: ShellState = {
@@ -50,6 +53,7 @@ const state: ShellState = {
   request: 0,
   awaiting: null,
   missing: false,
+  atEnd: 'stop',
 };
 
 function byId<T extends HTMLElement>(id: string, type: new () => T): T {
@@ -68,6 +72,9 @@ const errorFile = byId('error-file', HTMLElement);
 const errorReason = byId('error-reason', HTMLParagraphElement);
 const btnPrev = byId('btn-prev', HTMLButtonElement);
 const btnNext = byId('btn-next', HTMLButtonElement);
+const playback = byId('playback', HTMLDivElement);
+const btnRepeat = byId('btn-repeat', HTMLButtonElement);
+const btnPlayNext = byId('btn-play-next', HTMLButtonElement);
 const btnSnip = byId('btn-snip', HTMLButtonElement);
 const btnEdit = byId('btn-edit', HTMLButtonElement);
 const btnSupport = byId('btn-support', HTMLButtonElement);
@@ -134,6 +141,7 @@ function showState(name: ViewportState): void {
 function showError(path: string, cause: ErrorCause): void {
   errorFile.textContent = baseName(path);
   errorReason.textContent = CARD_SENTENCES[cause];
+  playback.hidden = true;
   showState('error');
 }
 
@@ -239,6 +247,34 @@ function step(delta: number): void {
   if (next !== undefined) void openFile(next, false);
 }
 
+// --- Repeat and Play next ---
+/** Uses `atEnd` from now on, for the file playing too, and shows it on the two switches. */
+function applyAtEnd(atEnd: AtEnd): void {
+  state.atEnd = atEnd;
+  btnRepeat.setAttribute('aria-checked', String(atEnd === 'repeat'));
+  btnPlayNext.setAttribute('aria-checked', String(atEnd === 'next'));
+  host.viewer?.setRepeat?.(atEnd === 'repeat');
+}
+
+/** The saves of the choice in flight, one after another, so the store ends with the newest. */
+let savingAtEnd: Promise<void> = Promise.resolve();
+
+/** Turns one of the switches on, which turns the other off, or off if it was on, and stores that. */
+function toggleAtEnd(which: 'repeat' | 'next'): void {
+  const atEnd = state.atEnd === which ? 'stop' : which;
+  applyAtEnd(atEnd);
+  savingAtEnd = savingAtEnd.then(async () => {
+    if (await tiny().store.set('atEnd', atEnd) === false) throw new Error('tinyjs could not write the store');
+  }).catch((err: unknown) => { log('Saving Repeat and Play next', err); });
+}
+
+/** The shown video or song has ended. Like the folder watch, what this opens never overtakes a request of the user's. */
+function onEnded(): void {
+  if (state.atEnd !== 'next' || !state.currentPath || state.awaiting === state.request) return;
+  const next = nextMedia(stepRing(), state.currentPath);
+  if (next !== null) void openFile(next, false, false, true);
+}
+
 async function listSiblings(path: string): Promise<void> {
   const listing = ++state.listing;
   let siblings: string[] = [];
@@ -304,10 +340,11 @@ async function fileStatus(path: string): Promise<FileStatus> {
  * Shows a file. `fromOutside` is true for every way in but stepping: then the
  * file's folder is listed afresh for the chevrons. `checkExists` (Open Recent)
  * checks the file is still there and readable first; otherwise the viewer
- * reports a missing or unreadable file itself.
+ * reports a missing or unreadable file itself. `byItself` is true for a file the user
+ * didn't ask for: one the folder watch or Play next opens.
  */
-async function openFile(path: string, fromOutside: boolean, checkExists = false, byWatch = false): Promise<void> {
-  if (!byWatch) state.request += 1;
+async function openFile(path: string, fromOutside: boolean, checkExists = false, byItself = false): Promise<void> {
+  if (!byItself) state.request += 1;
   state.currentPath = path;
   state.missing = false;
   setTitle(path);
@@ -329,6 +366,10 @@ async function openFile(path: string, fromOutside: boolean, checkExists = false,
   if (outcome.status === 'overtaken') return;
   if (outcome.status === 'shown') {
     hud?.prepend(...(outcome.viewer.hudControls ?? []));
+    // Left as they are until now, so they don't flicker from one song to the next.
+    playback.hidden = !outcome.viewer.setRepeat;
+    outcome.viewer.setRepeat?.(state.atEnd === 'repeat');
+    outcome.viewer.onEnded = onEnded;
     showState('viewer');
     void tiny().api.call('noteShown', { path }).catch(() => undefined);
     await addRecent(path);
@@ -522,6 +563,8 @@ tiny().menu.on((id) => { void onMenu(id); });
 // --- Controls ---
 btnPrev.addEventListener('click', () => { step(-1); });
 btnNext.addEventListener('click', () => { step(1); });
+btnRepeat.addEventListener('click', () => { toggleAtEnd('repeat'); });
+btnPlayNext.addEventListener('click', () => { toggleAtEnd('next'); });
 btnSnip.addEventListener('click', () => { snip.start(); });
 btnEdit.addEventListener('click', () => {
   if (state.currentPath) openExternally(state.currentPath);
@@ -595,6 +638,11 @@ async function boot(): Promise<void> {
     if (saved === null) await tiny().store.set('recentFiles', []);
   } catch (err) {
     log('Reading recent files', err);
+  }
+  try {
+    applyAtEnd(normalizeAtEnd(await tiny().store.get('atEnd')));
+  } catch (err) {
+    log('Reading Repeat and Play next', err);
   }
   rebuildMenus();
   booted = true;

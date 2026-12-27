@@ -47,6 +47,8 @@ They play through the WebView's own `<video>` and `<audio>` player, so what actu
 - `Space` plays and pauses. Leaving the file (stepping, opening another, dropping one) stops playback and releases the file.
 - Video fills the window, keeping its proportions, with the canvas colour around it.
 - Audio shows a centred card with the file name and the player, as the design reference shows.
+- At its end a file stops, unless one of the HUD's two switches is on, which are shown only for video and audio: **Repeat** plays it again, and **Play next** opens the next video or audio file in the folder's order, past other files, and stops after the last. Turning one on turns the other off. Both start off, and the choice is remembered.
+- Where the WebView has `captureStream` (WebView2), the audio card shows the sound's level in ten octave bands, 32 Hz to 16 kHz, from 0 to -60 dB of a full-scale sine, with a peak mark. It listens to a copy: the player's own sound never goes through Web Audio.
 
 ## Snip
 

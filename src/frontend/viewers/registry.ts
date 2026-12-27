@@ -19,18 +19,21 @@ function delegatingViewer(
 ): ViewerFactory {
   return (host) => {
     let viewer: Viewer | null = null;
-    return {
+    const outer: Viewer = {
       async load(file, signal, progress) {
         const chosen = await choose(file, signal);
         signal.throwIfAborted();
         viewer = chosen.factory(host);
+        viewer.onEnded = () => { outer.onEnded?.(); };
         await viewer.load(chosen.file, signal, progress);
       },
       dispose: () => { viewer?.dispose(); },
       fit: () => { viewer?.fit?.(); },
       snapshot: (rect) => viewer?.snapshot(rect) ?? Promise.resolve(null),
       get noSnip() { return viewer?.noSnip; },
+      get setRepeat() { return viewer?.setRepeat; },
     };
+    return outer;
   };
 }
 

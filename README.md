@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.9.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), office files (Word, Excel, PowerPoint, OpenDocument, and Rich Text), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.10.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), office files (Word, Excel, PowerPoint, OpenDocument, and Rich Text), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -22,7 +22,7 @@ All supported file types count when stepping through a folder in natural order (
 | **Images (native)** | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, `.gif`, `.apng`, `.webp`, `.svg`, `.svgz`, `.bmp`, `.ico`, `.avif` | Fitted on open, zoom 5%–3200%, pan, EXIF orientation honoured, checkerboard transparency, animated GIF/APNG/WebP playback. |
 | **Images (ImageMagick WASM)** | `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, `.pnm`, `.pam`, `.pfm`, `.cur`, `.mng`, `.jng`, `.pct`, `.pict`, `.pcd`, `.sgi`, `.ras`, `.xbm`, `.xpm`, `.wbmp`, `.dpx`, `.cin`, and camera RAWs (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`, `.crw`, `.nrw`, `.srw`, `.rwl`, `.srf`, `.erf`, `.3fr`, `.fff`, `.iiq`, `.kdc`, `.mef`, `.mos`, `.mrw`, `.x3f`) | Multi-page TIFF and layered PSD show the first page or flattened image; camera RAWs show the camera's own preview at once where it is large enough, and are developed otherwise; RAWs and rarer formats are best effort. Decoded in a background worker. Up to 16,384 px per side / 256 MP. |
 | **Video** | `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg`, `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx` | What the system WebView can play (such as H.264, VP9 or AV1 in `.mp4`, `.webm` or `.mkv`) streams straight from disk; `.ts`, `.mts`, `.m2ts`, and `.flv` with H.264 (up to 200 MB) are repackaged in memory with `mpegts.js`. Anything else, such as most `.avi`, `.wmv`, `.mpg`, `.ogv` and old `.flv` files (Xvid, DivX, WMV, MPEG-1/2, Theora, Motion JPEG, ProRes and more), is converted as it plays by a bundled FFmpeg WASM: nothing to install, nothing fetched, nothing written to disk. |
-| **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`, `.wma` | Streamed from disk in a centred player card with native playback controls; what the WebView can't play, such as `.aiff`, is converted as it plays. |
+| **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`, `.wma` | Streamed from disk in a centred player card with native playback controls and, on Windows, a live level display in ten bands; what the WebView can't play, such as `.aiff`, is converted as it plays. |
 | **2D CAD** | `.dxf`, `.dwg` | Parsed via LibreDWG WASM; flat top-down view, X/Y coordinate and zoom readout, dark/light sheet toggle, and per-layer visibility drawer (`All` / `None`). |
 | **3D Models** | `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.3mf`, `.dae`, `.3ds`, `.usdz` *(best effort)* | Studio lighting, bundled Draco / meshoptimizer / Basis KTX2 decoders, looping animations, local in-folder textures and `.mtl`/`.bin` sidecars only. Up to 200 MB. |
 | **Gaussian Splats** | `.splat`, `.ksplat`, `.spz`, splat `.ply` | Rendered inside the same 3D viewport with full orbit, pan, zoom, background, and grid controls. |
@@ -101,6 +101,7 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 - **1.7.0** — Comics (`.cbz`, `.cbr`, `.cb7`, `.cbt`) and e-books (`.epub`, `.mobi`, `.azw`, `.azw3`, `.fb2`, `.fbz`); 30 more image and camera RAW types, and more text and code types. Camera RAWs now show properly: many showed a tiny thumbnail or failed before. ImageMagick runs in the background, and its pictures show several times faster. tinyjs v0.83.3.
 - **1.8.0** — Films and sounds the WebView can't play, such as `.avi`, `.wmv` and `.mpg`, play too, converted as they play by a bundled FFmpeg WASM. A video whose picture couldn't be played no longer shows a blank picture with sound.
 - **1.9.0** — Office files: Word (`.docx`, `.docm`, `.dotx`, `.dotm`), Rich Text (`.rtf`), OpenDocument text (`.odt`), spreadsheets (`.xlsx`, `.xls`, `.ods`) and presentations (`.pptx`), all read-only and offline. DVD, phone and older Windows Media files too: `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx` and `.wma`. Seeking in `.mpg` and large `.ts` videos lands on the right picture, a TIFF with damaged camera details opens, and much more (see `CHANGELOG.md`).
+- **1.10.0** — Repeat and Play next switches for video and audio, which are remembered; a file now stops at its end unless Repeat is on. On Windows, songs show a live level display in ten bands.
 
 ---
 
@@ -108,14 +109,14 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 
 ### Prebuilt download
 
-Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.9.0 has one self-contained zip for each system, plus the complete GPLv3 source:
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.10.0 has one self-contained zip for each system, plus the complete GPLv3 source:
 
 | Download | For |
 | :--- | :--- |
-| `Prysmix-1.9.0-windows-x64.zip` | Windows 11 (x64) |
-| `Prysmix-1.9.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
-| `Prysmix-1.9.0-macos-arm64.zip` | macOS on Apple silicon |
-| `Prysmix-1.9.0-source.zip` | The source code |
+| `Prysmix-1.10.0-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.10.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.10.0-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.10.0-source.zip` | The source code |
 
 > The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
 
@@ -169,6 +170,10 @@ Press `F1` (or open **Help → Keys**) inside Prysmix to view this reference at 
 | Control | Action |
 | :--- | :--- |
 | `Space` | Play or pause |
+| **Repeat** | Play the file again each time it ends |
+| **Play next** | When the file ends, play the next video or song in its folder, stopping after the last |
+
+Repeat and Play next are switches in the toolbar. Both start off, only one can be on, and Prysmix remembers the choice.
 
 ### 2D CAD drawings (`.dxf`, `.dwg`)
 

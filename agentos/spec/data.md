@@ -30,6 +30,7 @@ verified:
 | What | Where | For how long |
 |:--|:--|:--|
 | `recentFiles`: up to 10 paths, newest first, no repeats | tinyjs store, in Prysmix's data folder (see below) | Until Clear Recent, or a path is found missing |
+| `atEnd`: `stop`, `repeat` or `next`, what a video or song does when it ends | tinyjs store | For good |
 | `windowCentred`: whether the first-run centring happened | tinyjs store | For good |
 | The window's last size and position | tinyjs (`rememberWindows`) | For good |
 | Open with entries (written by tinyjs on start, except in a portable copy) | `HKEY_CURRENT_USER\Software\Classes` (Windows) or `~/.local/share/applications` (Linux) | Until the user removes them after uninstalling Prysmix (see README.txt) |

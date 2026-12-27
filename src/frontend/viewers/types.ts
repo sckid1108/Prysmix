@@ -78,6 +78,10 @@ export interface Viewer {
   readonly noSnip?: string;
   /** The viewer's own HUD controls, if it has any. */
   readonly hudControls?: readonly HTMLElement[];
+  /** Set on a viewer with a player: plays the video or song again each time it ends, or once. */
+  readonly setRepeat?: ((on: boolean) => void) | undefined;
+  /** Set by the shell: a video or song played to its end, and isn't repeating. */
+  onEnded?: () => void;
 }
 
 /** Makes a viewer that draws into `host`. */

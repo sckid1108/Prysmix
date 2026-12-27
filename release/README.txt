@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
 songs, all in one simple window.
-Built by Tenuvah Designs. Version 1.9.0.
+Built by Tenuvah Designs. Version 1.10.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.9.0-windows-x64.zip
-- Linux:   Prysmix-1.9.0-linux-x64.zip
-- Mac:     Prysmix-1.9.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.10.0-windows-x64.zip
+- Linux:   Prysmix-1.10.0-linux-x64.zip
+- Mac:     Prysmix-1.10.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -210,10 +210,14 @@ Other keys:
   F1      show the Keys list
   Esc     cancel a Snip, or close the About, Keys or Make Default box
 
+Repeat and Play next, beside Snip, choose what happens when a video or song ends.
+Both start off. Prysmix remembers which one you turned on.
+
 
 5. SNIP, EDIT AND SUPPORT
 -------------------------
-The bar at the bottom of the window has three buttons.
+The bar at the bottom of the window has three buttons, and two
+switches while a video or song is open (see Repeat and Play next, above).
 
 Snip (or press S)
   Drag a box over part of what you see. When you let go, that part is copied.
@@ -315,6 +319,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.9.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.10.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.
