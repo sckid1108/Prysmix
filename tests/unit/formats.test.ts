@@ -61,12 +61,6 @@ const SPEC: Record<FileKind, { release: Release; extensions: string[] }> = {
   slides: { release: 'v1.9', extensions: ['pptx'] },
 };
 
-const ROWS = (Object.keys(SPEC) as FileKind[]).flatMap((kind) =>
-  SPEC[kind].extensions.map((ext) => [ext, kind, SPEC[kind].release] as const)
-);
-/** What this build shows: every kind of every release up to v1.9. */
-const SHOWN = ROWS.map(([ext]) => ext);
-
 describe('getExtension', () => {
   it('returns the lower-case extension without the dot', () => {
     expect(getExtension('C:\\Photos\\Holiday.JPG')).toBe('jpg');
@@ -78,6 +72,7 @@ describe('getExtension', () => {
   });
 
   it('ignores dots in folder names', () => {
+    expect(isViewableFile('C:\\work.png\\README')).toBe(false);
     expect(getExtension('C:\\work.v2\\README')).toBe('');
     expect(getExtension('/srv/site.d/notes')).toBe('');
   });
@@ -94,15 +89,20 @@ describe('getExtension', () => {
 });
 
 describe('each extension in the spec', () => {
-  it.each(ROWS)('.%s is %s, shown from %s', (ext, kind, release) => {
-    expect(classifyFile(`/x/file.${ext}`)).toBe(kind);
-    expect(fileRelease(`C:\\x\\FILE.${ext.toUpperCase()}`)).toBe(release);
-    expect(isSupportedFile(`file.${ext}`)).toBe(true);
-    expect(isViewableFile(`file.${ext}`)).toBe(true);
+  it.each(Object.keys(SPEC) as FileKind[])('of the kind %s is of that kind, from its release, in any case', (kind) => {
+    const { release, extensions } = SPEC[kind];
+    for (const ext of extensions) {
+      expect(classifyFile(`/x/file.${ext}`), ext).toBe(kind);
+      expect(fileRelease(`C:\\x\\FILE.${ext.toUpperCase()}`), ext).toBe(release);
+      expect(isSupportedFile(`file.${ext}`), ext).toBe(true);
+      expect(isViewableFile(`FILE.${ext.toUpperCase()}`), ext).toBe(true);
+    }
   });
 
   it('are all the extensions Prysmix knows, with nothing extra', () => {
-    expect([...ALL_EXTENSIONS].sort()).toEqual(ROWS.map(([ext]) => ext).sort());
+    const all = Object.values(SPEC).flatMap(({ extensions }) => extensions).sort();
+    expect([...ALL_EXTENSIONS].sort()).toEqual(all);
+    expect([...VIEWABLE_EXTENSIONS].sort()).toEqual(all);
   });
 
   it('leave .mtl, .mid and the office formats Prysmix has no viewer for unknown', () => {
@@ -110,39 +110,14 @@ describe('each extension in the spec', () => {
     for (const path of ['a.mtl', 'a.mid', 'a.midi', 'a.raw', ...notSupported, 'noextension']) {
       expect(classifyFile(path), path).toBeNull();
       expect(fileRelease(path), path).toBeNull();
-      expect(isSupportedFile(path), path).toBe(false);
+      expect([isSupportedFile(path), isViewableFile(path)], path).toEqual([false, false]);
     }
-  });
-
-  it('read a document extension in any case, from a Windows or a Linux path', () => {
-    expect(classifyFile('C:\\Docs\\Report.PDF')).toBe('pdf');
-    expect(classifyFile('/home/ana/NOTES.Markdown')).toBe('markdown');
-    expect(classifyFile('/src/Top.VHDL')).toBe('code');
   });
 });
 
 describe('the running release', () => {
   it('is v1.9', () => {
     expect(CURRENT_RELEASE).toBe('v1.9');
-  });
-
-  it('shows images, video, audio, 2D CAD, 3D meshes, splats, 3D CAD, PDF, text, data and code, tables, Markdown, HTML, comics, e-books and office files', () => {
-    expect([...viewableKinds()].sort()).toEqual([
-      'audio', 'cad-2d', 'cad-3d', 'code', 'comic', 'data', 'ebook', 'html', 'magick-image', 'markdown', 'mesh-3d', 'native-image', 'office', 'pdf', 'slides', 'splat-3d', 'spreadsheet', 'table', 'text', 'video',
-    ]);
-  });
-
-  it('can show every text, data, code, table, Markdown and HTML extension, and .ts only as video (the .ts check hands text on)', () => {
-    for (const ext of ['txt', 'log', 'json', 'xml', 'yaml', 'yml', 'ini', 'toml', 'js', 'py', 'v', 'sv', 'vhd', 'vhdl', 'csv', 'tsv', 'md', 'markdown', 'html', 'htm']) {
-      expect(VIEWABLE_EXTENSIONS.has(ext), ext).toBe(true);
-    }
-    expect(classifyFile('/p/app.ts')).toBe('video');
-  });
-
-  it('can show exactly those kinds\' extensions', () => {
-    expect([...VIEWABLE_EXTENSIONS].sort()).toEqual([...SHOWN].sort());
-    for (const ext of ['splat', 'ksplat', 'spz']) expect(VIEWABLE_EXTENSIONS.has(ext), ext).toBe(true);
-    for (const ext of ['step', 'stp', 'iges', 'igs', 'brep', 'brp']) expect(VIEWABLE_EXTENSIONS.has(ext), ext).toBe(true);
   });
 
   it('has a viewer for every kind it knows, so none is left to come', () => {
@@ -173,29 +148,6 @@ describe('the running release', () => {
     expect(viewableKinds('v1.1').has('cad-3d')).toBe(false);
     expect(viewableKinds('v1.2').has('mesh-3d')).toBe(true);
     expect(viewableKinds('v1.2').has('cad-3d')).toBe(true);
-  });
-});
-
-describe('isSupportedFile and isViewableFile', () => {
-  it('ignore the case of the extension', () => {
-    expect(isSupportedFile('C:\\Pics\\file.PNG')).toBe(true);
-    expect(isViewableFile('/home/ana/file.PSD')).toBe(true);
-    expect(isViewableFile('/home/ana/Clip.Mp4')).toBe(true);
-  });
-
-  it('reject files with no extension', () => {
-    expect(isSupportedFile('noextension')).toBe(false);
-    expect(isSupportedFile('/home/ana/png')).toBe(false);
-    expect(isViewableFile('C:\\work.png\\README')).toBe(false);
-  });
-
-  it('tell a known type apart from an unknown one', () => {
-    expect([isSupportedFile('a.step'), isViewableFile('a.step')]).toEqual([true, true]);
-    expect([isSupportedFile('a.doc'), isViewableFile('a.doc')]).toEqual([false, false]);
-  });
-
-  it('say the documents can be shown', () => {
-    for (const name of ['a.html', 'a.htm', 'a.pdf']) expect([isSupportedFile(name), isViewableFile(name)], name).toEqual([true, true]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { MAX_SVG_BYTES, unzipSvg } from '../../src/frontend/viewers/image';
+import { unzipSvg } from '../../src/frontend/viewers/image';
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>';
 
@@ -15,8 +15,15 @@ describe('unzipSvg', () => {
     expect(await (await unzipSvg(new TextEncoder().encode(SVG))).text()).toBe(SVG);
   });
 
-  it('gives a broken one the damaged card, and one that unpacks past the limit the too-large card', async () => {
+  it('gives a broken one the damaged card', async () => {
     await expect(unzipSvg(new Uint8Array(gzipSync(SVG)).slice(0, 30))).rejects.toMatchObject({ reason: 'damaged' });
-    await expect(unzipSvg(new Uint8Array(gzipSync(Buffer.alloc(MAX_SVG_BYTES + 1, 32))))).rejects.toMatchObject({ reason: 'too-large' });
+  });
+
+  it('gives one that unpacks past the limit the too-large card, and shows one of exactly the limit', async () => {
+    // More than one chunk of what the stream gives, so that it is the total that is counted.
+    const limit = 200_000;
+    const zipped = (size: number): Uint8Array => new Uint8Array(gzipSync(Buffer.alloc(size, 32)));
+    expect((await unzipSvg(zipped(limit), limit)).size).toBe(limit);
+    await expect(unzipSvg(zipped(limit + 1), limit)).rejects.toMatchObject({ reason: 'too-large' });
   });
 });

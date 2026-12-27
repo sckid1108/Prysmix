@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, type Stats, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error: plain Node scripts with no type declarations
 import { archiveSource, main, patchedRuntimeProblem, plan, platformOf, requiredBuildFiles, sourceZipName, zipName } from '../../scripts/package/index.js';
 // @ts-expect-error: plain Node scripts with no type declarations
@@ -236,23 +236,39 @@ describe('the release zip contents', () => {
     expect(listed).not.toContain('Prysmix/prysmix');
   });
 
-  /** A fake base that is a git repo with package.json, tinyjs.json and src/app.ts committed; dist/ is not. */
-  function fakeRepo(version: string): string {
+  const inRepo = (base: string) => (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
+  const COMMITTED = {
+    'package.json': JSON.stringify({ version: '2.3.4' }),
+    'tinyjs.json': JSON.stringify({ name: 'prysmix', version: '2.3.4' }),
+    'src/app.ts': 'committed',
+    'src/notes.md': 'Ask planted.owner@example.invalid.\n',
+  };
+
+  /** A fake base with COMMITTED in it. */
+  function fakeProject(): string {
     const base = join(fake('windows').build, '..');
-    writeFileSync(join(base, 'package.json'), JSON.stringify({ version }));
-    writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version }));
     mkdirSync(join(base, 'src'));
-    writeFileSync(join(base, 'src', 'app.ts'), 'committed');
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
-    git('init', '-q');
-    // A throwaway repo: keep it independent of the user's git config.
-    for (const [key, value] of Object.entries({ 'user.name': 'Test', 'user.email': 'test@example.invalid', 'commit.gpgsign': 'false', 'core.autocrlf': 'false' })) {
-      git('config', key, value);
-    }
-    git('add', 'package.json', 'tinyjs.json', 'src/app.ts');
-    git('commit', '-q', '-m', 'fixture');
+    for (const [path, data] of Object.entries(COMMITTED)) writeFileSync(join(base, path), data);
     return base;
   }
+
+  let repo = '';
+  /** The same, as a git repo with those files committed; dist/ is not. git makes the repo once, and each test has a copy. */
+  function fakeRepo(): string {
+    const base = fakeProject();
+    if (!repo) {
+      const git = inRepo(base);
+      git('init', '-q');
+      // A throwaway repo: keep it independent of the user's git config.
+      appendFileSync(join(base, '.git', 'config'), '[user]\n\tname = Test\n\temail = planted.owner@example.invalid\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n');
+      git('add', ...Object.keys(COMMITTED));
+      git('commit', '-q', '-m', 'fixture');
+      repo = mkdtempSync(join(tmpdir(), 'prysmix-package-repo-'));
+      cpSync(join(base, '.git'), repo, { recursive: true });
+    } else cpSync(repo, join(base, '.git'), { recursive: true });
+    return base;
+  }
+  afterAll(() => { if (repo) rmSync(repo, { recursive: true, force: true }); });
 
   /**
    * Per-test timeout for the tests that spawn real git processes (init, config, commit, status, archive).
@@ -261,8 +277,8 @@ describe('the release zip contents', () => {
    */
   const GIT_TEST_TIMEOUT_MS = 20_000;
 
-  it('writes release-out/Prysmix-<version>-<os>-x64.zip and the source zip from the export of HEAD', () => {
-    const base = fakeRepo('2.3.4');
+  it('writes release-out/Prysmix-<version>-<os>-x64.zip and the source zip from the export of HEAD, scrubbed', () => {
+    const base = fakeRepo();
     // Uncommitted edits and untracked files must not reach the source zip.
     writeFileSync(join(base, 'src', 'app.ts'), 'edited after the commit, so longer');
     writeFileSync(join(base, 'src', 'untracked.ts'), 'untracked');
@@ -282,9 +298,13 @@ describe('the release zip contents', () => {
       'Prysmix-2.3.4-source/package.json',
       'Prysmix-2.3.4-source/src/',
       'Prysmix-2.3.4-source/src/app.ts',
+      'Prysmix-2.3.4-source/src/notes.md',
       'Prysmix-2.3.4-source/tinyjs.json',
     ]);
-    expect(source.find((e) => e.name.endsWith('src/app.ts'))?.size).toBe('committed'.length);
+    const zipped = readFileSync(sourcePath);
+    expect(unzipFile(zipped, 'Prysmix-2.3.4-source/src/app.ts')).toBe('committed');
+    // The email of the history is taken out.
+    expect(unzipFile(zipped, 'Prysmix-2.3.4-source/src/notes.md')).toBe('Ask owner.\n');
     expect(lines.join('\n')).toContain('Prysmix-2.3.4-source.zip');
   }, GIT_TEST_TIMEOUT_MS);
 
@@ -306,23 +326,9 @@ describe('the release zip contents', () => {
   /** Made up, as the machine the source zip is built on would be: none of it is anyone's. */
   const machine = { homedir: '/home/planteduser', username: 'planteduser' };
 
-  it('scrubs the source zip: an email from the history, and a profile path, under Prysmix-<version>-source/', () => {
-    const base = fakeRepo('1.0.0');
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
-    git('config', 'user.email', 'planted.owner@example.invalid');
-    writeFileSync(join(base, 'src', 'notes.md'), 'Ask planted.owner@example.invalid; logs in /home/planteduser/logs.\n');
-    git('add', 'src/notes.md');
-    git('commit', '-q', '-m', 'notes');
-    const file = join(base, 'source.zip');
-    archive(base, file, '1.0.0', machine);
-    const zipped = readFileSync(file);
-    expect(unzipFile(zipped, 'Prysmix-1.0.0-source/src/notes.md')).toBe('Ask owner; logs in ~/logs.\n');
-    expect(unzipFile(zipped, 'Prysmix-1.0.0-source/src/app.ts')).toBe('committed');
-  }, GIT_TEST_TIMEOUT_MS);
-
   it('writes no source zip, and fails, when a detail is left in the export', () => {
-    const base = fakeRepo('1.0.0');
-    const git = (...args: string[]) => execFileSync('git', args, { cwd: base, stdio: 'pipe' });
+    const base = fakeRepo();
+    const git = inRepo(base);
     // A binary file (it holds a NUL) is never rewritten, so the path in it stays.
     writeFileSync(join(base, 'src', 'data.bin'), Buffer.concat([Buffer.from([0]), Buffer.from('/home/planteduser/x')]));
     git('add', 'src/data.bin');
@@ -330,7 +336,7 @@ describe('the release zip contents', () => {
     const out = join(base, 'release-out');
     mkdirSync(out);
     // A source zip left from an earlier run must not survive as this run's.
-    writeFileSync(join(out, 'Prysmix-1.0.0-source.zip'), 'stale');
+    writeFileSync(join(out, 'Prysmix-2.3.4-source.zip'), 'stale');
     const errors: string[] = [];
     const code = run({
       base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: () => undefined,
@@ -339,7 +345,7 @@ describe('the release zip contents', () => {
     });
     expect(code).toBe(1);
     expect(errors).toEqual(['No source zip was written: personal details are still in src/data.bin']);
-    expect(existsSync(join(out, 'Prysmix-1.0.0-source.zip'))).toBe(false);
+    expect(existsSync(join(out, 'Prysmix-2.3.4-source.zip'))).toBe(false);
   }, GIT_TEST_TIMEOUT_MS);
 
   it('refuses to run outside a git checkout, and with uncommitted changes, using git itself', () => {
@@ -358,16 +364,16 @@ describe('the release zip contents', () => {
       vi.unstubAllEnvs();
     }
 
-    const repo = fakeRepo('1.0.0');
-    writeFileSync(join(repo, 'src', 'app.ts'), 'edited');
-    expect(run({ ...options, base: repo })).toBe(1);
+    const edited = fakeRepo();
+    writeFileSync(join(edited, 'src', 'app.ts'), 'edited');
+    expect(run({ ...options, base: edited })).toBe(1);
 
     expect(errors[0]).toMatch(/not a git checkout/);
     expect(errors[1]).toMatch(/uncommitted/);
   }, GIT_TEST_TIMEOUT_MS);
 
   it('fails when the source export fails', () => {
-    const base = fakeRepo('1.0.0');
+    const base = fakeProject();
     const errors: string[] = [];
     const code = run({
       base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: () => undefined,
@@ -375,7 +381,7 @@ describe('the release zip contents', () => {
     });
     expect(code).toBe(1);
     expect(errors).toEqual(['No source zip was written: no HEAD']);
-  }, GIT_TEST_TIMEOUT_MS);
+  });
 
   it("keeps a profile in dist/data through the build, out of the zip, and builds nothing if it can't", () => {
     const { build } = fake('windows');

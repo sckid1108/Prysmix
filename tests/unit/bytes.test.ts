@@ -5,7 +5,7 @@ import { decodeBase64, encodeBase64 } from '../../src/shared/bytes';
 /** Every byte value, then lengths that end on each padding case. */
 const samples: Uint8Array[] = [
   Uint8Array.from({ length: 256 }, (_, i) => i),
-  ...[0, 1, 2, 3, 4, 5, 6, 7].map((n) => randomBytes(n)),
+  ...[0, 1, 2, 3].map((n) => randomBytes(n)),
   randomBytes(100_003),
 ];
 

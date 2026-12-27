@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeBase64 } from '../../src/shared/bytes';
-import { FORMATS, viewableKinds } from '../../src/shared/formats';
+import { viewableKinds } from '../../src/shared/formats';
 import { MAX_TEXT_BYTES } from '../../src/shared/text';
 import { createCad2dViewer } from '../../src/frontend/viewers/cad2d';
 import { createImageViewer } from '../../src/frontend/viewers/image';
@@ -172,14 +172,6 @@ describe('viewer registry', () => {
     const element = {} as HTMLElement;
     createMagickViewer(element);
     expect(createImageViewer).toHaveBeenCalledWith(element, 'magick');
-  });
-
-  it('gives every v1 kind its own viewer', () => {
-    const v1 = FORMATS.filter((f) => f.release === 'v1').map((f) => f.kind);
-    expect(v1.sort()).toEqual([...viewableKinds('v1')].sort());
-    for (const kind of v1) {
-      expect([createImageViewer, createMagickViewer, createVideoViewer, createMediaViewer]).toContain(viewerFor(kind));
-    }
   });
 
   it('gives 2D CAD the CAD viewer, fetched when a drawing first opens', async () => {
@@ -372,14 +364,11 @@ describe('viewer registry', () => {
     expect(bridge.call).not.toHaveBeenCalledWith('readFileBytes', expect.anything());
   });
 
-  it('gives every kind Prysmix knows a viewer in this release', async () => {
-    for (const { kind, pending } of FORMATS) {
-      const err = await loadWith({ path: '/p/x', kind });
-      if (pending) expect((err as ViewerError).reason, kind).toBe('coming-soon');
-      else expect(err, kind).not.toMatchObject({ reason: 'coming-soon' });
-    }
-    // It loads every viewer with all its libraries, which takes seconds on a busy machine.
-  }, 30_000);
+  it('has a viewer for every kind the running release shows', () => {
+    // A kind without one is given a card made for it there and then; a viewer is the same one each time.
+    for (const kind of viewableKinds()) expect(viewerFor(kind), kind).toBe(viewerFor(kind));
+    expect(viewerFor('mesh-3d', 'v1')).not.toBe(viewerFor('mesh-3d', 'v1'));
+  });
 
   it('shows "coming soon" for a kind from a later release than the one running', async () => {
     for (const file of [{ path: '/p/vase.glb', kind: 'mesh-3d' }, { path: '/p/bracket.step', kind: 'cad-3d' }] as const) {

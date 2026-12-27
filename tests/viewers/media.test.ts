@@ -211,7 +211,8 @@ describe('media viewer', () => {
       await settle();
       doc.player.fire('error');
       await until(() => { expect(doc.player.src).toBe('blob:1'); });
-      expect(new Uint8Array(await (blobs[0] as Blob).arrayBuffer())).toEqual(BYTES);
+      // Compared as buffers: byte by byte, vitest takes seconds over them.
+      expect(Buffer.from(await (blobs[0] as Blob).arrayBuffer()).equals(BYTES)).toBe(true);
       doc.player.fire('loadeddata');
       await loading;
       expect(revoke).not.toHaveBeenCalled();

@@ -67,8 +67,8 @@ export type Decoder = 'webview' | 'magick';
 /** The most characters of SVG a `.svgz` may unpack to. */
 export const MAX_SVG_BYTES = 64 * 1024 * 1024;
 
-/** A gzipped SVG's own bytes, or `too-large` once there are more than MAX_SVG_BYTES of them. One that isn't gzipped is taken as it is. */
-export async function unzipSvg(bytes: Uint8Array): Promise<Blob> {
+/** A gzipped SVG's own bytes, or `too-large` once there are more than `limit` of them. One that isn't gzipped is taken as it is. */
+export async function unzipSvg(bytes: Uint8Array, limit = MAX_SVG_BYTES): Promise<Blob> {
   if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/svg+xml' });
   const reader = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
   const parts: Uint8Array<ArrayBuffer>[] = [];
@@ -77,7 +77,7 @@ export async function unzipSvg(bytes: Uint8Array): Promise<Blob> {
     const { done, value } = await reader.read().catch(() => { throw new ViewerError('damaged'); });
     if (done) return new Blob(parts, { type: 'image/svg+xml' });
     size += value.length;
-    if (size > MAX_SVG_BYTES) {
+    if (size > limit) {
       void reader.cancel().catch(() => undefined);
       throw new ViewerError('too-large');
     }

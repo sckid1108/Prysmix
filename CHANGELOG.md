@@ -9,6 +9,11 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+### Changed
+
+- For developers: the unit tests take about a quarter of the time they did (81 s to 21 s on the
+  development PC). The app itself is unchanged.
+
 ## [1.9.0] - 2026-12-26
 
 ### Added

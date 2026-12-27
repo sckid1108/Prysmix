@@ -143,17 +143,11 @@ describe('createPictureLoader: what it loads', () => {
 });
 
 describe('createPictureLoader: what it skips', () => {
+  // Every way out of the folder there is, is in siblings.test.ts.
   it.each([
     ['a web picture', 'https://example.invalid/x.png'],
-    ['a picture on any other scheme', 'ftp://example.invalid/x.png'],
     ['a protocol-relative one', '//example.invalid/x.png'],
-    ['a file: URL', 'file:///C:/Secret/x.png'],
     ['a path out of the folder', '../outside.png'],
-    ['a path that climbs out below it', 'img/../../outside.png'],
-    ['an escaped path that climbs out', '%2e%2e/outside.png'],
-    ['an absolute path', '/etc/x.png'],
-    ['a drive path', 'C:\\Secret\\x.png'],
-    ['a share', '\\\\server\\share\\x.png'],
     ['the folder itself', './'],
     ['nothing', ''],
     ['a file that is not a picture', 'notes.txt'],
