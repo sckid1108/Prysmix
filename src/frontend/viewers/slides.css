@@ -1,0 +1,11 @@
+/* Presentations: slides in a column that scrolls, clear of the tools above and the HUD below, as PDF pages are. */
+.viewer.slides { --media-footer: calc(var(--control) + var(--edge) * 2); }
+.slide-pages {
+  position: absolute;
+  inset: var(--media-footer);
+  overflow: auto;
+  padding: 0 var(--edge);
+  outline: none;
+  /* The app turns selection off (styles.css); a slide's text is what the user copies. */
+  user-select: text;
+}

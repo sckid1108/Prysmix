@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
 songs, all in one simple window.
-Built by Tenuvah Designs. Version 1.8.0.
+Built by Tenuvah Designs. Version 1.9.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.8.0-windows-x64.zip
-- Linux:   Prysmix-1.8.0-linux-x64.zip
-- Mac:     Prysmix-1.8.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.9.0-windows-x64.zip
+- Linux:   Prysmix-1.9.0-linux-x64.zip
+- Mac:     Prysmix-1.9.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -176,16 +176,34 @@ Text and code
   Prysmix shows it as TypeScript.
 - A file with a zero byte inside it is not treated as text.
 
+Word, Rich Text and OpenDocument text (.docx, .docm, .dotx, .dotm, .rtf, .odt)
+- Shown as pages, fitted to the window's width. Hold Ctrl and turn the wheel, or click - or +,
+  to zoom. Press F to fit the width again.
+- A page may end at another place than it does in Word.
+- Macros never run, and pictures that are only on the web are skipped.
+
+Spreadsheets (.xlsx, .xls, .ods)
+- Click a tab at the top to see another sheet. Sheets that the file hides are not listed.
+- Cells show the last values worked out when the file was saved. Charts and colours are not shown.
+
+Presentations (.pptx)
+- Slides are one under another. Press Page Up or Page Down for the previous or next slide, and
+  Home or End for the first or last.
+- Animations are not played.
+
+An office file with a password can't be opened, and neither can a damaged one: Prysmix
+checks it first, so it never shows a wrong number from it.
+
 Tables (.csv, .tsv)
 - Shown as a table. The first row is the header. Quotes, commas, tabs and line breaks inside
   quotes are handled.
 - Even a table of 100,000 rows scrolls smoothly.
 
-In Markdown, web pages, e-books, text and tables, Snip is greyed out. Select text with the mouse and
+In Markdown, web pages, e-books, office files, text and tables, Snip is greyed out. Select text with the mouse and
 press Ctrl+C to copy it instead.
 
-These are not shown: .docx, .xlsx, .pptx, .odt, .ods, .rtf, .doc and .xls. The Edit
-button opens them in your usual app.
+These are not shown: .doc, .ppt, .xlsm and .odp. The Edit button opens them in your
+usual app.
 
 Other keys:
   Space   play or pause a video or song
@@ -297,6 +315,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.8.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.9.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

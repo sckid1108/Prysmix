@@ -28,9 +28,9 @@ const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: s
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
 describe('release versions', () => {
-  it('keeps package.json and tinyjs.json at the same version, 1.8.0', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.9.0', () => {
     expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
-    expect(readJson('package.json').version).toBe('1.8.0');
+    expect(readJson('package.json').version).toBe('1.9.0');
   });
 
   it('has the same version in package-lock.json, and in the README that ships', () => {
@@ -226,7 +226,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', title: 'Prysmix Viewer', version: '2.3.4' }));
     const errors: string[] = [];
     const code = run({
-      base, platform: 'darwin', arch: 'arm64', tinyjs: 'tinyjs', isClean: () => true, runBuild: () => true, log: () => undefined,
+      base, platform: 'darwin', arch: 'arm64', tinyjs: 'tinyjs', isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: () => undefined,
       archive: (_dir: string, file: string) => { writeFileSync(file, ''); }, fail: (m: string) => errors.push(m),
     });
     expect(errors).toEqual([]);
@@ -268,7 +268,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(base, 'src', 'untracked.ts'), 'untracked');
     const lines: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: (l: string) => lines.push(l),
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: (l: string) => lines.push(l),
     });
     expect(code).toBe(0);
     const zipPath = join(base, 'release-out', 'Prysmix-2.3.4-windows-x64.zip');
@@ -333,7 +333,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(out, 'Prysmix-1.0.0-source.zip'), 'stale');
     const errors: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: () => undefined,
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: () => undefined,
       fail: (m: string) => errors.push(m),
       archive: (dir: string, file: string, version: string) => { archive(dir, file, version, machine); },
     });
@@ -370,7 +370,7 @@ describe('the release zip contents', () => {
     const base = fakeRepo('1.0.0');
     const errors: string[] = [];
     const code = run({
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => true, log: () => undefined,
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => true, log: () => undefined,
       archive: () => { throw new Error('no HEAD'); }, fail: (m: string) => errors.push(m),
     });
     expect(code).toBe(1);
@@ -389,7 +389,7 @@ describe('the release zip contents', () => {
     let built = 0;
     const errors: string[] = [];
     const options = {
-      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, log: () => undefined,
+      base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', log: () => undefined,
       runBuild: () => { built++; expect(existsSync(data)).toBe(false); return true; },
       archive: (_dir: string, file: string) => { writeFileSync(file, 'x'); }, fail: (m: string) => errors.push(m),
     };
@@ -413,7 +413,7 @@ describe('the release zip contents', () => {
     writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
     writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
     let built = 0;
-    const options = { base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, runBuild: () => { built++; return true; } };
+    const options = { base, platform: 'win32', arch: 'x64', tinyjs: 'tinyjs', checkRuntime: () => null, isClean: () => true, commitOf: () => 'c0ffee', runBuild: () => { built++; return true; } };
     const errors: string[] = [];
     const fail = (m: string) => errors.push(m);
 
@@ -464,7 +464,7 @@ describe('the tinyjs a Windows release is built with', () => {
     writeFileSync(join(base, 'package.json'), JSON.stringify({ version: '1.0.0' }));
     writeFileSync(join(base, 'tinyjs.json'), JSON.stringify({ name: 'prysmix', version: '1.0.0' }));
     expect(run({
-      base, platform: 'win32', arch: 'x64', tinyjs: tinyjsDir('stock', 'stock'), isClean: () => true,
+      base, platform: 'win32', arch: 'x64', tinyjs: tinyjsDir('stock', 'stock'), isClean: () => true, commitOf: () => 'c0ffee',
       runBuild: () => { built++; return true; }, log: () => undefined, fail: (m: string) => errors.push(m),
     })).toBe(1);
     expect(built).toBe(0);

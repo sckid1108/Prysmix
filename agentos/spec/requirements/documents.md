@@ -63,15 +63,44 @@ A link to a web page opens in the default browser when clicked, as the Buy Me a 
 - Scrolling stays smooth up to about 100,000 rows: only the rows on screen are drawn.
 - Cell text can be selected and copied.
 
+## Word, Rich Text and OpenDocument text (v1.9: `.docx`, `.docm`, `.dotx`, `.dotm`, `.rtf`, `.odt`)
+
+- Shown as pages in the same locked-down frame as the HTML preview. They open fitted to the window's width. A toolbar has the zoom, zoom in and out, and Fit; `Ctrl` + wheel zooms too.
+- Shown: text and its look, headings, lists, tables, pictures, links, footnotes, equations (Word), and in Word files headers and footers. Text in a Word file's shapes shows on a rectangle or an oval, whatever the shape; one with no text in it isn't drawn unless it is a picture.
+- Word files break pages where the file marks a break or where Word last put one, so a page may end elsewhere than in Word. Rich Text is read in a background worker, stopped when the file is closed. Rich Text and OpenDocument text show as one long page, without their headers and footers.
+- A picture on the web, or of a kind the WebView can't draw (WMF, EMF), leaves the "skipped" placeholder. Tracked changes show as accepted. Comments aren't shown.
+- Macros, scripts and embedded objects never run. A web page that a program put whole into a Word file is cleaned as the HTML preview cleans one.
+- A link inside the document goes to its place in it. A web link opens in the default browser when clicked.
+- What a file is comes from its contents, not its name.
+
+## Spreadsheets (v1.9: `.xlsx`, `.xls`, `.ods`)
+
+- The workbook's sheets are tabs over the sheet shown, which is a table with its columns' letters and rows' numbers, both always in view. Sheets the workbook hides aren't listed, and if it hides them all, a note says so. If what an `.ods` hides can't be read, it isn't opened. Until another sheet has been read, and if it can't be, the one shown stays the selected one; a note says that it failed, and selecting it again tries again.
+- A cell shows its value as its own number, date or percent format has it, and text with the spaces it was given. Formulas aren't worked out: the file holds what they last came to. Colours, joined cells, charts and pictures aren't shown.
+- It is read in a background worker, stopped when the file is closed. Only the rows on screen are drawn.
+- At most 512 columns and 8 million cells of a sheet are shown, and a note says when there are more. A sheet with nothing in its cells says that it is empty: the workbook opens at the sheet it was saved at, which may be one.
+
+## Presentations (v1.9: `.pptx`)
+
+- The slides, one under another, as they are laid out: text, pictures, shapes, tables and charts. Animations and transitions aren't played. A sound or film in a slide has a player.
+- A toolbar has the slide counter ("3 / 12"), zoom in and out, and Fit. `PageUp` / `PageDown` go to the previous or next slide, and `Home` / `End` to the first or last. `Ctrl` + wheel zooms.
+- A link to another slide goes there, and a web link opens in the default browser.
+
+## Protected and damaged office files
+
+A file with a password gets the card "This file is password-protected or copy-protected, and Prysmix doesn't open protected files." One whose contents aren't what its name says, or are damaged, gets the damaged card. Every part is checked against its checksum before any of it is shown, so a number that a damaged file has wrong never is; a damaged picture, sound or film alone doesn't stop the rest. Of what isn't a workbook, only an `.xls` that is a web page or plain text, as some programs write them, is read as one.
+
 ## Limits
+
+- Office files over **200 MB**, or that would unpack to over 1 GB (200 MB for one part that isn't a picture, sound or film), get the "too large" card.
 
 - Text, Markdown, HTML and table files over **50 MB**, and PDFs over **1 GB**, get the "too large" card. (Before PDFs were read in pieces, the PDF limit was 200 MB.)
 - Each viewer frees what it made when the user moves on: pdf.js documents and pages, object URLs, and the rendered DOM.
 
 ## Snip and copy
 
-Snip works on PDF pages. On the text, Markdown, HTML and table views it's disabled, with a tooltip saying "Select text and press Ctrl+C to copy it".
+Snip works on PDF pages. On the text, Markdown, HTML, table and office views it's disabled, with a tooltip saying "Select text and press Ctrl+C to copy it".
 
 ## Not supported
 
-`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc` and `.xls` aren't shown. Edit opens them in the user's default app. E-books are in `spec/requirements/books`.
+`.doc`, `.ppt` and `.odp` aren't shown, nor are other office programs' files. They can still be opened in their own app from the file manager. E-books are in `spec/requirements/books`.

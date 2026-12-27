@@ -85,6 +85,12 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 | **foliate-js** (its `mobi.js` alone, copied into `src/frontend/books/vendor`) | Reads Kindle books (MOBI 6 and KF8) | v1.7 | commit 78914ae | MIT |
 | **FFmpeg** (its libavformat, libavcodec, libswscale and libswresample, built to two WASM modules by `scripts/ffmpeg/build.sh`, with no GPL parts, no HEVC and no network protocols) | Reads and decodes films and sounds the WebView can't play, in a worker stopped when the file is closed | v1.8 | 9.1 | LGPL-2.1-or-later |
 | **Emscripten**'s runtime (with musl and compiler-rt), compiled into those modules | Runs them | v1.8 | 7.0.5 | MIT (musl too; compiler-rt is Apache-2.0 with LLVM exceptions) |
+| **docx-preview** | Lays out Word documents as pages | v1.9 | 0.4.1 | Apache-2.0 |
+| **jszip** (3.10.2, with pako, lie, immediate and setimmediate in its built file) | Unzips Word documents and presentations | v1.9 | as docx-preview and pptx-renderer use it | MIT |
+| **odf-kit** (its reader of `.odt` alone), with **fflate** | Turns OpenDocument text into HTML, which is then cleaned | v1.9 | 0.15.0 | Apache-2.0 |
+| **@e965/xlsx** (SheetJS Community Edition) | Reads spreadsheets, in a worker | v1.9 | 0.20.3 | Apache-2.0 |
+| **@aiden0z/pptx-renderer** (with mtx-decompressor 1.4.2 built in, for embedded fonts) | Draws presentations | v1.9 | 1.4.0 | Apache-2.0; mtx-decompressor MPL-2.0 |
+| **echarts**, **zrender** and **tslib** | Draw the charts in presentations | v1.9 | 6.1.0, 6.1.0 and 2.3.0 | Apache-2.0, BSD-3-Clause and 0BSD |
 
 ## Build and test only (not shipped)
 
@@ -107,6 +113,9 @@ Every library Prysmix ships or builds with, what it's for, the release that firs
 - What the operating system's WebView provides (codecs, image formats) differs between Windows, Linux and macOS. A format the WebView can't play gets the error card, never a blank screen.
 
 ## Decided
+
+- **SheetJS** comes from the npm package `@e965/xlsx`, as SheetJS itself no longer publishes to npm and the last version there (`xlsx` 0.18.5) has known vulnerabilities. Its files are the same, byte for byte, as those of SheetJS's own 0.20.3 release (checked on 2026-12-26).
+- **Rich Text** has a reader of Prysmix's own (`src/frontend/office/rtf.ts`): `rtf.js`, the library there is, runs a table's cells together into one line, and hasn't been updated since 2022.
 
 - **tinyjs** is MIT, so it can ship inside a GPLv3 app. It moved from v0.78.0 to v0.80.0 on 2026-12-05 (`plan/maintenance/tinyjs-0-80-0`), and then to v0.82.0 on 2026-12-13 with portable mode on (`plan/maintenance/tinyjs-0-82-0`), and to v0.83.1 on 2026-12-18 with Prysmix's own patch on Windows (`patches/tinyjs`: WebView2 browser-process recovery, and nothing under `AppData\Roaming`), and to v0.83.3 on 2026-12-25 with the same patch, all at the owner's request.
   - 0.81.0's security hardening has two breaking changes, a slow `onNavigate` and Windows build paths with shell characters. Neither applies to Prysmix.

@@ -2,7 +2,7 @@
 // It writes deflated files, folders and symlinks with their Unix permissions (so Linux and macOS keep
 // the executable bits, and a macOS .app keeps its symlinks), UTF-8 names and a fixed timestamp, which
 // makes the same input give the same zip.
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 const LOCAL = 0x04034b50;
 const CENTRAL = 0x02014b50;
@@ -71,6 +71,34 @@ export function zip(entries) {
  * where type is "file", "dir" or "link".
  */
 export function list(buffer) {
+  return directory(buffer).map(({ name, type, mode, size }) => ({ name, type, mode, size }));
+}
+
+/**
+ * The same with each entry's `data`, unpacked. Throws if any isn't what was packed: of another length or checksum than
+ * the directory says, or not where it says.
+ */
+export function unpack(buffer) {
+  return directory(buffer).map(({ name, type, mode, size, packed, crc, offset }) => {
+    const broken = () => new Error(`${name} is damaged`);
+    if (offset + 30 > buffer.length || buffer.readUInt32LE(offset) !== LOCAL) throw broken();
+    const nameLength = buffer.readUInt16LE(offset + 26);
+    const start = offset + 30 + nameLength + buffer.readUInt16LE(offset + 28);
+    if (buffer.toString('utf8', offset + 30, offset + 30 + nameLength) !== name || start + packed > buffer.length) throw broken();
+    const body = buffer.subarray(start, start + packed);
+    let data;
+    try {
+      data = buffer.readUInt16LE(offset + 8) === 0 ? body : inflateRawSync(body, { maxOutputLength: Math.max(1, size) });
+    } catch {
+      throw broken();
+    }
+    if (data.length !== size || crc32(data) !== crc) throw broken();
+    return { name, type, mode, size, data };
+  });
+}
+
+/** What the central directory says of each entry. */
+function directory(buffer) {
   const end = buffer.lastIndexOf(Buffer.from(new Uint32Array([END]).buffer));
   if (end < 0) throw new Error('not a zip file');
   const count = buffer.readUInt16LE(end + 10);
@@ -85,6 +113,9 @@ export function list(buffer) {
       type: TYPES[unix & S_IFMT],
       mode: unix & 0o7777,
       size: buffer.readUInt32LE(at + 24),
+      packed: buffer.readUInt32LE(at + 20),
+      crc: buffer.readUInt32LE(at + 16),
+      offset: buffer.readUInt32LE(at + 42),
     });
     at += 46 + nameLength + extra;
   }

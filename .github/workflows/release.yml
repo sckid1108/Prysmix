@@ -39,11 +39,17 @@ jobs:
   # The browser tests aren't here: their screenshots are of Windows with Edge, taken on the project's own machine.
   check:
     runs-on: ubuntu-22.04
+    # A tag can be moved while this runs: the commit it names now is the one that every job after this builds from.
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - name: Check out the tag
         uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ env.TAG }}
+      - name: Note its commit
+        id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -92,10 +98,10 @@ jobs:
       TINYJS_ASSET: ${{ matrix.tinyjs_asset }}
       TINYJS_SHA256: ${{ matrix.tinyjs_sha256 }}
     steps:
-      - name: Check out the tag
+      - name: Check out the commit that was checked
         uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ needs.check.outputs.commit }}
 
       # package.json's engines asks for node >=22, and docs/dev/README.md names Node.js 22 or newer.
       - name: Set up Node
@@ -223,22 +229,23 @@ jobs:
           name: zips-${{ matrix.zip_os }}-${{ matrix.arch }}
           path: |
             release-out/Prysmix-*-${{ matrix.zip_os }}-${{ matrix.arch }}.zip
+            release-out/Prysmix-*-${{ matrix.zip_os }}-${{ matrix.arch }}.build.json
             ${{ matrix.zip_os == 'linux' && 'release-out/Prysmix-*-source.zip' || '' }}
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   publish:
-    needs: package
+    needs: [check, package]
     runs-on: ubuntu-22.04
     # Uploading release assets needs this and nothing more.
     permissions:
       contents: write
     steps:
-      - name: Check out the tag
+      - name: Check out the commit that was checked
         uses: actions/checkout@v4
         with:
-          ref: refs/tags/${{ env.TAG }}
+          ref: ${{ needs.check.outputs.commit }}
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -250,7 +257,8 @@ jobs:
           pattern: zips-*
           path: ${{ runner.temp }}/zips
           merge-multiple: true
-      # Uploads only if all four zips are there, whole, and of the tag's version.
+      # Uploads only if all four zips are there, whole, with what a build leaves in them, of the tag's version, and made
+      # from the commit that was checked, which the tag must still name.
       - name: Upload the zips
         env:
           GH_TOKEN: ${{ github.token }}

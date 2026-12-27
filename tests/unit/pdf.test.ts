@@ -3,7 +3,8 @@ import { pathToFileURL } from 'node:url';
 import { GlobalWorkerOptions, PDFDataRangeTransport } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { BundledData, type Cancellable, openPdf, type PdfDocument, type PdfLoading, type PdfPage } from '../../src/frontend/documents/pdfjs';
-import { createPdfViewer, fitWidthScale, pageInView, type PdfDeps, stepZoom, ZOOM_STEPS } from '../../src/frontend/viewers/pdf';
+import { createPdfViewer, fitWidthScale, pageInView, type PdfDeps } from '../../src/frontend/viewers/pdf';
+import { stepZoom, ZOOM_STEPS } from '../../src/frontend/viewers/page-tools';
 import { ViewerError } from '../../src/frontend/viewers/types';
 import type { FileSource } from '../../src/shared/bridge';
 

@@ -1,0 +1,35 @@
+/* Spreadsheets: the table viewer's sheet (table.css), with the workbook's sheets as tabs above it. */
+.viewer.sheet-view { --sheet-tabs: calc(var(--control) + var(--measure-8px)); }
+.table-view.sheet-view .document { top: calc(var(--edge) + var(--sheet-tabs)); }
+.sheet-tabs {
+  position: absolute;
+  inset: var(--edge) var(--media-footer) auto;
+  display: flex;
+  gap: var(--measure-4px);
+  height: var(--sheet-tabs);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.sheet-tabs button {
+  flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* On its way: the sheet in view is still the selected one's. */
+.sheet-tabs button[aria-busy="true"] { color: var(--muted); border-style: dashed; }
+.sheet-tabs button[aria-selected="true"] { background: var(--on-accent); color: var(--accent); border-color: var(--accent); }
+/* The rows' numbers stay in view as the sheet scrolls across, and the corner over both. */
+.table-view.sheet-view tbody th {
+  position: sticky;
+  left: 0;
+  top: auto;
+  font-weight: inherit;
+  color: var(--muted);
+  text-align: right;
+}
+.table-view.sheet-view thead th { text-align: center; }
+.table-view.sheet-view thead th:first-child { left: 0; z-index: 2; }
+.table-view.sheet-view td.number { text-align: right; }
+.sheet-note { position: absolute; right: var(--media-footer); bottom: calc(var(--media-footer) - var(--edge)); margin: 0; color: var(--muted); }

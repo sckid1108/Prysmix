@@ -36,8 +36,8 @@ export interface KeyRow {
 /** Parts of `press` that are mouse gestures, drawn as words rather than key caps. */
 export const MOUSE_WORDS: ReadonlySet<string> = new Set(['Left-drag', 'Right-drag', 'drag', 'Wheel']);
 
-/** The viewers that show a file a page (or a book's section) at a time. */
-const PAGED = ['viewers/pdf.ts', 'viewers/comic.ts', 'viewers/book.ts'] as const;
+/** The viewers that show a file a page (or a book's section, or a slide) at a time. */
+const PAGED = ['viewers/pdf.ts', 'viewers/comic.ts', 'viewers/book.ts', 'viewers/slides.ts'] as const;
 
 export const KEY_ROWS: readonly KeyRow[] = [
   { group: 'Browsing', press: [['Ctrl', 'O']], does: 'Open a file', keys: ['o'], ctrl: true, action: 'open' },
@@ -59,7 +59,7 @@ export const KEY_ROWS: readonly KeyRow[] = [
   { group: '3D', press: [['Right-drag'], ['Shift', 'drag']], does: 'Pan', keys: [], action: 'pan' },
   { group: '3D', press: [['Wheel']], does: 'Zoom toward pointer', keys: [], action: 'zoom' },
   { group: 'Documents', press: [['F']], does: 'Fit page width', keys: ['f'], action: 'fit' },
-  // In a PDF, a comic or an e-book these go from page to page; the text and table views leave PageUp and PageDown to scroll natively.
+  // In a PDF, a comic, an e-book or a presentation these go from page to page; the text and table views leave PageUp and PageDown to scroll natively.
   { group: 'Documents', press: [['PageUp'], ['PageDown']], does: 'Page up / down', keys: ['PageUp', 'PageDown'], action: 'page', handlers: PAGED },
   { group: 'Documents', press: [['Home']], does: 'First page', keys: ['Home'], action: 'first-page', handlers: PAGED },
   { group: 'Documents', press: [['End']], does: 'Last page', keys: ['End'], action: 'last-page', handlers: PAGED },

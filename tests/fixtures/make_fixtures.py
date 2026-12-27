@@ -530,6 +530,17 @@ ODD_VIDEOS = [
      '2 s 192x144 video whose sound (AAC) the WebView can play, but not its picture (MPEG-4 ASP)'),
     ('snow.avi', ['-c:v', 'snow', '-strict', '-2', '-pix_fmt', 'yuv420p', '-c:a', 'libmp3lame', '-b:a', '64k'],
      '2 s 192x144 video in Snow, which Prysmix has no decoder for'),
+    ('sample.vob', ['-s', '176x144', '-c:v', 'mpeg2video', '-b:v', '400k', '-c:a', 'ac3', '-b:a', '96k', '-f', 'vob'],
+     '2 s 176x144 video with a 440 Hz tone, as on a DVD'),
+    ('sample.3gp', ['-s', '176x144', '-c:v', 'h263', '-b:v', '300k', '-c:a', 'aac', '-b:a', '64k'],
+     '2 s 176x144 video with a 440 Hz tone, as from an old phone'),
+    ('sample.asf', ['-s', '176x144', '-c:v', 'wmv2', '-b:v', '300k', '-c:a', 'wmav2', '-b:a', '64k'],
+     '2 s 176x144 video with a 440 Hz tone'),
+    ('sample.m2v', ['-s', '176x144', '-an', '-c:v', 'mpeg2video', '-b:v', '600k', '-f', 'mpeg2video'],
+     '2 s 176x144 bare MPEG-2 video, with no sound, length or index'),
+    ('sample.divx', ['-s', '176x144', '-c:v', 'mpeg4', '-vtag', 'DX50', '-q:v', '5', '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'avi'],
+     '2 s 176x144 video with a 440 Hz tone, an AVI by another name'),
+    ('sound-only.asf', ['-vn', '-c:a', 'wmav2', '-b:a', '64k'], '2 s 440 Hz tone in a video format, with no picture'),
 ]
 
 AUDIOS = [
@@ -541,6 +552,7 @@ AUDIOS = [
     ('ogg', ['-c:a', 'libvorbis', '-q:a', '2']),
     ('opus', ['-c:a', 'libopus', '-b:a', '32k']),
     ('aiff', ['-c:a', 'pcm_s16be', '-ac', '1']),
+    ('wma', ['-c:a', 'wmav2', '-b:a', '64k']),
 ]
 
 

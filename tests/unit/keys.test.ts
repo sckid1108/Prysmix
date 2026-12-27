@@ -186,7 +186,7 @@ describe('the key handlers agree with the table', () => {
   });
 
   it('the PDF, comic and e-book viewers handle PageUp, PageDown, Home and End themselves, and Home in 3D stays reset view', () => {
-    const paged = ['viewers/pdf.ts', 'viewers/comic.ts', 'viewers/book.ts'];
+    const paged = ['viewers/pdf.ts', 'viewers/comic.ts', 'viewers/book.ts', 'viewers/slides.ts'];
     const handled = KEY_ROWS.filter((row) => row.group === 'Documents' && row.handlers).map((row) => [row.keys, row.action, row.handlers]);
     expect(handled).toEqual([
       [['PageUp', 'PageDown'], 'page', paged],

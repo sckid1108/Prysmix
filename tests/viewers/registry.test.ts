@@ -378,7 +378,8 @@ describe('viewer registry', () => {
       if (pending) expect((err as ViewerError).reason, kind).toBe('coming-soon');
       else expect(err, kind).not.toMatchObject({ reason: 'coming-soon' });
     }
-  });
+    // It loads every viewer with all its libraries, which takes seconds on a busy machine.
+  }, 30_000);
 
   it('shows "coming soon" for a kind from a later release than the one running', async () => {
     for (const file of [{ path: '/p/vase.glb', kind: 'mesh-3d' }, { path: '/p/bracket.step', kind: 'cad-3d' }] as const) {

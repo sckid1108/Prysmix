@@ -30,6 +30,8 @@ const BUILT_INTO: Record<string, string[]> = {
   // All in libarchive.wasm, which names them and their versions (archive_version_details).
   'libarchive-wasm': ['libarchive', 'zlib', 'liblzma', 'bzip2'],
   FFmpeg: ['Emscripten'],
+  // Its THIRD_PARTY_NOTICES.md says so.
+  '@aiden0z/pptx-renderer': ['mtx-decompressor'],
 };
 
 /** Other projects' files copied into src, each with the library it comes from. */
@@ -179,6 +181,15 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
       ['foliate-js', 'MIT'],
       ['FFmpeg', 'LGPL-2.1-or-later'],
       ['Emscripten', 'MIT'],
+      ['docx-preview', 'Apache-2.0'],
+      ['jszip', 'MIT'],
+      ['odf-kit', 'Apache-2.0'],
+      ['@e965/xlsx', 'Apache-2.0'],
+      ['@aiden0z/pptx-renderer', 'Apache-2.0'],
+      ['mtx-decompressor', 'MPL-2.0'],
+      ['echarts', 'Apache-2.0'],
+      ['zrender', 'BSD-3-Clause'],
+      ['tslib', '0BSD'],
     ]);
   });
 
@@ -201,7 +212,7 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
 
     it('finds the bundled libraries in the build', () => {
       // A guard on the scan itself: an empty or partial scan would let the next test pass on nothing.
-      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events', 'libarchive-wasm', 'foliate-js', 'FFmpeg'];
+      const libs = ['three', 'occt-import-js', 'OpenCascade', 'Draco', 'zstddec', '@mlightcad/libredwg-web', 'pdfjs-dist', 'mpegts.js', 'es6-promise', 'events', 'libarchive-wasm', 'foliate-js', 'FFmpeg', 'docx-preview', 'jszip', 'odf-kit', '@e965/xlsx', '@aiden0z/pptx-renderer', 'echarts'];
       const pdfjsParts = ['Foxit fonts', 'Liberation fonts', 'Adobe CMaps', 'OpenJPEG', 'JBIG2 decoder', 'qcms', 'core-js'];
       for (const lib of [...libs, ...pdfjsParts]) expect(shipped, lib).toContain(lib);
     });
@@ -342,6 +353,20 @@ describe('About box credits and THIRD_PARTY_LICENSES.txt', () => {
     for (const text of ['Copyright (c) 2010-2014 Emscripten authors', 'musl as a whole is licensed under the following standard MIT license', 'LLVM Exceptions to the Apache 2.0 License']) {
       expect(section('Emscripten')).toContain(text);
     }
+  });
+
+  it('carries the licence text of each library that reads office files', () => {
+    for (const name of ['docx-preview', 'odf-kit', '@e965/xlsx', '@aiden0z/pptx-renderer', 'echarts']) {
+      expect(section(name), name).toMatch(/Apache License\n\s*Version 2\.0, January 2004/);
+    }
+    const parts: [string, string[]][] = [
+      ['jszip', ['Stuart Knightley', 'Permission is hereby granted, free of charge', 'Vitaly Puzrin', 'Calvin Metcalf', 'Donavon West']],
+      ['mtx-decompressor', ['Mozilla Public License Version 2.0', 'Source code for this version: https://github.com/ChristopherVR/mtx-decompressor/archive/refs/tags/v1.4.2.tar.gz']],
+      ['echarts', ['This product includes software developed at\nThe Apache Software Foundation', 'Mike Bostock']],
+      ['zrender', ['Baidu Inc.', 'Redistributions in binary form must reproduce the above copyright']],
+      ['tslib', ['Permission to use, copy, modify, and/or distribute this software']],
+    ];
+    for (const [name, texts] of parts) for (const text of texts) expect(section(name), name).toContain(text);
   });
 
   it('gives the versions of FFmpeg and Emscripten that its build script uses, and builds FFmpeg under the LGPL', () => {

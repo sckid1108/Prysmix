@@ -10,7 +10,7 @@ import { fileUrl, installTinyMock, openApp, readTinyCalls } from './tiny-mock';
 const PLAYABLE_VIDEO = ['mp4', 'm4v', 'mov', 'webm', 'mkv'];
 const PLAYABLE_AUDIO = ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus'];
 /** The fixtures it can't, which are converted as they play (media/convert.ts). */
-const CONVERTED = [...['avi', 'wmv', 'flv', 'mpg', 'mpeg', 'ogv'].map((ext) => `video/sample.${ext}`), 'audio/sample.aiff'];
+const CONVERTED = [...['avi', 'wmv', 'flv', 'mpg', 'mpeg', 'ogv', 'vob', '3gp', 'asf', 'divx', 'm2v'].map((ext) => `video/sample.${ext}`), 'audio/sample.aiff', 'audio/sample.wma'];
 /** The MPEG transport streams it plays once mpegts.js has demuxed them: sample.ts with AAC sound, sample.mts (M2TS) with AC-3. */
 const DEMUXED = ['ts', 'mts'];
 
@@ -106,7 +106,8 @@ test.describe('converted', () => {
         width: el.videoWidth,
         sound: el.webkitAudioDecodedByteCount > 0,
       }));
-      expect(played).toEqual({ src: 'blob:', width: name.startsWith('video/') ? 192 : undefined, sound: true });
+      // The .3gp is as narrow as the others, but the pixels of its codec, H.263, are 12:11.
+      expect(played).toEqual({ src: 'blob:', width: name.startsWith('video/') ? (/sample\.(?:vob|asf|divx|m2v)$/.test(name) ? 176 : 192) : undefined, sound: !name.endsWith('.m2v') });
       expect((await workers(page)).alive).toBe(1);
       expect(offsite).toEqual([]);
     });
@@ -167,6 +168,12 @@ test.describe('converting', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  test('a Windows Media file with only sound in it plays that', async ({ page }) => {
+    await open(page, fixture('video/sound-only.asf'));
+    await viewing(page);
+    await expectPlaying(page);
   });
 
   test('a video in a codec that can\'t be converted either gets the codec card', async ({ page }) => {

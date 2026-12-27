@@ -6,7 +6,8 @@
 // tinyjs is taken from tools/tinyjs (the unpacked release, gitignored) if it is there,
 // otherwise from the PATH.
 import { spawn } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reaper } from './reap.js';
@@ -55,14 +56,94 @@ export function builtAppPath(base = root, isWindows = windows) {
  */
 export const DATA_KEEP = '.prysmix-data-keep';
 
-/** Whether anything is at `path`, a broken link included. */
+/** Whether anything is at `path`, a broken link included. Throws if that can't be told: it is not to be taken for nothing. */
 function isThere(path) {
   try {
     lstatSync(path);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return false;
+    throw err;
   }
+}
+
+/**
+ * The file a build holds from before the profile is moved until it is back, gitignored, so that only one runs at a time:
+ * a second would take the first's DATA_KEEP for one a run left behind, and empty dist with the profile back in it. It
+ * says which process that is, which the builds it starts know by LOCK_VARIABLE.
+ */
+export const BUILD_LOCK = '.prysmix-build-lock';
+export const LOCK_VARIABLE = 'PRYSMIX_BUILD_LOCK';
+/** How many times the lock is tried for, and the wait between, while another process is writing it or letting it go. */
+const LOCK_TRIES = 20;
+const LOCK_WAIT_MS = 50;
+
+const wait = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+const messageOf = (err) => (err instanceof Error ? err.message : String(err));
+
+/** Whether a process is running. One that may not be asked is. */
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code !== 'ESRCH';
+  }
+}
+
+/** What the lock says, or null if there is none. */
+function readLock(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+/** The process that a lock is held by, or NaN while it is still being written. */
+const ownerOf = (lock) => Number(/^(\d+) /.exec(lock)?.[1] ?? NaN);
+
+/** Takes the lock, or says why not. One whose process has ended, as a build that was cut short leaves it, is taken over. */
+function takeLock(base, { alive = isRunning, waitMs = LOCK_WAIT_MS } = {}) {
+  const file = join(base, BUILD_LOCK);
+  const own = `${process.pid} ${randomUUID()}`;
+  const busy = { problem: `Another build of Prysmix is running here. Wait for it to end and try again. If there is none, delete ${file}. Nothing was built.` };
+  for (let i = 0; i < LOCK_TRIES; i++) {
+    try {
+      // Fails if it exists, in one step with making it.
+      writeFileSync(file, own, { flag: 'wx' });
+      break;
+    } catch (err) {
+      // Windows says EPERM of a file that is being deleted.
+      if (err?.code !== 'EEXIST' && err?.code !== 'EPERM') throw err;
+    }
+    const held = readLock(file);
+    const owner = held === null ? NaN : ownerOf(held);
+    if (!Number.isNaN(owner)) {
+      if (alive(owner)) return busy;
+      // Moved, which only one of two that find it can do, and looked at again: it may be another's new one by now.
+      const old = `${file}.${randomUUID()}`;
+      try {
+        renameSync(file, old);
+        if (readLock(old) === held) rmSync(old, { force: true });
+        else renameSync(old, file);
+      } catch (err) {
+        if (err?.code !== 'ENOENT' && err?.code !== 'EPERM') throw err;
+      }
+    }
+    if (i === LOCK_TRIES - 1) return busy;
+    wait(waitMs);
+  }
+  if (readLock(file) !== own) return busy;
+  process.env[LOCK_VARIABLE] = own;
+  const release = () => {
+    process.off('exit', release);
+    if (process.env[LOCK_VARIABLE] === own) Reflect.deleteProperty(process.env, LOCK_VARIABLE);
+    if (readLock(file) === own) rmSync(file, { force: true });
+  };
+  // Also when it is stopped, as by Ctrl+C.
+  process.on('exit', release);
+  return { problem: null, release };
 }
 
 /** How many times a move is tried, and the wait between: a virus scanner may hold a file of it for a moment. */
@@ -76,7 +157,7 @@ const MOVE_WAIT_MS = 200;
 function moveFolder(from, to, { rename = renameSync, waitMs = MOVE_WAIT_MS } = {}) {
   let error;
   for (let i = 0; i < MOVE_TRIES; i++) {
-    if (i > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitMs);
+    if (i > 0) wait(waitMs);
     try {
       rename(from, to);
       return null;
@@ -84,7 +165,7 @@ function moveFolder(from, to, { rename = renameSync, waitMs = MOVE_WAIT_MS } = {
       error = err;
     }
   }
-  return error instanceof Error ? error.message : String(error);
+  return messageOf(error);
 }
 
 /**
@@ -92,9 +173,40 @@ function moveFolder(from, to, { rename = renameSync, waitMs = MOVE_WAIT_MS } = {
  * there must be no build: there are two profiles, and only the user can tell which is theirs, or the
  * profile can't be moved. Nothing has changed then. Otherwise `restore` puts it back after the build,
  * and gives null, or why it is still in DATA_KEEP. A profile left there by a run that was cut short
- * stays for this one to put back.
+ * stays for this one to put back. No other build can start from here until `restore` is done.
  */
 export function setDataAside(base = root, options = {}) {
+  let lock;
+  try {
+    lock = takeLock(base, options);
+  } catch (err) {
+    return { problem: `${join(base, BUILD_LOCK)}, which keeps two builds apart, couldn't be made (${messageOf(err)}). Nothing was built.`, restore: () => null };
+  }
+  if (lock.problem) return { problem: lock.problem, restore: () => null };
+  let moved;
+  try {
+    moved = moveDataAside(base, options);
+  } catch (err) {
+    moved = { problem: `Whether there is Prysmix data in ${join(base, 'dist')} couldn't be told (${messageOf(err)}). Nothing was built.`, restore: () => null };
+  }
+  const { problem, restore } = moved;
+  if (problem) lock.release();
+  return {
+    problem,
+    restore: () => {
+      try {
+        return restore();
+      } catch (err) {
+        return `Prysmix's data may still be in ${join(base, DATA_KEEP)} (${messageOf(err)}). Run the build again to put it back.`;
+      } finally {
+        lock.release();
+      }
+    },
+  };
+}
+
+/** setDataAside's own part, once no other build is running. */
+function moveDataAside(base, options) {
   const data = join(base, 'dist', 'data');
   const keep = join(base, DATA_KEEP);
   const restore = () => {
@@ -135,12 +247,22 @@ export async function keepingData(build, base = root, options = {}) {
   return left ? code || 1 : code;
 }
 
-/** 1, saying why, while a profile is in dist/data for a build to empty; else 0. */
-export function guardData(base = root) {
+/**
+ * 1, saying why, while a profile is in dist/data for a build to empty, or may be before it ends: one is still to be put
+ * back there, or another build is running. Else 0. A build that npm run app or npm run package started has seen to that.
+ */
+export function guardData(base = root, { alive = isRunning } = {}) {
   const data = join(base, 'dist', 'data');
-  if (!isThere(data)) return 0;
-  console.error(`${data} holds Prysmix's data, which tinyjs build would delete: use npm run app or npm run package, which keep it.`);
-  return 1;
+  const keep = join(base, DATA_KEEP);
+  const refuse = (why) => { console.error(`${why}: use npm run app or npm run package, which keep it.`); return 1; };
+  if (isThere(data)) return refuse(`${data} holds Prysmix's data, which tinyjs build would delete`);
+  const held = readLock(join(base, BUILD_LOCK));
+  if (held !== null && held === process.env[LOCK_VARIABLE]) return 0;
+  if (held !== null && !(ownerOf(held) > 0 && !alive(ownerOf(held)))) {
+    console.error('Another build of Prysmix is running here. Wait for it to end and try again.');
+    return 1;
+  }
+  return isThere(keep) ? refuse(`${keep} holds Prysmix's data, which is still to be put back in dist after a build that was cut short`) : 0;
 }
 
 /** Runs a command in the project folder and resolves with its exit code. */

@@ -389,6 +389,10 @@ async function openFirstOf(paths: readonly string[]): Promise<void> {
 
 /** The newest request that was a launch's. */
 let launch = 0;
+/** Settles once the launch files asked for last have been read. */
+let reading: Promise<unknown> = Promise.resolve();
+/** What a launch read when another had come already, for that one to open. */
+let overtaken: string[] = [];
 
 /**
  * Opens what the backend queued: files from the command line, Open with, or a second
@@ -398,11 +402,21 @@ let launch = 0;
  * answers: whatever the user opens meanwhile stays.
  */
 async function openLaunchFiles(atBoot = false): Promise<void> {
-  state.request += 1;
-  launch = state.request;
+  const own = ++state.request;
+  launch = own;
   let files: string[] = [];
   try {
-    files = await tiny().api.call('consumeLaunchFiles');
+    // One launch reads the queue at a time, in turn, so that the last of them has the newest files.
+    const read = reading.then(() => tiny().api.call('consumeLaunchFiles'));
+    reading = read.catch(() => undefined);
+    files = await read;
+    if (own !== launch) {
+      // Two launches at once share a queue, which the first may have emptied for both: the newest opens these if there is nothing newer.
+      if (files.length) overtaken = files;
+      return;
+    }
+    if (!files.length) files = overtaken;
+    overtaken = [];
     if (!files.length && atBoot) {
       const restored = await tiny().api.call('restoreAfterReload');
       if (restored) files = [restored];
@@ -410,8 +424,8 @@ async function openLaunchFiles(atBoot = false): Promise<void> {
   } catch (err) {
     log('Reading launch files', err);
   }
-  // Two launches at once share a queue, which the first call empties for both.
-  if (files.length && launch === state.request) await openFirstOf(files);
+  // Something newer may have been opened meanwhile, or another launch may be on its way.
+  if (files.length && own === state.request) await openFirstOf(files);
 }
 
 async function pickAndOpen(): Promise<void> {

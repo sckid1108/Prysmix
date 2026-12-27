@@ -38,7 +38,7 @@ The backend and frontend talk only through tinyjs's bridge: the frontend calls t
 
 ## Viewers
 
-Each kind of file has a viewer module in `src/frontend/viewers/`: `media`, `image`, `cad2d`, `model3d`, and from v1.3 `pdf`, `markdown`, `html`, `text` and `table`. Each implements one interface:
+Each kind of file has a viewer module in `src/frontend/viewers/`: `media`, `image`, `cad2d`, `model3d`, from v1.3 `pdf`, `markdown`, `html`, `text` and `table`, from v1.7 `comic` and `book`, and from v1.9 `office`, `sheet` and `slides`. Each implements one interface:
 
 - `load(file, signal)`: shows the file in the viewport. It rejects with a typed error (not found, no permission, damaged, codec, too large, graphics can't show 3D, password-protected) that the shell turns into the error card. If `signal` aborts because a newer file was opened, it stops and frees what it made.
 - `dispose()`: frees everything the file used: object URLs, decoded pixels, WASM objects, Three.js geometry, materials and textures, pdf.js documents and pages, and rendered DOM, and stops playback.

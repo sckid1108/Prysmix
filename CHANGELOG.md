@@ -9,6 +9,32 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-26
+
+### Added
+
+- Word documents (`.docx`, `.docm`, `.dotx`, `.dotm`), Rich Text (`.rtf`) and OpenDocument text (`.odt`), as pages that
+  open fitted to the window and zoom. Text can be selected and copied, links inside the document work, and web links open
+  in the browser. A page may end at another place than in Word. Macros and anything else in a document never run.
+- Spreadsheets (`.xlsx`, `.xls`, `.ods`): each sheet as a tab, with its columns' letters and rows' numbers, and every cell as
+  its own format shows it. Charts, colours and pictures aren't shown.
+- Presentations (`.pptx`): the slides one under another, with their pictures, tables, shapes and charts, a slide counter,
+  zoom, and `PageUp`, `PageDown`, `Home` and `End`. Animations aren't played.
+- Nothing an office file points to on the web is fetched, and one with a password gets the card that says so.
+- `.vob`, `.3gp`, `.asf`, `.m2v` and `.divx` videos, and `.wma` sound.
+- A damaged Word, Excel, PowerPoint or OpenDocument file gets the card that says so, rather than show a number it has wrong.
+
+### Fixed
+
+- A TIFF whose camera details are damaged, as some programs leave them when they resize a photo, opens.
+- A jump to another place in an `.mpg`, `.mpeg` or large `.ts` video showed one picture for up to half a second, or none,
+  before the film went on. It now goes on from the right picture at once.
+- A gap in the sound of a damaged film was filled with silence all at once, however long it was, which could stop the film.
+- A video that two parts of Prysmix found they couldn't play at the same moment was converted twice, and one of the
+  two went on in the background.
+- A file opened with Prysmix just as its window recovered from a WebView2 crash could lose to the file shown before.
+- Two builds of Prysmix run at once in one folder could delete the built app's own settings. The second now stops and says why.
+
 ## [1.8.0] - 2026-12-25
 
 ### Added
@@ -240,7 +266,8 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.9.0
 [1.8.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.8.0
 [1.7.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.7.0
 [1.6.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.6.0

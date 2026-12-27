@@ -4,6 +4,8 @@ export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts', 'tests/viewers/**/*.test.ts'],
     environment: 'node',
+    // A few load whole libraries or unpack large files, which takes over the usual 5 s on a busy machine.
+    testTimeout: 30_000,
     restoreMocks: true,
     unstubGlobals: true,
     // pdfjs-dist 6.5.438's worker leaves this rejection unhandled when a document read in pieces is

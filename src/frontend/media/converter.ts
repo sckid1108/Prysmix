@@ -20,8 +20,10 @@ const KEY_EVERY = 2 * SECOND;
 const DRIFT = SECOND / 20;
 /** How far the picture may be ahead of the sound before the sound is taken to have a gap. */
 const SOUND_LAG = 5 * SECOND;
-/** Pictures waiting for the encoder before decoding waits for it. */
+/** Pictures, or stretches of sound, waiting for the encoder before what makes them waits for it. */
 const MAX_QUEUED = 8;
+/** How far before the place asked for to look, at most, for a picture to start from. */
+const MAX_BACK = 32 * SECOND;
 /** How long to work before letting messages in, in ms. */
 const TURN_MS = 10;
 /** Broken packets in a row before the stream is given up. */
@@ -130,6 +132,21 @@ function breathe(): Promise<void> {
     port1.onmessage = () => { port1.close(); resolve(); };
     port2.postMessage(null);
   });
+}
+
+/** Whether the run was told to stop, which may be while anything is waited for. */
+const isOver = (run: Run): boolean => run.stopped;
+
+/** Waits until the encoder has room for more. */
+async function roomIn(encoder: VideoEncoder | AudioEncoder | null, run: Run): Promise<void> {
+  while (encoder?.state === 'configured' && encoder.encodeQueueSize > MAX_QUEUED && !run.stopped) {
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); encoder.removeEventListener('dequeue', done); resolve(); };
+      // Not every WebView says so.
+      const timer = setTimeout(done, 20);
+      encoder.addEventListener('dequeue', done);
+    });
+  }
 }
 
 /** One stretch of converting, from one place in the film on. */
@@ -259,12 +276,52 @@ export class Converter {
     this.engines.send({ kind: 'failed', reason: err instanceof ViewerError ? err.reason : 'damaged', detail: err instanceof Error ? err.message : String(err) });
   }
 
+  /** Goes to `time`. False if the file can't be looked up a time in, nor read from its start again. */
+  private async go(time: number): Promise<boolean> {
+    const { demux, decode } = this.engines;
+    const err = await demux.ccall('demux_seek', 'number', ['number'], [time + this.origin], { async: true });
+    decode._decode_flush();
+    return err >= 0;
+  }
+
+  /** Whether the first picture that can be decoded from here is the one at `from`, or before it. */
+  private async reaches(run: Run, from: number, { frameRate }: Stream): Promise<boolean> {
+    const { demux, decode } = this.engines;
+    for (let i = 0; i < MAX_MEASURED && !run.stopped; i++) {
+      const kind = await demux.ccall('demux_next', 'number', [], [], { async: true });
+      if (kind < 0) break;
+      if (kind !== 0) continue;
+      this.pass(0);
+      // One with no time of its own can't be told.
+      if (decode._decode_next(0) > 0) return !(decode._frame_time() - this.origin > from + 1.5 * (frameRate > 0 ? SECOND / frameRate : SECOND / 25));
+    }
+    return false;
+  }
+
+  /**
+   * Goes to where to decode from, for the picture at `from` to be there: what is before it is decoded and left out. An
+   * MPEG, a VOB or a transport stream says nothing of which pictures stand alone, so the first that can be decoded
+   * after a seek may be well past it, or there may be none: then further back it is, and at last to the file's start.
+   */
+  private async seek(run: Run, from: number): Promise<void> {
+    /** Looks from `time` on, and goes back there if the picture can be had from there. */
+    const settles = async (time: number): Promise<boolean> => await this.go(time) && (!this.picture || (await this.reaches(run, from, this.picture) && this.go(time)));
+    for (let back = 0; !run.stopped; back = back === 0 ? SECOND : back * 2) {
+      const at = Math.max(0, from - back);
+      if (await settles(at)) return;
+      if (at > 0 && back < MAX_BACK) continue;
+      // No time of its own is as early as this, so it is the file's first byte, which a seek to its first time may miss.
+      if (at === 0 && await settles(-this.origin - MAX_BACK)) return;
+      // The picture may start later than that, or be too far from the one before it.
+      if (!isOver(run) && !await this.go(at) && !await this.go(0)) throw new ViewerError('damaged');
+      return;
+    }
+  }
+
   private async convert(run: Run, from: number): Promise<void> {
     const { demux, decode, send } = this.engines;
-    if (!this.untouched || from > 0) {
-      await demux.ccall('demux_seek', 'number', ['number'], [from + this.origin], { async: true });
-      decode._decode_flush();
-    }
+    if (!this.untouched || from > 0) await this.seek(run, from);
+    if (isOver(run)) return;
     this.untouched = false;
 
     const errors: Error[] = [];
@@ -276,6 +333,17 @@ export class Converter {
     try {
       let turn = performance.now();
       let broken = 0;
+      /** Lets messages in, when it has worked for long enough. */
+      const pause = async (): Promise<void> => {
+        if (performance.now() - turn <= TURN_MS) return;
+        await breathe();
+        turn = performance.now();
+      };
+      const rest = async (): Promise<void> => {
+        send({ kind: 'resting', run: run.id });
+        await new Promise<void>((resolve) => { run.wake = resolve; });
+        run.wake = () => undefined;
+      };
       /** Takes all the decoder has ready. */
       const drain = async (kind: 0 | 1): Promise<void> => {
         for (;;) {
@@ -292,9 +360,12 @@ export class Converter {
         // Far enough: both tracks, as the player needs both.
         const ready = Math.min(pictures?.end ?? Infinity, sounds?.end ?? Infinity);
         if (ready >= run.until) {
-          send({ kind: 'resting', run: run.id });
-          await new Promise<void>((resolve) => { run.wake = resolve; });
-          run.wake = () => undefined;
+          await rest();
+          continue;
+        }
+        // Silence that is still to be made for a gap comes before any more of the file.
+        if (sounds?.isBehind && sounds.end < run.until) {
+          await sounds.advance(run, pause);
           continue;
         }
         const kind = await demux.ccall('demux_next', 'number', [], [], { async: true });
@@ -304,14 +375,12 @@ export class Converter {
           await drain(kind as 0 | 1);
           if (broken > MAX_BROKEN) throw new ViewerError('damaged');
         }
-        if (pictures && sounds && pictures.end - sounds.end > SOUND_LAG) sounds.fillTo(pictures.end - SOUND_LAG / 2);
+        if (pictures && sounds && pictures.end - sounds.end > SOUND_LAG) sounds.expect(pictures.end - SOUND_LAG / 2);
+        await sounds?.advance(run, pause);
         const [err] = errors;
         if (err) throw err;
         if (pictures) await pictures.catchUp(run);
-        if (performance.now() - turn > TURN_MS) {
-          await breathe();
-          turn = performance.now();
-        }
+        await pause();
       }
       if (run.stopped) return;
       for (const kind of [0, 1] as const) {
@@ -319,6 +388,12 @@ export class Converter {
         decode._decode_send(kind, NaN, NaN, 0, 0, 1);
         await drain(kind);
       }
+      // The file has ended, but not what is made of its sound.
+      while (sounds?.isBehind && !isOver(run)) {
+        if (sounds.end >= run.until) await rest();
+        else await sounds.advance(run, pause);
+      }
+      if (isOver(run)) return;
       await Promise.all([pictures?.finish(), sounds?.finish()]);
       const [err] = errors;
       if (err) throw err;
@@ -399,16 +474,8 @@ class PictureEncoder {
   }
 
   /** Waits until the encoder has room for more. */
-  async catchUp(run: Run): Promise<void> {
-    while (this.encoder?.state === 'configured' && this.encoder.encodeQueueSize > MAX_QUEUED && !run.stopped) {
-      const { encoder } = this;
-      await new Promise<void>((resolve) => {
-        const done = (): void => { clearTimeout(timer); encoder.removeEventListener('dequeue', done); resolve(); };
-        // Not every WebView says so.
-        const timer = setTimeout(done, 20);
-        encoder.addEventListener('dequeue', done);
-      });
-    }
+  catchUp(run: Run): Promise<void> {
+    return roomIn(this.encoder, run);
   }
 
   async finish(): Promise<void> {
@@ -428,9 +495,16 @@ class SoundEncoder {
   private readonly writer: TrackWriter;
   /** Samples encoded, of each channel. */
   private count = 0;
+  /** Sound that was decoded and is still to be encoded: what is before it, silence too, goes first. */
+  private readonly held: { at: number; data: Float32Array<ArrayBuffer> }[] = [];
+  /** Where the last of it ends, and how far silence is wanted if there is none. */
+  private reach: number;
+  private wanted: number;
   private readonly jumps = new JumpCheck();
 
   constructor(private readonly from: number, send: (bytes: Uint8Array<ArrayBuffer>) => void, errors: Error[]) {
+    this.reach = from;
+    this.wanted = from;
     this.writer = new TrackWriter('audio', (config) => ({ kind: 'audio', config }), send);
     this.encoder = new AudioEncoder({
       output: (chunk, metadata) => { this.writer.add(chunk, metadata?.decoderConfig?.description); },
@@ -442,25 +516,50 @@ class SoundEncoder {
   /** How far it has got, in microseconds. */
   get end(): number { return this.from + (this.count * SECOND) / AUDIO_SCALE; }
 
+  /** Takes the sound just decoded: `advance` encodes it. */
   add(decode: Decode, time: number): void {
     const count = decode._frame_sound();
     if (count <= 0) return;
-    const at = Number.isNaN(time) ? this.end : time;
-    if (!this.jumps.takes(at, this.end)) return;
-    let skip = 0;
-    // The first is put exactly in its place: whatever it is out by, all the rest would be too.
-    const slack = this.count === 0 ? 0 : DRIFT;
-    if (at - this.end > slack) this.fillTo(at);
-    else if (this.end - at > slack) skip = Math.round(((this.end - at) * AUDIO_SCALE) / SECOND);
-    if (skip >= count) return;
+    const end = Math.max(this.end, this.reach);
+    const at = Number.isNaN(time) ? end : time;
+    if (!this.jumps.takes(at, end)) return;
     const start = decode._sound_data() / 4;
-    this.encode(decode.HEAPF32.slice(start + skip * 2, start + count * 2));
+    this.held.push({ at, data: decode.HEAPF32.slice(start, start + count * 2) });
+    this.reach = Math.max(end, at + (count * SECOND) / AUDIO_SCALE);
   }
 
-  /** Silence as far as `time`. */
-  fillTo(time: number): void {
-    let left = Math.round(((time - this.end) * AUDIO_SCALE) / SECOND);
-    for (; left > 0; left -= AUDIO_SCALE) this.encode(new Float32Array(Math.min(left, AUDIO_SCALE) * 2));
+  /** Wants silence as far as `time`, unless there is sound. */
+  expect(time: number): void {
+    if (this.held.length === 0) this.wanted = Math.max(this.wanted, time);
+  }
+
+  /** Whether there is anything to encode of what it has been given. */
+  get isBehind(): boolean { return this.held.length > 0 || this.samplesTo(this.wanted) > 0; }
+
+  private samplesTo(time: number): number { return Math.round(((time - this.end) * AUDIO_SCALE) / SECOND); }
+
+  /**
+   * Encodes what it has been given, with silence in the gaps, but no silence past `run.until`: a gap may be hours long.
+   * `pause` lets messages in, so that it can be stopped.
+   */
+  async advance(run: Run, pause: () => Promise<void>): Promise<void> {
+    while (!run.stopped) {
+      const [next] = this.held;
+      const away = next ? this.samplesTo(next.at) : this.samplesTo(this.wanted);
+      // The first is put exactly in its place: whatever it is out by, all the rest would be too.
+      const slack = next && this.count > 0 ? (DRIFT * AUDIO_SCALE) / SECOND : 0;
+      if (away > slack) {
+        const room = Math.ceil(((run.until - this.end) * AUDIO_SCALE) / SECOND);
+        if (room <= 0) return;
+        this.encode(new Float32Array(Math.min(away, room, AUDIO_SCALE) * 2));
+      } else if (next) {
+        this.held.shift();
+        const skip = -away > slack ? -away : 0;
+        if (skip * 2 < next.data.length) this.encode(next.data.subarray(skip * 2));
+      } else return;
+      await roomIn(this.encoder, run);
+      await pause();
+    }
   }
 
   private encode(data: Float32Array<ArrayBuffer>): void {

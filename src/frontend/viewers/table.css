@@ -4,6 +4,8 @@
   /* The header's colour, from design/viewer.css: the app's own styles don't have it. */
   --title-bar: #e5ebed;
 }
+/* A cell's own spaces are part of it, and are copied with it. */
+.table-view td.spaced { white-space: pre; }
 /* The scrolling region: clear of the chevrons at the sides and the HUD below. */
 .table-view .document {
   position: absolute;

@@ -65,10 +65,15 @@ const FAST_PNG = 10;
 /** What ImageMagick reads of a file: every layer of a layered one, otherwise the first page (or a PSD's composite). */
 function readSettings(ext: string): MagickReadSettings {
   const format = RAW_FORMATS[ext] ?? NO_SIGNATURE[ext];
-  return new MagickReadSettings({
+  const settings = new MagickReadSettings({
     ...(format ? { format } : {}),
     ...(LAYERED.has(ext) ? {} : { frameIndex: 0, frameCount: 1 }),
   });
+  // A TIFF's camera details aren't shown, and a program that resized one may have left them pointing into the picture
+  // itself, which ImageMagick would give the whole file up for. Which way up it is, is a field of the TIFF's own.
+  settings.setDefine('tiff:exif-properties', 'false');
+  settings.setDefine('tiff:gps-properties', 'false');
+  return settings;
 }
 
 /** The picture upright, as PNG bytes the WebView can show. */

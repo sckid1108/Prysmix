@@ -82,6 +82,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 | 1.6.0 | The 2026-12-17 review's fixes (link containment, media on any drive, recovery reopening the file, and more), tinyjs v0.83.1 with `patches/tinyjs` on Windows, always portable on Windows |
 | 1.7.0 | Comics and e-books, more image, RAW and text formats, camera RAWs shown from their own previews, ImageMagick in a background worker, tinyjs v0.83.3 |
 | 1.8.0 | Films and sounds the WebView can't play, converted as they play by FFmpeg WASM; no blank picture where only a video's sound can be played |
+| 1.9.0 | Word, Rich Text and OpenDocument text, spreadsheets, presentations, and more video and sound types |
 
 ## Building
 
@@ -89,7 +90,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 
 It also writes `Prysmix-<version>-source.zip`. That comes from a cleaned export of the committed `HEAD`, made with the same personal-detail scrubbing and fail-closed check as the publish script (`plan/publishing`). So the source matches the built commit, with no personal details from local `agentos/` records. If the check finds a personal detail left in the export, it writes no source zip and fails.
 
-From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release checks that its tag is the version it holds, runs the typecheck, lint and unit tests, then `npm ci` and `npm run package` on three systems, each with the pinned tinyjs. Only when all of that has passed are the three platform zips and one source zip attached to that release, together: a failure anywhere leaves the release's files as they were. The pin is v0.83.3 from 2026-12-25 (v0.83.1 for 1.6.0), with Prysmix's own patch built in on Windows from the pinned source commit (`patches/tinyjs`); 1.5.1 was built with v0.82.0 and 1.5.0 with v0.78.0. The three systems are:
+From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release checks that its tag is the version it holds, runs the typecheck, lint and unit tests, then `npm ci` and `npm run package` on three systems, each with the pinned tinyjs. Only when all of that has passed are the three platform zips and one source zip attached to that release, together: a failure anywhere leaves the release's files as they were. The commit the tag names when the run starts is the one that every job after that checks out. Beside its zip each build leaves a record of that commit and of the zips' SHA-256 checksums (`Prysmix-<version>-<os>-<arch>.build.json`), which isn't part of the release. Before anything is uploaded, every file in every zip is unpacked and checked against its checksum, each platform's zip must have its programs and the three files above, the source zip exactly the commit's files, the records must be of that commit, and the tag must still name it. The pin is v0.83.3 from 2026-12-25 (v0.83.1 for 1.6.0), with Prysmix's own patch built in on Windows from the pinned source commit (`patches/tinyjs`); 1.5.1 was built with v0.82.0 and 1.5.0 with v0.78.0. The three systems are:
 
 - Windows (x64);
 - Ubuntu 22.04 (x64): the oldest glibc tinyjs supports, so the Linux zip runs on older distributions too;

@@ -170,28 +170,31 @@ export const createMediaViewer: ViewerFactory = (host) => {
         };
         /** Looking into a file the WebView couldn't play: what the player says of it meanwhile is of no interest. */
         let converting = false;
+        /** The one attempt at converting it, whatever asked for that first: the player and mpegts.js may both say that they can't play it. */
+        let conversion: Promise<void> | null = null;
 
         /**
          * Plays the file converted, in place of what failed with `error`: its codecs or its container are ones
          * the WebView doesn't have. Rejects with `error` if it can't be converted either. A video that turns
          * out to have no picture at all is left to `soundOnly`, where the WebView can play that.
          */
-        const convert = async (error: ViewerError, soundOnly?: () => void): Promise<void> => {
-          if (converted || !canConvert() || (error.reason !== 'codec' && error.reason !== 'too-large')) throw error;
+        const convert = (error: ViewerError, soundOnly?: () => void): Promise<void> => conversion ??= startConverting(error, soundOnly);
+        const startConverting = async (error: ViewerError, soundOnly?: () => void): Promise<void> => {
+          if (!canConvert() || (error.reason !== 'codec' && error.reason !== 'too-large')) throw error;
           converting = true;
           const source = await openConverted(file.path, signal).catch((err: unknown) => {
             signal.throwIfAborted();
             // Gone or unreadable is worth saying; else what the WebView said stands.
             throw err instanceof ViewerError && (err.reason === 'not-found' || err.reason === 'no-permission') ? err : new ViewerError('codec');
           });
-          if (el !== media) {
+          if (el !== media || signal.aborted) {
             source.dispose();
             return;
           }
           converting = false;
-          if (video && !source.has.has('video')) {
+          // One the WebView can play is left to it. Another, such as an .asf that is a sound, plays converted.
+          if (video && !source.has.has('video') && soundOnly) {
             source.dispose();
-            if (!soundOnly) throw error;
             soundOnly();
             return;
           }
@@ -221,7 +224,11 @@ export const createMediaViewer: ViewerFactory = (host) => {
           if (converting) return;
           const url = unsure;
           unsure = null;
+          // What it says of the file itself is of no interest once that is being converted.
+          const ofConverted = converted !== null;
           void playError(file.path).then(async (error) => {
+            if (ofConverted) throw error;
+            if (conversion) return;
             if (error.reason !== 'codec' || url === null) throw error;
             const copy = await copyUnserved(file.path, url, signal);
             if (el !== media) return;
@@ -229,7 +236,7 @@ export const createMediaViewer: ViewerFactory = (host) => {
             el.src = copied;
             void play(el);
           }).catch((err: unknown) => {
-            if (!(err instanceof ViewerError)) throw err;
+            if (!(err instanceof ViewerError) || ofConverted) throw err;
             return convert(err);
           }).catch(fail);
         };
@@ -253,12 +260,13 @@ export const createMediaViewer: ViewerFactory = (host) => {
           return;
         }
         const demuxerFailed = (err: unknown): void => {
+          if (el !== media || conversion) return;
           if (err instanceof ViewerError) convert(err).catch(fail);
           else fail(err);
         };
         playDemuxed(el, file.path, signal, () => { demuxerFailed(new ViewerError('codec')); }).then((source) => {
-          // Disposed meanwhile: nothing will stop it but this.
-          if (el !== media) {
+          // Disposed meanwhile, or given up for the converted one: nothing will stop it but this.
+          if (el !== media || conversion) {
             source.dispose();
             return;
           }

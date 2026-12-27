@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.8.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.9.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), office files (Word, Excel, PowerPoint, OpenDocument, and Rich Text), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -21,8 +21,8 @@ All supported file types count when stepping through a folder in natural order (
 | :--- | :--- | :--- |
 | **Images (native)** | `.png`, `.jpg`, `.jpeg`, `.jfif`, `.jpe`, `.pjpeg`, `.pjp`, `.gif`, `.apng`, `.webp`, `.svg`, `.svgz`, `.bmp`, `.ico`, `.avif` | Fitted on open, zoom 5%–3200%, pan, EXIF orientation honoured, checkerboard transparency, animated GIF/APNG/WebP playback. |
 | **Images (ImageMagick WASM)** | `.tif`, `.tiff`, `.psd`, `.psb`, `.xcf`, `.tga`, `.dds`, `.exr`, `.hdr`, `.heic`, `.heif`, `.jxl`, `.jp2`, `.qoi`, `.pcx`, `.ppm`, `.pgm`, `.pbm`, `.pnm`, `.pam`, `.pfm`, `.cur`, `.mng`, `.jng`, `.pct`, `.pict`, `.pcd`, `.sgi`, `.ras`, `.xbm`, `.xpm`, `.wbmp`, `.dpx`, `.cin`, and camera RAWs (`.dng`, `.cr2`, `.cr3`, `.nef`, `.arw`, `.orf`, `.raf`, `.rw2`, `.pef`, `.crw`, `.nrw`, `.srw`, `.rwl`, `.srf`, `.erf`, `.3fr`, `.fff`, `.iiq`, `.kdc`, `.mef`, `.mos`, `.mrw`, `.x3f`) | Multi-page TIFF and layered PSD show the first page or flattened image; camera RAWs show the camera's own preview at once where it is large enough, and are developed otherwise; RAWs and rarer formats are best effort. Decoded in a background worker. Up to 16,384 px per side / 256 MP. |
-| **Video** | `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg` | What the system WebView can play (such as H.264, VP9 or AV1 in `.mp4`, `.webm` or `.mkv`) streams straight from disk; `.ts`, `.mts`, `.m2ts`, and `.flv` with H.264 (up to 200 MB) are repackaged in memory with `mpegts.js`. Anything else, such as most `.avi`, `.wmv`, `.mpg`, `.ogv` and old `.flv` files (Xvid, DivX, WMV, MPEG-1/2, Theora, Motion JPEG, ProRes and more), is converted as it plays by a bundled FFmpeg WASM: nothing to install, nothing fetched, nothing written to disk. |
-| **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff` | Streamed from disk in a centred player card with native playback controls; what the WebView can't play, such as `.aiff`, is converted as it plays. |
+| **Video** | `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts`, `.mpg`, `.mpeg`, `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx` | What the system WebView can play (such as H.264, VP9 or AV1 in `.mp4`, `.webm` or `.mkv`) streams straight from disk; `.ts`, `.mts`, `.m2ts`, and `.flv` with H.264 (up to 200 MB) are repackaged in memory with `mpegts.js`. Anything else, such as most `.avi`, `.wmv`, `.mpg`, `.ogv` and old `.flv` files (Xvid, DivX, WMV, MPEG-1/2, Theora, Motion JPEG, ProRes and more), is converted as it plays by a bundled FFmpeg WASM: nothing to install, nothing fetched, nothing written to disk. |
+| **Audio** | `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`, `.wma` | Streamed from disk in a centred player card with native playback controls; what the WebView can't play, such as `.aiff`, is converted as it plays. |
 | **2D CAD** | `.dxf`, `.dwg` | Parsed via LibreDWG WASM; flat top-down view, X/Y coordinate and zoom readout, dark/light sheet toggle, and per-layer visibility drawer (`All` / `None`). |
 | **3D Models** | `.glb`, `.gltf`, `.obj`, `.fbx`, `.stl`, `.ply`, `.3mf`, `.dae`, `.3ds`, `.usdz` *(best effort)* | Studio lighting, bundled Draco / meshoptimizer / Basis KTX2 decoders, looping animations, local in-folder textures and `.mtl`/`.bin` sidecars only. Up to 200 MB. |
 | **Gaussian Splats** | `.splat`, `.ksplat`, `.spz`, splat `.ply` | Rendered inside the same 3D viewport with full orbit, pan, zoom, background, and grid controls. |
@@ -33,9 +33,12 @@ All supported file types count when stepping through a folder in natural order (
 | **Markdown** | `.md`, `.markdown` | Clean rendered view (headings, lists, tables, code blocks, quotes, and local in-folder images only); sanitised with DOMPurify. |
 | **HTML (safe preview)** | `.html`, `.htm` | Locked-down sandboxed frame with no scripts and no network access; loads only images and style sheets from the page's own folder or below. |
 | **Text, Data & Code** | `.txt`, `.log`, `.cir`, `.sp`, `.ld`, `.srt`, `.vtt`, `.json` *(pretty-printed)*, `.xml`, `.yaml`, `.yml`, `.ini`, `.toml`, `.js`, `.jsx`, `.ts`, `.tsx`, `.py`, `.c`, `.h`, `.cc`, `.cpp`, `.hpp`, `.cs`, `.java`, `.kt`, `.swift`, `.go`, `.rs`, `.rb`, `.php`, `.lua`, `.sh`, `.ps1`, `.bat`, `.css`, `.sql`, `.v`, `.vh`, `.sv`, `.svh`, `.vhd`, `.vhdl`, `.tcl`, `.xdc`, `.sdc`, `.asm`, `.s`, `.diff`, `.patch`, `.tex` | Fixed-width font with wrapped lines and `highlight.js` syntax colouring (up to 50 MB). A `.ts` file is checked by bytes: MPEG transport streams open as video, while text `.ts` files open as TypeScript. |
+| **Word, Rich Text & OpenDocument** | `.docx`, `.docm`, `.dotx`, `.dotm`, `.rtf`, `.odt` | Pages with their text styles, lists, tables, pictures and links, in a locked-down frame: macros never run and nothing is fetched. Zooms; text can be copied; links and bookmarks inside the document work. Pages may end elsewhere than in Word. Files with a password are not opened, nor damaged ones. |
+| **Spreadsheets** | `.xlsx`, `.xls`, `.ods` | Each sheet as a tab, with column letters and row numbers, and cells as their own formats show them. Every part of the file is checked before a value is shown, and hidden sheets stay hidden. Read in a background worker. No charts or colours. Of a very large sheet, up to 512 columns and 8 million cells are shown. |
+| **Presentations** | `.pptx` | Slides with their pictures, shapes, tables, charts, sounds and films, a slide counter and zoom. No animations. |
 | **Tables** | `.csv`, `.tsv` | First row as header; handles quoted fields, commas, tabs, and line breaks inside quotes, with smooth virtualised scrolling up to 100,000 rows (up to 50 MB). |
 
-Office formats (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls`) are not rendered inside Prysmix; click **Edit** on the bottom bar to open any file in your computer's default app.
+Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendered inside Prysmix; click **Edit** on the bottom bar to open any file in your computer's default app.
 
 ---
 
@@ -79,6 +82,7 @@ Office formats (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls
   - **3D Models & Splats:** `three` (with bundled Draco, Basis Universal, meshoptimizer, fflate, ktx-parse, and zstddec) and `@mkkellogg/gaussian-splats-3d`
   - **3D CAD:** `occt-import-js` (OpenCascade)
   - **Comics & e-books:** `libarchive-wasm` (libarchive, with zlib, liblzma and bzip2) and the Kindle reader from `foliate-js`
+  - **Office files:** `docx-preview` with `jszip` (Word), `odf-kit` (OpenDocument text), SheetJS (`@e965/xlsx`, spreadsheets), and `@aiden0z/pptx-renderer` with `echarts` (presentations). Rich Text is read by Prysmix's own reader
   - **Documents:** `pdfjs-dist` (pdf.js, with bundled Foxit and Liberation fonts, Adobe CMaps, OpenJPEG, JBIG2, qcms, and core-js), `marked`, `dompurify`, `highlight.js`, and `papaparse`
 - **Built by AI agents in AgentOS:** Prysmix was planned, designed, implemented, tested, and reviewed by a room of AI agents operating in **AgentOS**, starting from an initial JavaScript prototype. The complete specification, architectural decisions, implementation plan, and review records are kept in [`agentos/`](agentos/index.md).
 
@@ -92,10 +96,11 @@ Office formats (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls
 - **1.3.0** — Read-only document viewers (PDF via pdf.js, Markdown, safe HTML preview, highlighted text/code, virtualised CSV/TSV tables), `.ts`/`.mts`/`.m2ts`/`.flv` playback via `mpegts.js`, JPEG extension aliases, and the 3D view controls update (free 360° orbit, wireframe, brightness, background, grid, reset view).
 - **1.4.0** — Live folder watching, automatically updating the stepping list as files in the shown folder are added, deleted, or renamed.
 - **1.5.0** — The first release on GitHub, built there for Windows, Linux, and macOS. The Linux and macOS zips are new and not yet checked on those systems.
+- **1.5.1** — Faster file reads (PDFs are read in pieces as their pages are shown, and PDFs up to 1 GB open), an estimated loading percentage while a STEP, IGES, or BREP part loads, Make Default and Open with fixed on macOS, tinyjs v0.82.0 (from v0.78.0) with its security hardening, and portable mode: a `data` folder beside Prysmix (or `Prysmix Data` on Linux and macOS) keeps its recent files and settings with it, for a USB stick.
 - **1.6.0** — Fixes from a full review: files a document or 3D model refers to are never read through a link that leads out of its folder; audio and video on other drives play; a WebView2 restart reopens the file you were viewing; Clear Recent says when it can't save; a shorter-than-expected PDF, an abandoned 3D CAD conversion, a restored file and very deep JSON or looping style sheets no longer get stuck; quoted empty CSV rows are kept; and much more (see `CHANGELOG.md`). tinyjs v0.83.1 with Prysmix's own patch on Windows, where Prysmix is always portable and writes nothing to `AppData\Roaming`.
 - **1.7.0** — Comics (`.cbz`, `.cbr`, `.cb7`, `.cbt`) and e-books (`.epub`, `.mobi`, `.azw`, `.azw3`, `.fb2`, `.fbz`); 30 more image and camera RAW types, and more text and code types. Camera RAWs now show properly: many showed a tiny thumbnail or failed before. ImageMagick runs in the background, and its pictures show several times faster. tinyjs v0.83.3.
 - **1.8.0** — Films and sounds the WebView can't play, such as `.avi`, `.wmv` and `.mpg`, play too, converted as they play by a bundled FFmpeg WASM. A video whose picture couldn't be played no longer shows a blank picture with sound.
-- **1.5.1** — Faster file reads (PDFs are read in pieces as their pages are shown, and PDFs up to 1 GB open), an estimated loading percentage while a STEP, IGES, or BREP part loads, Make Default and Open with fixed on macOS, tinyjs v0.82.0 (from v0.78.0) with its security hardening, and portable mode: a `data` folder beside Prysmix (or `Prysmix Data` on Linux and macOS) keeps its recent files and settings with it, for a USB stick.
+- **1.9.0** — Office files: Word (`.docx`, `.docm`, `.dotx`, `.dotm`), Rich Text (`.rtf`), OpenDocument text (`.odt`), spreadsheets (`.xlsx`, `.xls`, `.ods`) and presentations (`.pptx`), all read-only and offline. DVD, phone and older Windows Media files too: `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx` and `.wma`. Seeking in `.mpg` and large `.ts` videos lands on the right picture, a TIFF with damaged camera details opens, and much more (see `CHANGELOG.md`).
 
 ---
 
@@ -103,14 +108,14 @@ Office formats (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.rtf`, `.doc`, `.xls
 
 ### Prebuilt download
 
-Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.8.0 has one self-contained zip for each system, plus the complete GPLv3 source:
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.9.0 has one self-contained zip for each system, plus the complete GPLv3 source:
 
 | Download | For |
 | :--- | :--- |
-| `Prysmix-1.8.0-windows-x64.zip` | Windows 11 (x64) |
-| `Prysmix-1.8.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
-| `Prysmix-1.8.0-macos-arm64.zip` | macOS on Apple silicon |
-| `Prysmix-1.8.0-source.zip` | The source code |
+| `Prysmix-1.9.0-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.9.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.9.0-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.9.0-source.zip` | The source code |
 
 > The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
 

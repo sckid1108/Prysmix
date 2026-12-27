@@ -1,0 +1,13 @@
+/* Word-processor files: pages in the HTML preview's kind of frame, with the zoom tools over it, as the e-book viewer's are. */
+.viewer.office { --media-footer: calc(var(--control) + var(--edge) * 2); }
+.office .document {
+  position: absolute;
+  inset: var(--media-footer) var(--media-footer) var(--media-footer);
+}
+.office .document iframe {
+  display: block;
+  box-sizing: border-box;
+  width: var(--measure-100pct);
+  height: var(--measure-100pct);
+  border: var(--measure-1px) solid var(--line);
+}

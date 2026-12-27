@@ -1,7 +1,7 @@
 {
   "name": "prysmix",
   "title": "Prysmix",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "id": "com.tenuvahdesigns.prysmix",
   "size": "1024x768",
   "icon": "assets/icon.png",
@@ -29,8 +29,8 @@
     "xbm", "xpm", "wbmp", "dpx", "cin",
     "dng", "cr2", "cr3", "nef", "arw", "orf", "raf", "rw2", "pef", "crw", "nrw", "srw", "rwl", "srf", "erf",
     "3fr", "fff", "iiq", "kdc", "mef", "mos", "mrw", "x3f",
-    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg",
-    "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff",
+    "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "ts", "mts", "m2ts", "mpg", "mpeg", "vob", "3gp", "asf", "m2v", "divx",
+    "mp3", "wav", "flac", "aac", "m4a", "ogg", "opus", "aiff", "wma",
     "dxf", "dwg",
     "glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "dae", "3ds", "usdz",
     "splat", "ksplat", "spz",
@@ -45,6 +45,9 @@
     "md", "markdown",
     "html", "htm",
     "cbz", "cbr", "cb7", "cbt",
-    "epub", "mobi", "azw", "azw3", "fb2", "fbz"
+    "epub", "mobi", "azw", "azw3", "fb2", "fbz",
+    "docx", "docm", "dotx", "dotm", "rtf", "odt",
+    "xlsx", "xls", "ods",
+    "pptx"
   ]
 }

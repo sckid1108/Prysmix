@@ -31,8 +31,8 @@ const SPEC: Record<FileKind, { release: Release; extensions: string[] }> = {
       '3fr', 'fff', 'iiq', 'kdc', 'mef', 'mos', 'mrw', 'x3f',
     ],
   },
-  video: { release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg'] },
-  audio: { release: 'v1', extensions: ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'aiff'] },
+  video: { release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', 'vob', '3gp', 'asf', 'm2v', 'divx'] },
+  audio: { release: 'v1', extensions: ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'aiff', 'wma'] },
   'cad-2d': { release: 'v1.1', extensions: ['dxf', 'dwg'] },
   'mesh-3d': { release: 'v1.2', extensions: ['glb', 'gltf', 'obj', 'fbx', 'stl', 'ply', '3mf', 'dae', '3ds', 'usdz'] },
   'splat-3d': { release: 'v1.2', extensions: ['splat', 'ksplat', 'spz'] },
@@ -55,12 +55,16 @@ const SPEC: Record<FileKind, { release: Release; extensions: string[] }> = {
   // Written out from spec/requirements/books.
   comic: { release: 'v1.7', extensions: ['cbz', 'cbr', 'cb7', 'cbt'] },
   ebook: { release: 'v1.7', extensions: ['epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz'] },
+  // Written out from spec/requirements/documents.
+  office: { release: 'v1.9', extensions: ['docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt'] },
+  spreadsheet: { release: 'v1.9', extensions: ['xlsx', 'xls', 'ods'] },
+  slides: { release: 'v1.9', extensions: ['pptx'] },
 };
 
 const ROWS = (Object.keys(SPEC) as FileKind[]).flatMap((kind) =>
   SPEC[kind].extensions.map((ext) => [ext, kind, SPEC[kind].release] as const)
 );
-/** What this build shows: every kind of every release up to v1.7. */
+/** What this build shows: every kind of every release up to v1.9. */
 const SHOWN = ROWS.map(([ext]) => ext);
 
 describe('getExtension', () => {
@@ -101,8 +105,8 @@ describe('each extension in the spec', () => {
     expect([...ALL_EXTENSIONS].sort()).toEqual(ROWS.map(([ext]) => ext).sort());
   });
 
-  it('leave .mtl, .mid and the Office formats unknown', () => {
-    const notSupported = ['docx', 'xlsx', 'pptx', 'odt', 'ods', 'rtf', 'doc', 'xls'].map((ext) => `a.${ext}`);
+  it('leave .mtl, .mid and the office formats Prysmix has no viewer for unknown', () => {
+    const notSupported = ['doc', 'dot', 'ppt', 'pps', 'odp', 'vsdx', 'one'].map((ext) => `a.${ext}`);
     for (const path of ['a.mtl', 'a.mid', 'a.midi', 'a.raw', ...notSupported, 'noextension']) {
       expect(classifyFile(path), path).toBeNull();
       expect(fileRelease(path), path).toBeNull();
@@ -118,13 +122,13 @@ describe('each extension in the spec', () => {
 });
 
 describe('the running release', () => {
-  it('is v1.7', () => {
-    expect(CURRENT_RELEASE).toBe('v1.7');
+  it('is v1.9', () => {
+    expect(CURRENT_RELEASE).toBe('v1.9');
   });
 
-  it('shows images, video, audio, 2D CAD, 3D meshes, splats, 3D CAD, PDF, text, data and code, tables, Markdown, HTML, comics and e-books', () => {
+  it('shows images, video, audio, 2D CAD, 3D meshes, splats, 3D CAD, PDF, text, data and code, tables, Markdown, HTML, comics, e-books and office files', () => {
     expect([...viewableKinds()].sort()).toEqual([
-      'audio', 'cad-2d', 'cad-3d', 'code', 'comic', 'data', 'ebook', 'html', 'magick-image', 'markdown', 'mesh-3d', 'native-image', 'pdf', 'splat-3d', 'table', 'text', 'video',
+      'audio', 'cad-2d', 'cad-3d', 'code', 'comic', 'data', 'ebook', 'html', 'magick-image', 'markdown', 'mesh-3d', 'native-image', 'office', 'pdf', 'slides', 'splat-3d', 'spreadsheet', 'table', 'text', 'video',
     ]);
   });
 
@@ -142,7 +146,7 @@ describe('the running release', () => {
   });
 
   it('has a viewer for every kind it knows, so none is left to come', () => {
-    expect([...viewableKinds('v1.7')].sort()).toEqual(Object.keys(SPEC).sort());
+    expect([...viewableKinds('v1.9')].sort()).toEqual(Object.keys(SPEC).sort());
   });
 
   it('adds comics and e-books in v1.7', () => {
@@ -150,6 +154,13 @@ describe('the running release', () => {
     expect(viewableKinds('v1.3').has('ebook')).toBe(false);
     expect(viewableKinds('v1.7').has('comic')).toBe(true);
     expect(viewableKinds('v1.7').has('ebook')).toBe(true);
+  });
+
+  it('adds office files in v1.9', () => {
+    for (const kind of ['office', 'spreadsheet', 'slides'] as const) {
+      expect(viewableKinds('v1.7').has(kind)).toBe(false);
+      expect(viewableKinds('v1.9').has(kind)).toBe(true);
+    }
   });
 
   it('showed only images, video and audio in v1', () => {
@@ -180,7 +191,7 @@ describe('isSupportedFile and isViewableFile', () => {
 
   it('tell a known type apart from an unknown one', () => {
     expect([isSupportedFile('a.step'), isViewableFile('a.step')]).toEqual([true, true]);
-    expect([isSupportedFile('a.docx'), isViewableFile('a.docx')]).toEqual([false, false]);
+    expect([isSupportedFile('a.doc'), isViewableFile('a.doc')]).toEqual([false, false]);
   });
 
   it('say the documents can be shown', () => {

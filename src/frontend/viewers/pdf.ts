@@ -1,16 +1,12 @@
 import './pdf.css';
 import { type FileSource, openFileSource, readFileErrorOf } from '../../shared/bridge';
 import { type Cancellable, openPdf, type PdfDocument, type PdfLoading, type PdfPage } from '../documents/pdfjs';
+import { MAX_SCALE, MIN_SCALE, stepZoom } from './page-tools';
 import { type SnapRect, type Viewer, ViewerError } from './types';
 import { wheelFactor } from './zoom';
 
 /** PDFs over 1 GB get the "too large" card (spec/requirements/documents). They're read in pieces, so needn't fit in memory whole. */
 export const MAX_PDF_BYTES = 1024 * 1024 * 1024;
-
-/** The zoom levels zoom in and out step through, as scales where 1 is 100%. */
-export const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4] as const;
-const MIN_SCALE = ZOOM_STEPS[0];
-const MAX_SCALE = ZOOM_STEPS[ZOOM_STEPS.length - 1] ?? 4;
 
 /** The pages' margin each side, in CSS pixels: --edge, as pdf.css pads the page column. */
 const PAGE_MARGIN = 20;
@@ -102,12 +98,6 @@ interface Slot {
 }
 
 const asViewerError = (err: unknown): ViewerError => (err instanceof ViewerError ? err : new ViewerError(readFileErrorOf(err) ?? 'damaged'));
-
-/** The next zoom step past `scale`, up (1) or down (-1). */
-export function stepZoom(scale: number, direction: 1 | -1): number {
-  const next = direction > 0 ? ZOOM_STEPS.find((s) => s > scale + 1e-6) : [...ZOOM_STEPS].reverse().find((s) => s < scale - 1e-6);
-  return next ?? (direction > 0 ? MAX_SCALE : MIN_SCALE);
-}
 
 /** The scale that fits a page `pageWidth` CSS pixels wide (at 100%) across `areaWidth`, inside the zoom limits. */
 export function fitWidthScale(pageWidth: number, areaWidth: number): number {

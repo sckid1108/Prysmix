@@ -2,11 +2,11 @@ import { baseName } from './paths';
 import { decodeText } from './text';
 
 /** Prysmix's releases, oldest first. */
-export const RELEASES = ['v1', 'v1.1', 'v1.2', 'v1.3', 'v1.7'] as const;
+export const RELEASES = ['v1', 'v1.1', 'v1.2', 'v1.3', 'v1.7', 'v1.9'] as const;
 export type Release = (typeof RELEASES)[number];
 
 /** The release this build is. Kinds from later releases get the "coming soon" card. */
-export const CURRENT_RELEASE: Release = 'v1.7';
+export const CURRENT_RELEASE: Release = 'v1.9';
 
 export type FileKind =
   | 'native-image'
@@ -25,7 +25,10 @@ export type FileKind =
   | 'code'
   | 'table'
   | 'comic'
-  | 'ebook';
+  | 'ebook'
+  | 'office'
+  | 'spreadsheet'
+  | 'slides';
 
 export interface FormatFamily {
   kind: FileKind;
@@ -58,8 +61,8 @@ export const FORMATS: readonly FormatFamily[] = [
       '3fr', 'fff', 'iiq', 'kdc', 'mef', 'mos', 'mrw', 'x3f',
     ],
   },
-  { kind: 'video', release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg'] },
-  { kind: 'audio', release: 'v1', extensions: ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'aiff'] },
+  { kind: 'video', release: 'v1', extensions: ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', 'vob', '3gp', 'asf', 'm2v', 'divx'] },
+  { kind: 'audio', release: 'v1', extensions: ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'aiff', 'wma'] },
   { kind: 'cad-2d', release: 'v1.1', extensions: ['dxf', 'dwg'] },
   { kind: 'mesh-3d', release: 'v1.2', extensions: ['glb', 'gltf', 'obj', 'fbx', 'stl', 'ply', '3mf', 'dae', '3ds', 'usdz'] },
   { kind: 'splat-3d', release: 'v1.2', extensions: ['splat', 'ksplat', 'spz'] },
@@ -82,6 +85,9 @@ export const FORMATS: readonly FormatFamily[] = [
   { kind: 'table', release: 'v1.3', extensions: ['csv', 'tsv'] },
   { kind: 'comic', release: 'v1.7', extensions: ['cbz', 'cbr', 'cb7', 'cbt'] },
   { kind: 'ebook', release: 'v1.7', extensions: ['epub', 'mobi', 'azw', 'azw3', 'fb2', 'fbz'] },
+  { kind: 'office', release: 'v1.9', extensions: ['docx', 'docm', 'dotx', 'dotm', 'rtf', 'odt'] },
+  { kind: 'spreadsheet', release: 'v1.9', extensions: ['xlsx', 'xls', 'ods'] },
+  { kind: 'slides', release: 'v1.9', extensions: ['pptx'] },
 ];
 
 const FAMILY_BY_EXTENSION: ReadonlyMap<string, FormatFamily> = new Map(

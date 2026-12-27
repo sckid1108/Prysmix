@@ -24,7 +24,7 @@ verified:
 
 ## Formats
 
-Video: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts` (from 1.3.0), `.mpg`, `.mpeg`. Audio: `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`.
+Video: `.mp4`, `.m4v`, `.mov`, `.webm`, `.mkv`, `.avi`, `.ogv`, `.wmv`, `.flv`, `.ts`, `.mts`, `.m2ts` (from 1.3.0), `.mpg`, `.mpeg`, and from 1.9.0 `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx`. Audio: `.mp3`, `.wav`, `.flac`, `.aac`, `.m4a`, `.ogg`, `.opus`, `.aiff`, and from 1.9.0 `.wma`.
 
 They play through the WebView's own `<video>` and `<audio>` player, so what actually plays depends on the computer: WebView2 on Windows plays what Edge plays, WebKitGTK on Linux plays what the installed GStreamer plugins play, and WebKit on macOS plays what Safari plays. A file it can't play is converted as it plays (from 1.8.0, below), and one that can't be converted either gets the codec error card, never a black or silent screen. `.mid` and `.midi` aren't supported: the WebView can't play them.
 
@@ -35,6 +35,7 @@ They play through the WebView's own `<video>` and `<audio>` player, so what actu
 - It is read in 1 MB blocks and converted about 20 s ahead of where it is playing, so a large film starts in a second or two and never fills memory. Nothing is written to disk or fetched.
 - A video whose sound the WebView can play but not its picture (such as Xvid in an `.mp4`) is converted too: it must not show a blank picture with sound. One with no picture in it at all plays its sound.
 - HEVC isn't converted (it plays where the WebView itself can). A film with a picture codec FFmpeg isn't built with gets the codec card, never its sound alone. The formats and codecs are listed in `scripts/ffmpeg/build.sh`.
+- A seek starts from a picture that stands alone, before the place asked for if need be, so the first picture shown is the one that belongs there. A gap in the sound is filled with silence no further ahead than the rest is converted.
 - A damaged file plays as far as it can be read. Seeking past the end of one that was cut short starts it again.
 - It needs WebCodecs and Media Source Extensions. A WebView without them (WebKitGTK may lack them) shows the codec card as before.
 

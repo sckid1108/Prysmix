@@ -34,6 +34,7 @@ verified:
 
 - On opening, the image is **fitted**: a large image is scaled down to fit the window, and one smaller than the window is shown at actual size, centred.
 - The photo's EXIF orientation is honoured, so phone pictures show the right way up.
+- A TIFF's camera details (its EXIF and GPS fields) aren't read, as nothing shows them, and one whose pointers to them are broken still opens. Which way up it is comes from a field of the TIFF itself.
 - Animated GIF, APNG and WebP play their animation. Multi-page TIFF and layered PSD show the first page or the flattened image.
 - Transparent areas show a subtle checkerboard.
 

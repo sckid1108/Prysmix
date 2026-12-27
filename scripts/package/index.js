@@ -7,11 +7,13 @@
 // release/README.txt, LICENSE.txt and THIRD_PARTY_LICENSES.txt into a Prysmix folder, as
 // spec/requirements/packaging describes. Executable bits and symlinks are kept, so the .app opens and
 // its signature holds after unzipping. It also writes release-out/Prysmix-<version>-source.zip, the
-// GPLv3 source, from the cleaned export of HEAD that the GitHub publish also uses.
+// GPLv3 source, from the cleaned export of HEAD that the GitHub publish also uses, and a record of which commit
+// both were made from, which the release workflow checks before it uploads them (scripts/release).
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cleanExport, gitRunner } from '../publish/clean.js';
 import { MISSING_TINYJS, setDataAside, tinyjsCommand } from '../tinyjs.js';
@@ -35,6 +37,18 @@ export function zipName(version, os, arch) {
 /** The GPLv3 Corresponding Source zip shipped next to the platform zips. */
 export function sourceZipName(version) {
   return `${FOLDER}-${version}-source.zip`;
+}
+
+/** The record that goes with a platform's zip: { commit, files: { <zip>: <its SHA-256> } }. It isn't part of the release. */
+export function recordName(version, os, arch) {
+  return zipName(version, os, arch).replace(/\.zip$/, '.build.json');
+}
+
+export const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+/** The commit checked out in dir. Throws if dir is not in a git checkout. */
+export function headOf(dir) {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8', stdio: 'pipe' }).trim();
 }
 
 /**
@@ -183,6 +197,7 @@ export function main({
   tinyjs = tinyjsCommand(base),
   checkRuntime = patchedRuntimeProblem,
   isClean = gitClean,
+  commitOf = headOf,
   runBuild = build,
   archive = archiveSource,
   log = console.log,
@@ -209,8 +224,10 @@ export function main({
     return 1;
   }
   let clean;
+  let commit;
   try {
     clean = isClean(base);
+    commit = commitOf(base);
   } catch {
     fail(`${base} is not a git checkout (or git is missing): a release and its source zip are built from a git commit.`);
     return 1;
@@ -254,6 +271,13 @@ export function main({
     return 1;
   }
   log(`${source}: ${String(statSync(source).size)} bytes`);
+  // What was checked out when the build began is what it was made from only if that is still so.
+  if (commitOf(base) !== commit) {
+    fail('Another commit was checked out while this one was built. Build it again.');
+    return 1;
+  }
+  const files = Object.fromEntries([file, source].map((path) => [basename(path), sha256(readFileSync(path))]));
+  writeFileSync(join(out, recordName(pkg.version, os, arch)), `${JSON.stringify({ commit, files }, null, 2)}\n`);
   return 0;
 }
 

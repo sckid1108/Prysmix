@@ -408,7 +408,7 @@ describe('api.listSiblingFiles', () => {
       'tjs',
       fakeTjs({
         dirs: {
-          'C:\\Pics': [file('b.PNG'), file('notes.docx'), file('part.step'), file('a.jpg'), file('C.mp4'), file('plan.dwg'), file('vase.glb'), file('scan.splat')],
+          'C:\\Pics': [file('b.PNG'), file('notes.doc'), file('part.step'), file('a.jpg'), file('C.mp4'), file('plan.dwg'), file('vase.glb'), file('scan.splat')],
         },
       })
     );
@@ -464,7 +464,7 @@ describe('api.listFolder', () => {
             folder('nested'),
             file('.DS_Store'),
             file('.thumb.png'),
-            file('readme.docx'),
+            file('readme.doc'),
             file('Shot2.png'),
             file('clip.MKV'),
           ],
@@ -479,7 +479,7 @@ describe('api.listFolder', () => {
   });
 
   it('returns an empty list for a folder with nothing to show', async () => {
-    vi.stubGlobal('tjs', fakeTjs({ dirs: { '/empty': [file('a.docx')] } }));
+    vi.stubGlobal('tjs', fakeTjs({ dirs: { '/empty': [file('a.doc')] } }));
     await expect(backend.api.listFolder({ path: '/empty' })).resolves.toEqual([]);
   });
 });
@@ -632,7 +632,7 @@ describe('api.watchFolder', () => {
     await expect(startWatch('C:\\Pics\\a.png', app, pushes, readDir)).resolves.toBe(true);
     expect(watches.map((w) => w.path)).toEqual(['C:\\Pics']);
 
-    for (const name of ['b.jpg', 'b.jpg', 'c.tmp', 'b.jpg', 'notes.docx']) {
+    for (const name of ['b.jpg', 'b.jpg', 'c.tmp', 'b.jpg', 'notes.doc']) {
       watches[0]?.fire(name);
       await vi.advanceTimersByTimeAsync(100);
     }
@@ -778,7 +778,7 @@ describe('onOpenFiles', () => {
   // before the page has loaded (docs/tinyjs/runtime/bridge.js, fire('onOpenFiles', ...)).
   it('queues files the release can show, signals the page, and hands them out once', () => {
     const push = vi.fn();
-    backend.onOpenFiles(['/x/readme.docx', '/x/a.png', '/x/b.step', '/x/c.mp4', '/x/d.stl', '/x/e.spz'], { push });
+    backend.onOpenFiles(['/x/readme.doc', '/x/a.png', '/x/b.step', '/x/c.mp4', '/x/d.stl', '/x/e.spz'], { push });
     expect(push.mock.calls).toEqual([['files-opened', null]]);
     expect(backend.api.consumeLaunchFiles()).toEqual(['/x/a.png', '/x/b.step', '/x/c.mp4', '/x/d.stl', '/x/e.spz']);
     expect(backend.api.consumeLaunchFiles()).toEqual([]);
@@ -811,8 +811,8 @@ describe('onOpenFiles', () => {
   });
 
   it('queues the first path when none is supported, so the frontend shows the unsupported card', () => {
-    backend.onOpenFiles(['/x/readme.docx', '/x/notes.xlsx'], { push: vi.fn() });
-    expect(backend.api.consumeLaunchFiles()).toEqual(['/x/readme.docx']);
+    backend.onOpenFiles(['/x/readme.doc', '/x/notes.ppt'], { push: vi.fn() });
+    expect(backend.api.consumeLaunchFiles()).toEqual(['/x/readme.doc']);
   });
 
   it('does nothing for an empty launch', () => {

@@ -68,6 +68,8 @@ const fake = vi.hoisted(() => {
       MagickFormat: { Png: 'PNG', Tga: 'TGA', Cur: 'CUR', Pct: 'PCT', Pict: 'PICT', Wbmp: 'WBMP', Erf: 'ERF' },
       // Called with `new`, so it keeps the settings as the object it makes.
       MagickReadSettings: function MagickReadSettings(this: object, settings: Record<string, unknown>) {
+        // Defines are for the real engine (magick-tiff.test.ts): the log here is of the settings themselves.
+        Object.defineProperty(this, 'setDefine', { value: () => undefined });
         Object.assign(this, settings);
       },
       MagickImageCollection: FakeCollection,

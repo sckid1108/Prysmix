@@ -96,6 +96,7 @@ interface MockControls {
   __tinyOpenFiles: (paths: string[]) => void;
   __tinyReleaseRecent: () => void;
   __tinyReleaseCall: (name: string) => void;
+  __tinyHoldAnswer: (name: string) => void;
   __tinySettleWrite: (stored: boolean) => void;
   __tinyFolderChanged: (change: BackendEvents['folder-changed']) => void;
   /** `fileUrl`, put on the page for the mock's `tiny.fileURL`. */
@@ -184,11 +185,12 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
     };
 
     /** The calls held back, until each is released. */
-    const gates = new Map((opts.heldCalls ?? []).map((name) => {
+    const gateOf = (answered: boolean): { open: () => void; opened: Promise<void>; answered: boolean } => {
       let open: () => void = () => undefined;
       const opened = new Promise<void>((resolve) => { open = resolve; });
-      return [name, { open, opened }];
-    }));
+      return { open, opened, answered };
+    };
+    const gates = new Map((opts.heldCalls ?? []).map((name) => [name, gateOf(false)]));
     const heldWrites: ((stored: boolean) => void)[] = [];
 
     let onMenu: (id: string) => void = () => undefined;
@@ -212,6 +214,7 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
       },
       __tinyReleaseRecent: () => { releaseRecent(); },
       __tinyReleaseCall: (name) => { gates.get(name)?.open(); },
+      __tinyHoldAnswer: (name) => { gates.set(name, gateOf(true)); },
       __tinySettleWrite: (stored) => { heldWrites.shift()?.(stored); },
       __tinyFolderChanged: (change) => { emit('folder-changed', change); },
     };
@@ -224,7 +227,10 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
             const handler = backend[name];
             if (!handler || (opts.failingCalls ?? []).includes(name)) return fail(`No backend call ${name}`);
             const gate = gates.get(name) ?? gates.get(`${name} ${args === undefined ? '' : pathOf(args)}`);
-            return gate ? gate.opened.then(() => handler(args)) : Promise.resolve(handler(args));
+            if (!gate) return Promise.resolve(handler(args));
+            if (!gate.answered) return gate.opened.then(() => handler(args));
+            const answer = handler(args);
+            return gate.opened.then(() => answer);
           },
           on: (event: string, handler: (data: unknown) => void) => {
             eventHandlers.set(event, [...(eventHandlers.get(event) ?? []), handler]);
@@ -317,6 +323,11 @@ export function pushFolderChange(page: Page, folder: string, files: string[]): P
 /** Lets a held backend call go through (see `heldCalls`). */
 export function releaseCall(page: Page, name: string): Promise<void> {
   return page.evaluate((held) => { (window as unknown as MockControls).__tinyReleaseCall(held); }, name);
+}
+
+/** Holds the answers of a backend call from now on until `releaseCall`: what it does, such as emptying the launch queue, it does at once. */
+export function holdAnswer(page: Page, name: string): Promise<void> {
+  return page.evaluate((held) => { (window as unknown as MockControls).__tinyHoldAnswer(held); }, name);
 }
 
 /** Finishes the oldest held write of recentFiles, stored or not (see `holdRecentWrites`), once there is one. */

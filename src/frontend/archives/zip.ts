@@ -29,6 +29,8 @@ export interface ZipArchive {
    * unpacked, `protected` if it is encrypted, else `damaged`, also if its bytes aren't the ones packed.
    */
   read(entry: ZipEntry, limit: number): Promise<Uint8Array<ArrayBuffer>>;
+  /** Rejects as `read` does if one of `entries` isn't whole, without keeping its bytes: for a file that something else will unpack. */
+  check(entry: ZipEntry): Promise<void>;
 }
 
 /** The most files an archive may list, and the most bytes its directory may take. */
@@ -61,9 +63,9 @@ const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, i) => {
   return c;
 });
 
-/** The bytes' CRC-32, which tells a file that was changed by accident. */
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
+/** The bytes' CRC-32, which tells a file that was changed by accident. `before` is that of the bytes before them, if any. */
+function crc32(bytes: Uint8Array, before = 0): number {
+  let c = before ^ 0xffffffff;
   for (const byte of bytes) c = (CRC_TABLE[(c ^ byte) & 0xff] ?? 0) ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
@@ -161,9 +163,8 @@ function parseDirectory(bytes: Uint8Array, { count, base }: Directory): ZipEntry
   return entries;
 }
 
-/** Inflates `packed` into exactly `size` bytes, or `damaged`: it stops as soon as there would be more. */
-async function inflate(packed: Uint8Array<ArrayBuffer>, size: number): Promise<Uint8Array<ArrayBuffer>> {
-  const out = new Uint8Array(size);
+/** Inflates `packed` a piece at a time, into exactly `size` bytes, or `damaged`: it stops as soon as there would be more. */
+async function inflate(packed: Uint8Array<ArrayBuffer>, size: number, take: (piece: Uint8Array, at: number) => void): Promise<void> {
   const stream = new DecompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
   // Their failure comes out of the reader too, where it's handled.
@@ -176,7 +177,7 @@ async function inflate(packed: Uint8Array<ArrayBuffer>, size: number): Promise<U
       const { done, value } = await reader.read();
       if (done) break;
       if (at + value.length > size) throw damaged();
-      out.set(value, at);
+      take(value, at);
       at += value.length;
     }
   } catch {
@@ -184,27 +185,43 @@ async function inflate(packed: Uint8Array<ArrayBuffer>, size: number): Promise<U
     throw damaged();
   }
   if (at !== size) throw damaged();
-  return out;
 }
 
 /** An archive of these entries, each read from `source` when it is asked for. */
-const archiveOf = (source: FileSource, entries: ZipEntry[]): ZipArchive => ({
-  entries,
-  async read(entry, limit) {
+function archiveOf(source: FileSource, entries: ZipEntry[]): ZipArchive {
+  /** The entry's bytes as they are packed. */
+  const packedOf = async (entry: ZipEntry): Promise<Uint8Array<ArrayBuffer>> => {
     if (entry.encrypted) throw new ViewerError('protected');
-    if (entry.size > limit) throw new ViewerError('too-large');
     if (entry.method !== STORED && entry.method !== DEFLATED) throw damaged();
     // Packed data is no larger than its file but for a little overhead, so nothing longer is worth reading.
     if (entry.method === STORED ? entry.packed !== entry.size : entry.packed > entry.size * 1.01 + 1024) throw damaged();
     const header = viewOf(await readExactly(source, entry.offset, LOCAL_HEADER_SIZE));
     if (header.getUint32(0, true) !== LOCAL_HEADER) throw damaged();
     const start = entry.offset + LOCAL_HEADER_SIZE + header.getUint16(26, true) + header.getUint16(28, true);
-    const packed = await readExactly(source, start, entry.packed) as Uint8Array<ArrayBuffer>;
-    const bytes = entry.method === DEFLATED ? await inflate(packed, entry.size) : packed;
-    if (crc32(bytes) !== entry.crc) throw damaged();
-    return bytes;
-  },
-});
+    return await readExactly(source, start, entry.packed) as Uint8Array<ArrayBuffer>;
+  };
+  return {
+    entries,
+    async read(entry, limit) {
+      if (!entry.encrypted && entry.size > limit) throw new ViewerError('too-large');
+      let bytes = await packedOf(entry);
+      if (entry.method === DEFLATED) {
+        const out = new Uint8Array(entry.size);
+        await inflate(bytes, entry.size, (piece, at) => { out.set(piece, at); });
+        bytes = out;
+      }
+      if (crc32(bytes) !== entry.crc) throw damaged();
+      return bytes;
+    },
+    async check(entry) {
+      const packed = await packedOf(entry);
+      let crc = 0;
+      if (entry.method === DEFLATED) await inflate(packed, entry.size, (piece) => { crc = crc32(piece, crc); });
+      else crc = crc32(packed);
+      if (crc !== entry.crc) throw damaged();
+    },
+  };
+}
 
 /** Opens a ZIP file, reading its directory. Rejects with a ViewerError (`damaged`, `too-large`), or as `source.read` does. */
 export async function openZip(source: FileSource): Promise<ZipArchive> {

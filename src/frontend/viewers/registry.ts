@@ -108,6 +108,24 @@ export const createLazyBookViewer = lazyViewer(async () => {
   return (host) => createBookViewer(host);
 });
 
+/** The viewer for word-processor files, with their readers fetched the first time one opens. */
+export const createLazyOfficeViewer = lazyViewer(async () => {
+  const { createOfficeViewer } = await import('./office');
+  return (host) => createOfficeViewer(host);
+});
+
+/** The spreadsheet viewer. SheetJS is fetched by the worker that reads the file. */
+export const createLazySheetViewer = lazyViewer(async () => {
+  const { createSheetViewer } = await import('./sheet');
+  return (host) => createSheetViewer(host);
+});
+
+/** The slide viewer, with its renderer and charts fetched the first time a presentation opens. */
+export const createLazySlidesViewer = lazyViewer(async () => {
+  const { createSlidesViewer } = await import('./slides');
+  return (host) => createSlidesViewer(host);
+});
+
 /** The viewer for each kind this build can show. */
 const VIEWERS: Readonly<Partial<Record<FileKind, ViewerFactory>>> = {
   'native-image': createImageViewer,
@@ -127,6 +145,9 @@ const VIEWERS: Readonly<Partial<Record<FileKind, ViewerFactory>>> = {
   html: createLazyHtmlViewer,
   comic: (host) => createComicViewer(host),
   ebook: createLazyBookViewer,
+  office: createLazyOfficeViewer,
+  spreadsheet: createLazySheetViewer,
+  slides: createLazySlidesViewer,
 };
 
 /** A viewer that only ever shows the error card for `reason`. */

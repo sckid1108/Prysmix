@@ -16,6 +16,8 @@ tools/
 /data/
 # The built app's data folder (dist/data), kept here while npm run app and npm run package rebuild dist
 /.prysmix-data-keep/
+# What keeps two builds from running at once
+/.prysmix-build-lock*
 # tinyjs build output (generated app, resources and sidecars)
 .build/
 release-out/

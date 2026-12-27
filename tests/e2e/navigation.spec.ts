@@ -3,6 +3,7 @@ import {
   chooseMenu,
   dropFiles,
   finishLoad,
+  holdAnswer,
   installFakeViewers,
   installTinyMock,
   openApp,
@@ -33,7 +34,7 @@ test.beforeEach(async ({ page }) => { await installFakeViewers(page); });
 
 test.describe('opening', () => {
   test('launch files: the first supported of several is shown', async ({ page }) => {
-    await installTinyMock(page, { launchFiles: [p('notes.docx'), p('b.png'), p('c.png')] });
+    await installTinyMock(page, { launchFiles: [p('notes.doc'), p('b.png'), p('c.png')] });
     await openApp(page);
     await expect(page).toHaveTitle('Prysmix — b.png');
     await shown(page);
@@ -63,7 +64,7 @@ test.describe('opening', () => {
     page.on('pageerror', (err) => errors.push(err));
     await installTinyMock(page);
     await openApp(page);
-    await openWithApp(page, [p('readme.docx'), p('sent.png')]);
+    await openWithApp(page, [p('readme.doc'), p('sent.png')]);
     await expect(page).toHaveTitle('Prysmix — sent.png');
     expect((await readTinyCalls(page)).backend.filter((c) => c === 'consumeLaunchFiles')).toHaveLength(2);
     expect(await readViewerLog(page)).toEqual(['load sent.png']);
@@ -104,6 +105,37 @@ test.describe('opening', () => {
     await page.waitForTimeout(100);
     await expect(page).toHaveTitle('Prysmix — dropped.png');
     expect(await readViewerLog(page)).toEqual(['load dropped.png']);
+  });
+
+  test('a file sent while a reloaded page asks what it showed wins over that, whichever answer comes first', async ({ page }) => {
+    await installTinyMock(page, { restore: p('before.png'), heldCalls: ['restoreAfterReload'] });
+    await openApp(page);
+    await expect.poll(async () => (await readTinyCalls(page)).backend).toContain('restoreAfterReload');
+    // The queue is read for the new file, and before that is answered, what the page showed is.
+    await holdAnswer(page, 'consumeLaunchFiles');
+    await openWithApp(page, [p('sent.png')]);
+    await expect.poll(async () => (await readTinyCalls(page)).backend.filter((c) => c === 'consumeLaunchFiles')).toHaveLength(2);
+    await releaseCall(page, 'restoreAfterReload');
+    await page.waitForTimeout(100);
+    expect(await readViewerLog(page)).toEqual([]);
+    await releaseCall(page, 'consumeLaunchFiles');
+    await expect(page).toHaveTitle('Prysmix — sent.png');
+    await shown(page);
+    expect(await readViewerLog(page)).toEqual(['load sent.png']);
+    expect(await recent(page)).toEqual([p('sent.png')]);
+  });
+
+  test('a file sent while the one before it is still being read is the one that opens', async ({ page }) => {
+    await installTinyMock(page);
+    await openApp(page);
+    await holdAnswer(page, 'consumeLaunchFiles');
+    await openWithApp(page, [p('one.png')]);
+    await expect.poll(async () => (await readTinyCalls(page)).backend.filter((c) => c === 'consumeLaunchFiles')).toHaveLength(2);
+    await openWithApp(page, [p('two.png')]);
+    await releaseCall(page, 'consumeLaunchFiles');
+    await expect(page).toHaveTitle('Prysmix — two.png');
+    await shown(page);
+    expect(await readViewerLog(page)).toEqual(['load two.png']);
   });
 
   test('before the window is ready, the last of a launch file, a drop and a file sent wins', async ({ page }) => {
@@ -169,7 +201,7 @@ test.describe('opening', () => {
   test('dropping several files shows the first supported one', async ({ page }) => {
     await installTinyMock(page);
     await openApp(page);
-    await dropFiles(page, [p('a.docx'), p('b.webp'), p('c.png')]);
+    await dropFiles(page, [p('a.doc'), p('b.webp'), p('c.png')]);
     await expect(page).toHaveTitle('Prysmix — b.webp');
     await shown(page);
   });
@@ -194,7 +226,7 @@ test.describe('opening', () => {
   test('dropping only unknown files gives the first the "not supported" card', async ({ page }) => {
     await installTinyMock(page);
     await openApp(page);
-    await dropFiles(page, [p('a.xyz'), p('b.docx')]);
+    await dropFiles(page, [p('a.xyz'), p('b.doc')]);
     await expect(card(page).locator('.eyebrow')).toHaveText('a.xyz');
     await expect(card(page).locator('p')).toHaveText("This file type isn't supported.");
   });

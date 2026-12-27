@@ -37,6 +37,12 @@ format name below. A decoder that flips, rotates or swaps colour channels shows 
 | `video/sample.mpeg` | 192,512 B | 2 s 192x144 video with a 440 Hz tone | ffmpeg testsrc2 + sine (mpeg: video mpeg2video, audio mp2) |
 | `video/xvid.mp4` | 82,049 B | 2 s 192x144 video whose sound (AAC) the WebView can play, but not its picture (MPEG-4 ASP) | ffmpeg testsrc2 + sine (mov,mp4,m4a,3gp,3g2,mj2: video mpeg4, audio aac) |
 | `video/snow.avi` | 124,436 B | 2 s 192x144 video in Snow, which Prysmix has no decoder for | ffmpeg testsrc2 + sine (avi: video snow, audio mp3) |
+| `video/sample.vob` | 198,656 B | 2 s 176x144 video with a 440 Hz tone, as on a DVD | ffmpeg testsrc2 + sine (mpeg: video mpeg2video, audio ac3) |
+| `video/sample.3gp` | 125,961 B | 2 s 176x144 video with a 440 Hz tone, as from an old phone | ffmpeg testsrc2 + sine (mov,mp4,m4a,3gp,3g2,mj2: video h263, audio aac) |
+| `video/sample.asf` | 164,007 B | 2 s 176x144 video with a 440 Hz tone | ffmpeg testsrc2 + sine (asf: video wmv2, audio wmav2) |
+| `video/sample.m2v` | 168,942 B | 2 s 176x144 bare MPEG-2 video, with no sound, length or index | ffmpeg testsrc2 (mpegvideo: video mpeg2video) |
+| `video/sample.divx` | 147,434 B | 2 s 176x144 video with a 440 Hz tone, an AVI by another name | ffmpeg testsrc2 + sine (avi: video mpeg4, audio mp3) |
+| `video/sound-only.asf` | 19,744 B | 2 s 440 Hz tone in a video format, with no picture | ffmpeg sine (asf: audio wmav2) |
 
 ## Audio (spec/requirements/media)
 
@@ -50,6 +56,7 @@ format name below. A decoder that flips, rotates or swaps colour channels shows 
 | `audio/sample.ogg` | 6,662 B | 2 s 440 Hz tone | ffmpeg sine (ogg: audio vorbis) |
 | `audio/sample.opus` | 10,138 B | 2 s 440 Hz tone | ffmpeg sine (ogg: audio opus) |
 | `audio/sample.aiff` | 176,454 B | 2 s 440 Hz tone | ffmpeg sine (aiff: audio pcm_s16be) |
+| `audio/sample.wma` | 19,644 B | 2 s 440 Hz tone | ffmpeg sine (asf: audio wmav2) |
 
 ## Images shown by the WebView (spec/requirements/images)
 
@@ -310,6 +317,32 @@ project's GPLv3 licence. RAR 7, 7-Zip, ImageMagick and Calibre write the formats
 | `images/magick/sample.dpx` | 65,792 B | 160x120 test card |
 | `images/magick/sample.cin` | 59,648 B | 160x120 test card |
 | `images/magick/preview.nef` | 31,243 B | What Prysmix reads of a camera RAW that holds its own preview: TIFF data with orientation 8, then a 1600x1200 JPEG, red on its left and blue on its right. It holds no sensor data |
+
+## Office files (spec/requirements/documents)
+
+Not made by `make_fixtures.py` either, and running it rewrites this README without this section, so
+put it back after a rerun. Run `python tests/fixtures/make_office_fixtures.py` to remake them all. The text,
+figures and pictures were made for Prysmix, so they're its own and covered by the project's GPLv3 licence.
+
+| File | Size | What it is |
+| --- | ---: | --- |
+| `office/sample.docx` | 38,961 B | A Word document: headings, text styles, lists, a table with a merged cell, a picture, an equation, links to a bookmark and to the web, a picture that is a link to the web (never fetched), a header and footer, and two pages |
+| `office/sample.docm` | 38,968 B | The same document as one with macros (it has none) |
+| `office/sample.dotx` | 38,964 B | The same document as a template |
+| `office/sample.dotm` | 38,973 B | The same document as a template with macros (it has none) |
+| `office/sample.rtf` | 34,824 B | The same document as RTF, from LibreOffice |
+| `office/sample.odt` | 24,365 B | The same document as an OpenDocument text, from LibreOffice |
+| `office/altchunk.docx` | 36,723 B | A Word document with a web page in it whole, whose script, handlers and web picture must do nothing |
+| `office/sample.xlsx` | 46,758 B | A workbook: a budget with formulas, number formats and dates, 3,000 readings with a cell far to the right, and a hidden sheet |
+| `office/sample.xls` | 134,656 B | The same workbook as an Excel 97 file, from LibreOffice |
+| `office/sample.ods` | 37,503 B | The same workbook as an OpenDocument spreadsheet, from LibreOffice |
+| `office/sample.pptx` | 38,380 B | A presentation of four slides: a title, bullets with a web link, a table with a chart and pictures (one a link to the web, never fetched), and shapes that link to the web and to the first slide |
+| `office/film.pptx` | 87,850 B | A presentation of one slide with `video/sample.mp4` in it |
+| `office/protected.docx` | 44,544 B | `sample.docx` with a password |
+| `office/protected.xlsx` | 52,224 B | `sample.xlsx` with a password |
+| `office/protected.pptx` | 43,520 B | `sample.pptx` with a password |
+| `office/protected.odt` | 19,144 B | `sample.odt` with a password, from LibreOffice |
+| `office/protected.xls` | 134,656 B | `sample.xls` with a password, from LibreOffice |
 
 ## Not included
 

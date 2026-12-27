@@ -2,7 +2,7 @@
 
 Prysmix is a single-window viewer for images, video, audio, 2D CAD drawings (DXF and DWG), 3D models
 (Three.js loaders), Gaussian splats, 3D CAD parts (OpenCascade WASM) and documents (PDF with pdf.js,
-Markdown, a safe HTML preview, highlighted text and code, and CSV/TSV tables) on Windows and Linux, with macOS zips from 1.5.0.
+Markdown, a safe HTML preview, highlighted text and code, CSV/TSV tables, comics, e-books and office files) on Windows and Linux, with macOS zips from 1.5.0.
 It is a TypeScript front end in a native webview with a txiki.js backend, built on tinyjs.
 It is read-only and makes no network requests. Users read `release/README.txt`.
 
@@ -73,7 +73,9 @@ it with a built app.
 `tinyjs build` clears `dist/`, where on Windows a run of the built app keeps its data (`dist/data`). `npm run app`
 and `npm run package` move that folder to `.prysmix-data-keep` for the build and back after it, by renaming it,
 so it is always whole in one place. They build nothing if it can't be moved, or if both folders exist: then keep
-the one you want as `dist/data`, and move the other away. A bare `tinyjs build` stops while `dist/data` exists.
+the one you want as `dist/data`, and move the other away. A bare `tinyjs build` stops while
+either exists. Only one of these runs at a time: each holds `.prysmix-build-lock` until the folder is back, and a second
+stops and says so. A lock left by a build that was killed is taken over.
 
 ## FFmpeg
 

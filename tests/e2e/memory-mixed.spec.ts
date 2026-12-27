@@ -24,15 +24,18 @@ const FIXTURES = [
   'documents/inspection_register.csv',
   'books/sample.cbr',
   'books/sample.epub',
+  'office/sample.docx',
+  'office/sample.xlsx',
+  'office/sample.pptx',
 ];
 
 /**
- * The file (from 0) after which the heap is first read: the 32nd, the first after every family has been
- * shown once and the same fixture as the 100th (inspection_register.csv), so the two readings hold like for
+ * The file (from 0) after which the heap is first read: the 40th, when every family has been
+ * shown twice and the same fixture as the 100th (sample.pptx), so the two readings hold like for
  * like. Read after the 10th, five families' viewers are still to load for the first time, which alone grows
  * the heap by about 1.8 MB: that is code arriving, not files left behind.
  */
-const FIRST_READING_INDEX = 31;
+const FIRST_READING_INDEX = 39;
 
 /**
  * How long any one file may take to show. The slowest are the 3D views drawn on SwiftShader, and the
@@ -79,6 +82,6 @@ test('memory stays steady over 100 files of every format family', async ({ page,
     if (i === FIRST_READING_INDEX) atFirst = await heap();
   }
   const atLast = await heap();
-  test.info().annotations.push({ type: 'JS heap', description: `after the 32nd: ${String(atFirst)} B, after the 100th: ${String(atLast)} B` });
-  expectSteadyHeap(atFirst, atLast, 'JS heap from the 32nd to the 100th');
+  test.info().annotations.push({ type: 'JS heap', description: `after the 40th: ${String(atFirst)} B, after the 100th: ${String(atLast)} B` });
+  expectSteadyHeap(atFirst, atLast, 'JS heap from the 40th to the 100th');
 });

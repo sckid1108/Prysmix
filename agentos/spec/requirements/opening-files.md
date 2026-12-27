@@ -82,7 +82,7 @@ The error card shows the file's name and one plain sentence. The Edit button sta
 | It's too large to show | This file is too large for Prysmix to show. |
 | A 3D file, and the graphics can't run WebGL 2 (v1.2) | This computer's graphics can't show 3D files. |
 | A password-protected PDF (v1.3) | This PDF is password-protected, and Prysmix doesn't open protected files. |
-| Any other password-protected or copy-protected (DRM) file: a comic or an e-book (v1.7) | This file is password-protected or copy-protected, and Prysmix doesn't open protected files. |
+| Any other password-protected or copy-protected (DRM) file: a comic or an e-book (v1.7), or a Word, Excel, PowerPoint or OpenDocument file (v1.9) | This file is password-protected or copy-protected, and Prysmix doesn't open protected files. |
 
 ## Recent files
 
@@ -105,11 +105,11 @@ This table is the one list of keys. The Keys popup (v1.2) shows exactly these.
 | `L` | Toggle Layers drawer (2D CAD) |
 | `W` | Textures / wireframe (3D, v1.3) |
 | `G` | Grid on / off (3D, v1.3) |
-| `Home` | Reset view (3D, v1.3); first page (PDF, v1.3; comics and e-books, v1.7) |
-| `End` | Last page (PDF, v1.3; comics and e-books, v1.7) |
-| `PageUp` `PageDown` | Previous / next page (PDF); scroll (text, Markdown, HTML, tables) (v1.3); previous / next page (comics and e-books, v1.7) |
-| `Ctrl` + wheel | Zoom (PDF, v1.3); text size (e-books, v1.7) |
-| `Ctrl+C` | Copy selected text (PDF, text, Markdown, HTML, tables, v1.3; e-books, v1.7) |
+| `Home` | Reset view (3D, v1.3); first page (PDF, v1.3; comics and e-books, v1.7; presentations, v1.9) |
+| `End` | Last page (PDF, v1.3; comics and e-books, v1.7; presentations, v1.9) |
+| `PageUp` `PageDown` | Previous / next page (PDF); scroll (text, Markdown, HTML, tables) (v1.3); previous / next page (comics and e-books, v1.7; presentations, v1.9) |
+| `Ctrl` + wheel | Zoom (PDF, v1.3; Word files and presentations, v1.9); text size (e-books, v1.7) |
+| `Ctrl+C` | Copy selected text (PDF, text, Markdown, HTML, tables, v1.3; e-books, v1.7; office files, v1.9) |
 | `Space` | Play / pause (audio and video) |
 | `S` | Start a Snip |
 | `F1` | Show the Keys popup (v1.2) |

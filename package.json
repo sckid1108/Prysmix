@@ -1,6 +1,6 @@
 {
   "name": "prysmix",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Single-window media and model viewer for Windows and Linux, built on tinyjs",
   "author": "Tenuvah Designs",
   "license": "GPL-3.0-only",
@@ -21,15 +21,20 @@
     "package": "node scripts/package/index.js"
   },
   "dependencies": {
+    "@aiden0z/pptx-renderer": "1.4.0",
+    "@e965/xlsx": "0.20.3",
     "@imagemagick/magick-wasm": "0.0.34",
     "@mkkellogg/gaussian-splats-3d": "0.4.7",
     "@mlightcad/libredwg-web": "0.9.7",
+    "docx-preview": "0.4.1",
     "dompurify": "3.5.1",
     "highlight.js": "11.12.0",
+    "jszip": "3.10.2",
     "libarchive-wasm": "1.2.0",
     "marked": "18.4.0",
     "mpegts.js": "1.8.2",
     "occt-import-js": "0.0.23",
+    "odf-kit": "0.15.0",
     "papaparse": "5.7.1",
     "pdfjs-dist": "6.5.438",
     "three": "0.172.0"
