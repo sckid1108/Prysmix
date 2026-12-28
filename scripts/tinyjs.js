@@ -1,6 +1,7 @@
 // Runs Prysmix through tinyjs.
 //   node scripts/tinyjs.js dev   tinyjs dev: the Vite dev server in a tinyjs window (npm start)
 //   node scripts/tinyjs.js app   tinyjs build, then start the built app (npm run app)
+//   node scripts/tinyjs.js test  tinyjs test: tests/native, in the real window (npm run test:native)
 //   node scripts/tinyjs.js guard  fails while dist/data holds a profile, which a build would empty: the
 //                                 first step of tinyjs.json's front-end build, so a bare tinyjs build has it too
 // tinyjs is taken from tools/tinyjs (the unpacked release, gitignored) if it is there,
@@ -298,8 +299,8 @@ function run(command, args) {
 /** Runs `dev`, `app` or `guard` and resolves with the exit code; tinyjs is the command tinyjsCommand found. */
 export async function main(mode, tinyjs = tinyjsCommand()) {
   if (mode === 'guard') return guardData();
-  if (mode !== 'dev' && mode !== 'app') {
-    console.error('usage: node scripts/tinyjs.js dev|app');
+  if (mode !== 'dev' && mode !== 'app' && mode !== 'test') {
+    console.error('usage: node scripts/tinyjs.js dev|app|test');
     return 2;
   }
   if (!tinyjs) {
@@ -307,6 +308,7 @@ export async function main(mode, tinyjs = tinyjsCommand()) {
     return 1;
   }
   if (mode === 'dev') return run(tinyjs, ['dev']);
+  if (mode === 'test') return run(tinyjs, ['test', 'tests/native']);
   const built = await keepingData(() => run(tinyjs, ['build']));
   if (built !== 0) return built;
   const app = builtAppPath();

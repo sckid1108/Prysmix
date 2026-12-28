@@ -227,6 +227,11 @@ export const api: BackendApi = {
     });
   },
 
+  async pagePicture(_args, app) {
+    if (!app.win.snapshotData) throw new Error("this tinyjs can't take a picture of the page");
+    return (await app.win.snapshotData()).data;
+  },
+
   async pathKinds({ paths }) {
     return Promise.all(paths.map(async (path): Promise<PathKind> => {
       try {

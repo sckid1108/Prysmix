@@ -157,14 +157,16 @@ function build(tinyjs, dir) {
 
 /**
  * What in Prysmix's own tinyjs patch (patches/tinyjs) a built runtime must hold, on Windows:
- * the bridge's portable data folder, the launcher's WebView2 recovery, and both sides of giving a
- * folder grant back.
+ * the bridge's portable data folder, the launcher's WebView2 recovery, both sides of giving a
+ * folder grant back, a log file that stays in the data folder, and the page's picture in memory.
  */
 export const PATCH_MARKERS = [
   { file: join('runtime', 'bridge.js'), text: 'windowsPortableDir' },
   { file: join('native', 'launcher-win.exe'), text: 'recreating the webviews' },
   { file: join('runtime', 'bridge.js'), text: 'FREVOKE' },
   { file: join('native', 'launcher-win.exe'), text: 'FREVOKE' },
+  { file: join('runtime', 'log.js'), text: 'builtPortableDir' },
+  { file: join('runtime', 'bridge.js'), text: 'snapshotData' },
 ];
 
 /**

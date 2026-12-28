@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
 songs, all in one simple window.
-Built by Tenuvah Designs. Version 1.10.0.
+Built by Tenuvah Designs. Version 1.11.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.10.0-windows-x64.zip
-- Linux:   Prysmix-1.10.0-linux-x64.zip
-- Mac:     Prysmix-1.10.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.11.0-windows-x64.zip
+- Linux:   Prysmix-1.11.0-linux-x64.zip
+- Mac:     Prysmix-1.11.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -199,8 +199,8 @@ Tables (.csv, .tsv)
   quotes are handled.
 - Even a table of 100,000 rows scrolls smoothly.
 
-In Markdown, web pages, e-books, office files, text and tables, Snip is greyed out. Select text with the mouse and
-press Ctrl+C to copy it instead.
+In Markdown, web pages, e-books, office files, text and tables, select text with the mouse and press Ctrl+C to
+copy it. On Windows, Snip copies a picture of any part of them. On Linux and Mac it is greyed out there.
 
 These are not shown: .doc, .ppt, .xlsm and .odp. The Edit button opens them in your
 usual app.
@@ -221,7 +221,8 @@ switches while a video or song is open (see Repeat and Play next, above).
 
 Snip (or press S)
   Drag a box over part of what you see. When you let go, that part is copied.
-  It works on pictures, videos, drawings, 3D models, comics and PDF pages.
+  It works on pictures, videos, drawings, 3D models, comics and PDF pages. On Windows it
+  works on every other document too.
   Paste it anywhere you like, such as an email or a document.
   To cancel, press Esc, right-click, or drag a very tiny box.
   Nothing is saved to your disk.
@@ -319,6 +320,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.10.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.11.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

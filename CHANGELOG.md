@@ -9,6 +9,22 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-28
+
+### Added
+
+- On Windows, Snip works on every document: Word, Rich Text and OpenDocument files, spreadsheets, presentations, web pages,
+  e-books, Markdown, text and tables. As before, nothing is written to disk.
+
+### Changed
+
+- tinyjs v0.85.0 (from v0.83.3), with Prysmix's own patch on Windows moved to it.
+
+### Fixed
+
+- Snip copies a large picture much sooner.
+- A Windows PC without WebView2 gets a message with a link to Microsoft's download, instead of nothing happening.
+
 ## [1.10.0] - 2026-12-27
 
 ### Added
@@ -281,7 +297,8 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.11.0
 [1.10.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.10.0
 [1.9.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.9.0
 [1.8.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.8.0

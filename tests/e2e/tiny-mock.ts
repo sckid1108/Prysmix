@@ -183,6 +183,8 @@ export async function installTinyMock(page: Page, options: TinyMockOptions = {})
       // A fresh page, unless the test says WebView2's recovery reloaded it.
       restoreAfterReload: () => opts.restore ?? null,
       noteShown: () => undefined,
+      // The browser's own screenshot, where a test gives the page one (snip.spec.ts).
+      pagePicture: () => (window as unknown as { __screenshot?: () => Promise<string> }).__screenshot?.() ?? fail('no picture'),
       // Every folder can be watched here: a test sends its changes with pushFolderChange.
       watchFolder: () => true,
     };

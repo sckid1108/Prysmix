@@ -89,6 +89,11 @@ export interface BackendApi {
    * file it checked. `size` is what `siblingSize` said: a file that has more by now rejects.
    */
   readSiblingBytes(args: { document: string; path: string; size: number }): Promise<string>;
+  /**
+   * The page as it looks now, frames and all, as a base64 PNG in screen pixels, for Snip on a document.
+   * Made in memory and written nowhere. Rejects where tinyjs can't (Prysmix's patch adds it on Windows).
+   */
+  pagePicture(args: Record<string, never>, app: { win: TinyAppWindow }): Promise<string>;
   /** What each path is: 'file', 'directory', or 'missing' (nothing there, or not readable). */
   pathKinds(args: { paths: string[] }): Promise<PathKind[]>;
   /**
@@ -260,6 +265,12 @@ export interface TinyAppFiles {
   grant(win: string, path: string, opts: { kind: 'directory'; mode: 'read' }): Promise<string>;
   /** Prysmix's patch (patches/tinyjs, Windows only): takes the window's grant back. False if it had none. */
   revoke?(win: string, token: string): Promise<boolean>;
+}
+
+/** The part of tinyjs's backend `app.win` Prysmix uses. */
+export interface TinyAppWindow {
+  /** Prysmix's patch (patches/tinyjs, Windows only): the main window's page as a PNG, base64. */
+  snapshotData?(): Promise<{ data: string; width: number; height: number }>;
 }
 
 /** What tinyjs passes a backend call after its app handle. */

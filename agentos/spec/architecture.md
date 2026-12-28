@@ -43,7 +43,7 @@ Each kind of file has a viewer module in `src/frontend/viewers/`: `media`, `imag
 - `load(file, signal)`: shows the file in the viewport. It rejects with a typed error (not found, no permission, damaged, codec, too large, graphics can't show 3D, password-protected) that the shell turns into the error card. If `signal` aborts because a newer file was opened, it stops and frees what it made.
 - `dispose()`: frees everything the file used: object URLs, decoded pixels, WASM objects, Three.js geometry, materials and textures, pdf.js documents and pages, and rendered DOM, and stops playback.
 - `fit()` and, where it makes sense, `actualSize()`.
-- `snapshot(rect)`: the pixels on screen inside `rect`, for Snip, or `null` where Snip is disabled (text, Markdown, HTML and table views).
+- `snapshot(rect)`: the pixels on screen inside `rect`, for Snip, or `null` where the viewer has none to give: on a document (`noSnip` set), whose region is cut from a picture of the page instead (`page-picture.ts`, Windows).
 - Optional HUD controls (the image zoom readout, the CAD toolbar and drawer, the 3D toolbar, the PDF toolbar).
 
 The shell picks the viewer from `formats.ts`, always calls `dispose()` on the old viewer before `load()` on the new one, and drops any result from a load that's been overtaken.

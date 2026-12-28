@@ -35,7 +35,7 @@ export class ViewerError extends Error {
   }
 }
 
-/** What Snip's tooltip says on the text and table views (spec/requirements/documents, "Snip and copy"). */
+/** What Snip's tooltip says of the text on a document (spec/requirements/documents, "Snip and copy"). */
 export const COPY_HINT = 'Select text and press Ctrl+C to copy it';
 
 /** The file a viewer is asked to show. `kind` is null when Prysmix doesn't know the type. */
@@ -69,11 +69,12 @@ export interface Viewer {
   fit?(): void;
   /** Shows the file at actual size (1). */
   actualSize?(): void;
-  /** The pixels on screen inside `rect`, for Snip, or null where Snip is disabled. */
+  /** The pixels on screen inside `rect`, for Snip, or null where the viewer has none to give. */
   snapshot(rect: SnapRect): Promise<ImageData | null>;
   /**
-   * Set where Snip is disabled for good, for the text views: Snip's tooltip says this,
-   * which tells the user what to do instead.
+   * Set on a document's viewer, whose text the page draws, so it has no pixels to give: Snip takes them
+   * from a picture of the page (page-picture.ts), or is disabled where there is none. Its tooltip says
+   * this, which tells the user how to copy the text itself.
    */
   readonly noSnip?: string;
   /** The viewer's own HUD controls, if it has any. */

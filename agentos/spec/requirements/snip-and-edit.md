@@ -26,7 +26,8 @@ verified:
 - **Snip** (or `S`) dims the viewport and shows a crosshair with the hint "Drag to copy a region · Esc to cancel".
 - Dragging draws a rectangle. Releasing copies exactly what's on screen inside it, at screen resolution, to the clipboard as a PNG image, and shows a short "Copied" note.
 - `Esc`, a right-click, or a drag smaller than 4 × 4 pixels cancels without copying.
-- It works on images, video frames, 2D CAD, 3D views and PDF pages. It's disabled, with a tooltip saying why, on the splash, the error card, while loading, on audio, and on the text, Markdown, HTML and table views, where the tooltip says "Select text and press Ctrl+C to copy it".
+- It works on images, video frames, 2D CAD, 3D views, comics and PDF pages, and from 1.11.0 on Windows on every document: Markdown, web pages, e-books, office files, text and tables, whose tooltip adds "Select text and press Ctrl+C to copy it". It's disabled, with a tooltip saying why, on the splash, the error card, while loading and on audio, and on documents on Linux and macOS.
+- A document's region is cut from a picture of the page that WebView2 takes, which Prysmix's tinyjs patch hands over in memory.
 - The HUD, chevrons, grip and each viewer's own controls are never part of the copied image.
 - Nothing is written to disk.
 

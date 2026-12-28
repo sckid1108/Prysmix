@@ -99,7 +99,7 @@ A file with a password gets the card "This file is password-protected or copy-pr
 
 ## Snip and copy
 
-Snip works on PDF pages. On the text, Markdown, HTML, table and office views it's disabled, with a tooltip saying "Select text and press Ctrl+C to copy it".
+Snip works on PDF pages, and on Windows on the text, Markdown, HTML, table, e-book and office views too, with a tooltip that adds "Select text and press Ctrl+C to copy it". On Linux and macOS it's disabled on those, and that is its tooltip.
 
 ## Not supported
 

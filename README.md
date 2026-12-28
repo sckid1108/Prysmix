@@ -2,7 +2,7 @@
 
 **One simple window for everything you want to look at — fast, private, and strictly read-only.**
 
-Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.10.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), office files (Word, Excel, PowerPoint, OpenDocument, and Rich Text), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
+Prysmix is a free, open-source (GPLv3), single-window viewer built by **Tenuvah Designs** (v1.11.0). It opens audio and video, images (including PSD, EXR, HEIC, and camera RAW), 2D CAD drawings (DXF and DWG), 3D models and Gaussian splats, 3D CAD parts (STEP, IGES, and BREP), comics and e-books (CBZ, CBR, EPUB, Kindle without DRM, FictionBook), office files (Word, Excel, PowerPoint, OpenDocument, and Rich Text), and documents (PDF, Markdown, safe HTML, text and code, and CSV/TSV tables).
 
 Double-click a file — or drop it onto the window — and step straight through every supported file in its folder with the arrow keys. Prysmix only looks: it never edits your files and never connects to the internet.
 
@@ -45,7 +45,7 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 ## Highlights
 
 - **Live folder watching:** While a file is open, Prysmix watches its folder and keeps the stepping list in sync automatically without restarting or reopening. New files appear in their natural sort position, deleted files are skipped (advancing to the next file if the current one is removed), and renames are followed automatically. Rapid bursts of changes are batched cleanly so the view never flickers.
-- **Snip to clipboard:** Press `S` or click **Snip** to drag a box over an image, video frame, 2D CAD drawing, 3D model, comic page, or PDF page. Releasing copies that exact region to the clipboard as a PNG — excluding the HUD, chevrons, and toolbars — without writing anything to disk. On text, Markdown, HTML, e-book, and table views, select text and press `Ctrl+C`.
+- **Snip to clipboard:** Press `S` or click **Snip** to drag a box over an image, video frame, 2D CAD drawing, 3D model, comic page, or PDF page. Releasing copies that exact region to the clipboard as a PNG — excluding the HUD, chevrons, and toolbars — without writing anything to disk. On Windows it works on text, Markdown, HTML, e-book, office, and table views too; select text there and press `Ctrl+C` to copy the text itself.
 - **3D view controls:** Turn any 3D mesh, Gaussian splat, or 3D CAD part freely 360° in every direction (over the top and underneath, with no fixed "up"), pan with right-drag or `Shift` + drag, and zoom toward the pointer. The floating 3D toolbar gives one-click access to **Textures / Wireframe** (`W`), **Brightness**, **Background** colour cycling (`B`: default canvas, white, grey, black), ground **Grid** (`G`), **Reset view** (`Home`), and **Fit** (`F`). Choices persist across 3D files during the session and reset when Prysmix closes.
 - **Private and read-only by design:**
   - Never modifies the files you view, and writes no logs or file copies.
@@ -72,7 +72,7 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 
 ## How it was built
 
-- **Shell & runtime:** Built on **tinyjs** (v0.83.3, patched on Windows), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
+- **Shell & runtime:** Built on **tinyjs** (v0.85.0, patched on Windows), combining a **txiki.js** JavaScript backend (the only part that touches the disk or OS) with the operating system's native WebView (**WebView2** on Windows 11, **WebKitGTK 4.1** on Linux, **WKWebView** on macOS). No bundled browser engine.
 - **Frontend & build:** Written in **TypeScript** and bundled with **Vite**. The single-window frontend (`src/frontend`) communicates with the backend (`src/backend`) exclusively through tinyjs's typed bridge (`src/shared/bridge.ts`).
 - **Main bundled libraries** (full versions, licences, and copyleft source links are in [`release/THIRD_PARTY_LICENSES.txt`](release/THIRD_PARTY_LICENSES.txt)):
   - **Images:** `@imagemagick/magick-wasm` (ImageMagick)
@@ -102,6 +102,7 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 - **1.8.0** — Films and sounds the WebView can't play, such as `.avi`, `.wmv` and `.mpg`, play too, converted as they play by a bundled FFmpeg WASM. A video whose picture couldn't be played no longer shows a blank picture with sound.
 - **1.9.0** — Office files: Word (`.docx`, `.docm`, `.dotx`, `.dotm`), Rich Text (`.rtf`), OpenDocument text (`.odt`), spreadsheets (`.xlsx`, `.xls`, `.ods`) and presentations (`.pptx`), all read-only and offline. DVD, phone and older Windows Media files too: `.vob`, `.3gp`, `.asf`, `.m2v`, `.divx` and `.wma`. Seeking in `.mpg` and large `.ts` videos lands on the right picture, a TIFF with damaged camera details opens, and much more (see `CHANGELOG.md`).
 - **1.10.0** — Repeat and Play next switches for video and audio, which are remembered; a file now stops at its end unless Repeat is on. On Windows, songs show a live level display in ten bands.
+- **1.11.0** — On Windows, Snip works on documents too: Word, Rich Text and OpenDocument files, spreadsheets, presentations, web pages, e-books, Markdown, text and tables. Large pictures are copied much sooner. tinyjs v0.85.0.
 
 ---
 
@@ -109,14 +110,14 @@ Older and other office formats (`.doc`, `.ppt`, `.xlsm`, `.odp`) are not rendere
 
 ### Prebuilt download
 
-Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.10.0 has one self-contained zip for each system, plus the complete GPLv3 source:
+Download Prysmix from the [GitHub releases page](https://github.com/sckid1108/Prysmix/releases). Release 1.11.0 has one self-contained zip for each system, plus the complete GPLv3 source:
 
 | Download | For |
 | :--- | :--- |
-| `Prysmix-1.10.0-windows-x64.zip` | Windows 11 (x64) |
-| `Prysmix-1.10.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
-| `Prysmix-1.10.0-macos-arm64.zip` | macOS on Apple silicon |
-| `Prysmix-1.10.0-source.zip` | The source code |
+| `Prysmix-1.11.0-windows-x64.zip` | Windows 11 (x64) |
+| `Prysmix-1.11.0-linux-x64.zip` | Linux (x64) with WebKitGTK 4.1 |
+| `Prysmix-1.11.0-macos-arm64.zip` | macOS on Apple silicon |
+| `Prysmix-1.11.0-source.zip` | The source code |
 
 > The Linux and macOS versions are new in 1.5.0 and not yet checked on those systems. Windows is the system Prysmix is designed and checked on.
 
@@ -131,7 +132,7 @@ Full usage, **Open with**, and removal steps are in [`release/README.txt`](relea
 
 ### Build from source
 
-Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.83.3** (on Windows, with the patch in `patches/tinyjs` built in) unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
+Prerequisites: **Node.js 22+** with npm, and **tinyjs v0.85.0** (on Windows, with the patch in `patches/tinyjs` built in) unpacked into `tools/tinyjs` or available on your `PATH` (see [`docs/tinyjs/SOURCE.md`](docs/tinyjs/SOURCE.md)).
 
 ```bash
 npm ci
@@ -212,7 +213,7 @@ Repeat and Play next are switches in the toolbar. Both start off, only one can b
 
 | Control | Action |
 | :--- | :--- |
-| `S` | Start a Snip (images, video frames, 2D CAD, 3D views, comic pages, PDF pages) |
+| `S` | Start a Snip (images, video frames, 2D CAD, 3D views, comic pages, PDF pages; on Windows, documents and tables too) |
 | `Esc` / Right-click | Cancel a Snip |
 
 ---

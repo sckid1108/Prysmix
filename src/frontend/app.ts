@@ -7,6 +7,7 @@ import { folderChange } from './folder-change';
 import { OPEN_MENU_KEY, shellAction } from './help/keys';
 import { renderKeyGroups } from './help/keys-list';
 import { Popup } from './help/popup';
+import { snapPage } from './page-picture';
 import { type AtEnd, nextMedia, normalizeAtEnd } from './playback';
 import { Snip } from './snip';
 import { ViewerHost } from './viewers/host';
@@ -100,8 +101,17 @@ function setTitle(path: string | null): void {
   tiny().win.setTitle(title);
 }
 
+const os = tiny().system.os();
+const onWindows = os === 'windows';
+
 const snip = new Snip(viewport, {
-  snapshot: (rect) => host.viewer?.snapshot(rect) ?? Promise.resolve(null),
+  snapshot: async (rect) => {
+    const { viewer } = host;
+    if (viewer?.noSnip === undefined) return await viewer?.snapshot(rect) ?? null;
+    const part = await snapPage(viewport, rect, () => tiny().api.call('pagePicture', {}));
+    // Another file may have come up meanwhile.
+    return host.viewer === viewer ? part : null;
+  },
   copy: (png) => tiny().clipboard.write({ image: png }),
   fail: (err) => { log('Snipping', err); },
 });
@@ -120,10 +130,11 @@ const SNIP_TITLES = {
 /** Enables Snip on a shown file with a picture, and closes it in any other state. */
 function updateSnip(name: ViewportState): void {
   const why = name === 'viewer' && state.currentPath && classifyFile(state.currentPath) === 'audio' ? 'audio' : name;
-  // A viewer that can't be snipped says why (the text views: copy with Ctrl+C instead).
+  // A document is snipped from a picture of the page, which only Prysmix's tinyjs on Windows takes. Its
+  // text can be copied everywhere, so the tooltip says how.
   const noSnip = why === 'viewer' ? host.viewer?.noSnip : undefined;
-  btnSnip.disabled = why !== 'viewer' || noSnip !== undefined;
-  btnSnip.title = noSnip ?? SNIP_TITLES[why];
+  btnSnip.disabled = why !== 'viewer' || (noSnip !== undefined && !onWindows);
+  btnSnip.title = [...(btnSnip.disabled && noSnip ? [] : [SNIP_TITLES[why]]), ...(noSnip ? [noSnip] : [])].join('. ');
   if (btnSnip.disabled) snip.cancel();
 }
 
@@ -478,8 +489,6 @@ async function pickAndOpen(): Promise<void> {
 renderKeyGroups(keyGroups);
 // Make Default: Windows has its Default apps page and a button to it. Linux has the file manager's
 // "Open with" and macOS has Finder's Get Info, so their popups explain those steps and have no button.
-const os = tiny().system.os();
-const onWindows = os === 'windows';
 const makeDefaultSteps = byId(`make-default-${os}`, HTMLDivElement);
 for (const each of ['windows', 'linux', 'macos'] as const) {
   byId(`make-default-${each}`, HTMLDivElement).hidden = each !== os;

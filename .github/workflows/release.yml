@@ -28,10 +28,10 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   # Pinned tinyjs, never "latest": its GitHub release tag. Each job downloads that release's archive
   # and checks it against the SHA-256 in the matrix, so no remote installer script runs.
-  TINYJS_VERSION: v0.83.3
+  TINYJS_VERSION: v0.85.0
   # The commit that tag named when Prysmix's patch was made and checked on it: the Windows build
   # of the patched launcher refuses any other.
-  TINYJS_SOURCE_COMMIT: 6756a50ee201dc9e799ea4e7ddbd0208f8d2751b
+  TINYJS_SOURCE_COMMIT: 5d34eac8786d7952c03e073963679444d35865d3
   # Every patch in patches/tinyjs, in order (patches/tinyjs/README.md): no more, no fewer.
   TINYJS_PATCHES: 0001-webview2-recovery-and-self-contained-data.patch
 
@@ -72,7 +72,7 @@ jobs:
     strategy:
       # One platform failing fails the release, but the others still say whether they would have built.
       fail-fast: false
-      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.83.3 release asset for the platform and its
+      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.85.0 release asset for the platform and its
       # SHA-256, as listed in that release's checksums.txt. Change them together with TINYJS_VERSION.
       matrix:
         include:
@@ -80,19 +80,19 @@ jobs:
             zip_os: windows
             arch: x64
             tinyjs_asset: tinyjs-windows-x86_64.zip
-            tinyjs_sha256: 82b5169bb647ffe559489c2b6f8e0488909d63056b3190d49cce367c3e54994d
+            tinyjs_sha256: 034a5ba69758b454d2167b083fd161c0dab95e4c891909a8bc8c2279334b962e
           # 22.04 is the glibc floor (2.35) tinyjs supports. A newer runner would build a Linux zip
           # that refuses to load on older distributions (docs/tinyjs/skill/references/release.md).
           - runner: ubuntu-22.04
             zip_os: linux
             arch: x64
             tinyjs_asset: tinyjs-linux-x86_64.tar.gz
-            tinyjs_sha256: 8b368f72878fe764951b36f6bc705bd9dc3fee90a8fdd21b8c85f9fd6c93eaaa
+            tinyjs_sha256: 00fb07702c7a7f71a75c4f3f576d5b35971e56c6101beda722fb834fab8c2f7c
           - runner: macos-latest
             zip_os: macos
             arch: arm64
             tinyjs_asset: tinyjs-macos-arm64.tar.gz
-            tinyjs_sha256: 557f5ef109fdd43d78ef228f47fb83c17136a836e2fec59e6ea5a6dd3b80f682
+            tinyjs_sha256: 105cc80e18f841a7646db36915673b7f7bba176190a6be4d693b41ae7d176f83
     runs-on: ${{ matrix.runner }}
     env:
       TINYJS_ASSET: ${{ matrix.tinyjs_asset }}
@@ -134,8 +134,8 @@ jobs:
           if ("$version" -notmatch [regex]::Escape($env:TINYJS_VERSION.TrimStart('v'))) { throw "expected tinyjs $env:TINYJS_VERSION" }
 
       # Prysmix runs a patched tinyjs on Windows (patches/tinyjs/README.md): WebView2 browser-process
-      # recovery, and nothing written under AppData\Roaming. The release's prebuilt launcher-win.exe and
-      # runtime/bridge.js are replaced with ones built from the same tag plus patches/tinyjs/*.patch, the
+      # recovery, and nothing written under AppData\Roaming. The release's prebuilt launcher-win.exe,
+      # runtime/bridge.js and runtime/log.js are replaced with ones built from the same tag plus patches/tinyjs/*.patch, the
       # way tinyjs's own release workflow builds its launcher: Chocolatey's MinGW-w64, then setup.ps1.
       - name: Install MinGW-w64 (Windows)
         if: runner.os == 'Windows'
@@ -168,10 +168,12 @@ jobs:
           Pop-Location
           Copy-Item (Join-Path $src 'native/launcher-win.exe') tools/tinyjs/native/launcher-win.exe -Force
           Copy-Item (Join-Path $src 'runtime/bridge.js') tools/tinyjs/runtime/bridge.js -Force
+          Copy-Item (Join-Path $src 'runtime/log.js') tools/tinyjs/runtime/log.js -Force
           # What the patch adds must be in what was built (npm run package checks the same markers).
-          foreach ($marker in 'windowsPortableDir', 'FREVOKE') {
+          foreach ($marker in 'windowsPortableDir', 'FREVOKE', 'snapshotData') {
             if (-not (Select-String -Quiet -SimpleMatch $marker tools/tinyjs/runtime/bridge.js)) { throw "runtime/bridge.js is not patched: it has no $marker" }
           }
+          if (-not (Select-String -Quiet -SimpleMatch 'builtPortableDir' tools/tinyjs/runtime/log.js)) { throw 'runtime/log.js is not patched' }
           $launcher = [IO.File]::ReadAllText((Resolve-Path tools/tinyjs/native/launcher-win.exe), [Text.Encoding]::Latin1)
           foreach ($marker in 'recreating the webviews', 'FREVOKE') {
             if (-not $launcher.Contains($marker)) { throw "native/launcher-win.exe is not patched: it has no $marker" }

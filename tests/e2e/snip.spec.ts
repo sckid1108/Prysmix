@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { clips, pngSize, recordClipboard } from './clipboard';
-import { currentTime, fixture, isPaused, openMedia, player } from './media-helpers';
+import { currentTime, fixture, isPaused, openMedia, player, serveFileBytes } from './media-helpers';
 import { chooseMenu, finishLoad, installFakeViewers, installTinyMock, openApp } from './tiny-mock';
 
 const HINT = 'Drag to copy a region · Esc to cancel';
@@ -190,6 +190,74 @@ test.describe('snipping a region', () => {
   });
 });
 
+test.describe('on a document', () => {
+  test.use({ deviceScaleFactor: 1 });
+
+  /** Opens a document with the browser's own screenshot as the backend's picture of the page. */
+  async function openDocument(page: Page, name: string): Promise<void> {
+    await page.exposeFunction('__screenshot', async () => (await page.screenshot()).toString('base64'));
+    await serveFileBytes(page);
+    await openFixture(page, name);
+  }
+
+  for (const [name, inFrame] of [['office/sample.docx', true], ['documents/inspection_register.csv', false]] as const) {
+    test(`a snip of ${name} is what the screen shows, without the HUD, chevrons or tools`, async ({ page }) => {
+      await openDocument(page, name);
+      await expect(snipButton(page)).toHaveAttribute('title', 'Snip a region (S). Select text and press Ctrl+C to copy it');
+      if (inFrame) await page.frameLocator('#stage iframe').locator('body').click({ position: { x: 300, y: 60 } });
+      const viewport = page.viewportSize() ?? { width: 0, height: 0 };
+      await page.keyboard.press('s');
+      await expect(overlay(page)).toBeVisible();
+      await drag(page, { x: 0, y: 0 }, { x: viewport.width - 1, y: viewport.height - 1 });
+      await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+      await expect(hud(page).last()).toBeVisible();
+
+      const [png = ''] = await clips(page);
+      const size = { width: viewport.width - 1, height: viewport.height - 1 };
+      expect(pngSize(png)).toEqual(size);
+      await page.addStyleTag({ content: '.hud, .chev, .cad-tools, .grip, .snip-hint { visibility: hidden !important; }' });
+      const bare = await screen(page, { x: 0, y: 0, ...size });
+      // Compared in the page: all of a window's pixels take long to send.
+      const differing = await page.evaluate(async (pngs) => {
+        const [a, b] = await Promise.all(pngs.map(async (each) => {
+          const img = new Image();
+          img.src = `data:image/png;base64,${each}`;
+          await img.decode();
+          const ctx = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext('2d');
+          ctx?.drawImage(img, 0, 0);
+          return ctx?.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data ?? new Uint8ClampedArray();
+        }));
+        let count = 0;
+        for (let i = 0; i < (a?.length ?? 0); i++) if (Math.abs((a?.[i] ?? 0) - (b?.[i] ?? 0)) > 8) count++;
+        return count;
+      }, [png, bare]);
+      expect(differing).toBe(0);
+    });
+  }
+
+  test('Esc cancels with the keys in the document\'s frame, which gets them back', async ({ page }) => {
+    await openDocument(page, 'office/sample.docx');
+    await page.frameLocator('#stage iframe').locator('body').click({ position: { x: 300, y: 60 } });
+    await page.keyboard.press('s');
+    await expect(overlay(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(overlay(page)).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME');
+    expect(await clips(page)).toEqual([]);
+  });
+
+  test.describe('on a high-DPI screen', () => {
+    test.use({ deviceScaleFactor: 1.5 });
+    test('the PNG is at screen resolution', async ({ page }) => {
+      await openDocument(page, 'documents/inspection_register.csv');
+      await page.keyboard.press('s');
+      await drag(page, { x: 200, y: 100 }, { x: 300, y: 160 });
+      await expect.poll(async () => (await clips(page)).length).toBe(1);
+      expect(pngSize((await clips(page))[0] ?? '')).toEqual({ width: 150, height: 90 });
+    });
+  });
+});
+
 test.describe('cancelling', () => {
   test.beforeEach(async ({ page }) => {
     await openFixture(page, 'images/webview/sample.png');
@@ -284,6 +352,13 @@ test.describe('where Snip is disabled', () => {
     await openApp(page);
     await expect(page.locator('#error-card')).toBeVisible();
     await expectDisabled(page, "Nothing to snip: the file couldn't be shown");
+  });
+
+  test('on a document where the page has no picture to give: on Linux and macOS', async ({ page }) => {
+    await installTinyMock(page, { launchFiles: [fixture('documents/inspection_notes.md')], os: 'linux' });
+    await openApp(page);
+    await expect(page.locator('#viewport')).toHaveAttribute('data-state', 'viewer');
+    await expectDisabled(page, 'Select text and press Ctrl+C to copy it');
   });
 
   test('on audio', async ({ page }) => {

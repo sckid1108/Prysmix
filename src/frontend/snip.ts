@@ -31,10 +31,13 @@ function toPng(doc: Document, data: ImageData): string {
  * dims it under a crosshair, takes a dragged rectangle, and copies what's on screen
  * inside it to the clipboard as a PNG. Esc, a right-click or a drag under 4 x 4
  * pixels cancels. The HUD and chevrons are hidden while it's up, and the copy
- * comes from the viewer's own pixels, so neither they nor the grip are ever in it.
+ * comes from the viewer's own pixels, or a picture of the page without them, so neither they
+ * nor the grip are ever in it.
  */
 export class Snip {
   private overlay: HTMLElement | null = null;
+  /** The document's frame that had the keys when the overlay went up: it gets them back. */
+  private keysFrom: HTMLElement | null = null;
   private note: { el: HTMLElement; timer: number } | null = null;
 
   constructor(private readonly viewport: HTMLElement, private readonly options: SnipOptions) {}
@@ -108,6 +111,13 @@ export class Snip {
     this.viewport.classList.add('snipping');
     doc.defaultView?.addEventListener('keydown', this.onKey, true);
     this.overlay = overlay;
+    // Keys pressed in a document's frame never reach this window, so Esc wouldn't.
+    const focused = doc.activeElement as HTMLElement | null;
+    if (focused?.tagName === 'IFRAME') {
+      this.keysFrom = focused;
+      overlay.tabIndex = -1;
+      overlay.focus({ preventScroll: true });
+    }
   }
 
   /** Takes the overlay down without copying. */
@@ -117,6 +127,8 @@ export class Snip {
     this.overlay.remove();
     this.overlay = null;
     this.viewport.classList.remove('snipping');
+    this.keysFrom?.focus({ preventScroll: true });
+    this.keysFrom = null;
   }
 
   /**

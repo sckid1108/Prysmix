@@ -34,5 +34,8 @@
   white-space: nowrap;
   pointer-events: none;
 }
+.snip:focus { outline: 0; }
 /* The HUD and chevrons step aside while a region is chosen. */
 .snipping > :is(.hud, .chev) { visibility: hidden; }
+/* And they, the viewer's tools and the grip while a picture of the page is taken. */
+.picturing :is(.hud, .chev, .cad-tools), body:has(.picturing) .grip { visibility: hidden; }

@@ -1,19 +1,18 @@
-# tinyjs v0.83.3, copied for reference
+# tinyjs v0.85.0, copied for reference
 
-> Prysmix runs a **patched** tinyjs v0.83.3 on Windows. `native/launcher-win.cc`,
-> `native/tiny_files_win.h` and `runtime/bridge.js` here have
+> Prysmix runs a **patched** tinyjs v0.85.0 on Windows. `native/launcher-win.cc`,
+> `native/tiny_files_win.h`, `runtime/bridge.js` and `runtime/log.js` here have
 > `patches/tinyjs/0001-webview2-recovery-and-self-contained-data.patch` applied; every
 > other file is stock upstream. The patch also changes the vendored webview backend
 > (`native/include/webview/`), which isn't copied here. For what differs and how to
 > rebuild the patched launcher, see `patches/tinyjs/README.md`.
 
-- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.83.3.zip
-- Tag: v0.83.3, released 2026-12-23 (https://github.com/tarwin/tinyjsapp/releases/tag/v0.83.3)
-- Downloaded: 2026-12-25 (UTC), as one archive
-- Archive SHA-256: da1fbd4dc1208fd5bfec2711ee571f22d6238a8bca1bc7998aecf2f1578eb5b8
-- From v0.83.1, only `CHANGELOG.md`, the `cli`, `doctor`, `install`, `shell`, `txiki` and `window`
-  pages of `docs/docs/`, `native/launcher-win.cc`, `native/launcher-macos.cc`, `runtime/bridge.js`
-  and `runtime/tiny.js` changed among the files copied here.
+- Source: https://github.com/tarwin/tinyjsapp/archive/refs/tags/v0.85.0.zip
+- Tag: v0.85.0, released 2026-12-27 (https://github.com/tarwin/tinyjsapp/releases/tag/v0.85.0)
+- Downloaded: 2026-12-28 (UTC), as one archive
+- Archive SHA-256: 51f5032ad394a984da8155d95b974e6c6e389deaf0ae6c54efdd013038423a51
+- New since v0.83.3: `runtime/log.js` and the `agents`, `ci`, `logging`, `testing` and `windows-setup` pages of
+  `docs/docs/`.
 - License: MIT, see LICENSE in this folder (Copyright (c) 2026 Tarwin Stroh-Spijer)
 
 These files are here for reference only, so agents can read tinyjs's docs and
@@ -22,7 +21,7 @@ or runs them: eslint ignores this folder, and neither tsconfig includes it.
 
 ## What was copied
 
-The archive's layout is kept, without its top folder `tinyjsapp-0.83.3/`.
+The archive's layout is kept, without its top folder `tinyjsapp-0.85.0/`.
 
 - `LICENSE`, `README.md`, `CHANGELOG.md`
 - `docs/docs/*.md`: the documentation pages, markdown only (`docs/changelog.md`
@@ -46,6 +45,7 @@ The archive's layout is kept, without its top folder `tinyjsapp-0.83.3/`.
   `tiny.clipboard.write`.
 - `runtime/tiny-files.js`: since v0.80.0, the page-side client of `tiny.files`,
   which the launchers inject too (their `TINY_FILES_JS`).
+- `runtime/log.js`: since v0.84.0, what `"logFile"` does, copied because the patch changes it.
 
 ## What was left out, and why
 
@@ -62,14 +62,15 @@ The archive's layout is kept, without its top folder `tinyjsapp-0.83.3/`.
   files. `docs/docs/config.md` describes the same tinyjs.json fields as the schema.
 - `docs/docs/secrets.md`, tinyjs's keychain API page: the commit tool skips any
   file named like a secrets file. Read it at
-  https://github.com/tarwin/tinyjsapp/blob/v0.83.3/docs/docs/secrets.md if needed.
+  https://github.com/tarwin/tinyjsapp/blob/v0.85.0/docs/docs/secrets.md if needed.
 - Tests, examples and CI: `test/`, `native/combo_test.cc`, `template/` apart
   from `tiny.d.ts` (including `tjs.d.ts`, the txiki.js runtime types),
   `.github/` and `scripts/`.
 - Tooling and other code not about the window, clipboard, quit or process
   lifetime: `cli.js` (the CLI behind `tinyjs dev` and `tinyjs build`), the
   `tinyjs` and `tinyjs.cmd` wrappers, `setup.ps1` and `setup.sh`,
-  `runtime/update.js`, `runtime/update-signing.js`, `runtime/txiki.sha256`,
+  `runtime/testing.js`, `runtime/test-runner.js`, `runtime/control-client.js`, `runtime/mcp.js` and
+  `runtime/win-installer.js` (behind `tinyjs test`, `tinyjs mcp` and `--installer`), `runtime/update.js`, `runtime/update-signing.js`, `runtime/txiki.sha256`,
   `native/tiny_ai.swift`, `native/make-icon.jxa`, `native/pad-icon.jxa`,
   `native/gen-client.sh` and `native/patches/`.
 - The repo's own notes: `CLAUDE.md` (agent instructions for tinyjs's
