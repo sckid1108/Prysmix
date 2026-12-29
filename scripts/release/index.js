@@ -54,8 +54,8 @@ function platformProblems(entries, os, { name, title = name }) {
     if (!entries.some((entry) => entry.type === 'file' && entry.size && entry.mode & 0o111 && entry.name.toLowerCase().startsWith(inside))) problems.push(`has no program in ${path}Contents/MacOS`);
   }
   for (const path of [...programs, ...RELEASE_FILES]) if (!find(path)?.size) problems.push(`has no ${path}`);
-  // Windows has no permission to run a file. An icon isn't run.
-  if (os !== 'windows') for (const path of programs) if (!path.endsWith('.png') && find(path)?.size && !(find(path).mode & 0o111)) problems.push(`has a ${path} that can't be run`);
+  // Windows has no permission to run a file. An icon and the app's script aren't run.
+  if (os !== 'windows') for (const path of programs) if (!/\.(png|js)$/.test(path) && find(path)?.size && !(find(path).mode & 0o111)) problems.push(`has a ${path} that can't be run`);
   if (entries.some((entry) => entry.name.toLowerCase().startsWith(`${FOLDER}/data/`.toLowerCase()))) problems.push('has a data folder, which is of whoever ran it');
   return problems;
 }

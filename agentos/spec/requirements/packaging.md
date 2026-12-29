@@ -48,7 +48,7 @@ Each release ships, side by side:
 
 1.0.0 through 1.4.0 were Windows-only. From 1.5.0 the Linux and macOS zips are built by GitHub and offered untested until someone checks them on those systems; the release notes say so.
 
-Each platform zip unzips to a `Prysmix` folder holding what `tinyjs build` produces on that platform. On Windows that's `prysmix.exe` (the app, with the interface bundled inside) and `launcher.exe` (the window). On Linux it's the equivalent pair from tinyjs's Linux build, and on macOS the `.app` bundle tinyjs builds. The folder also holds:
+Each platform zip unzips to a `Prysmix` folder holding what `tinyjs build` produces on that platform. On Windows that's `prysmix.exe` (which starts the app), `launcher.exe` (the window) and, from 1.12.0, `app-files` (the app and its interface, packed inside the exe before). On Linux it's the equivalent pair from tinyjs's Linux build, and on macOS the `.app` bundle tinyjs builds. The folder also holds:
 
 - `README.txt`: how to start it, use Open with, carry it portably, and remove it, in plain words.
 - `LICENSE.txt`: the GNU GPL v3.
@@ -85,6 +85,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 | 1.9.0 | Word, Rich Text and OpenDocument text, spreadsheets, presentations, and more video and sound types |
 | 1.10.0 | Repeat and Play next for video and audio, and a live level display for songs on Windows |
 | 1.11.0 | Snip on documents on Windows, tinyjs v0.85.0 |
+| 1.12.0 | No unpacking into the user folder (`app-files`), tinyjs v0.86.0 |
 
 ## Building
 
@@ -92,7 +93,7 @@ The version comes from `package.json`, kept equal to `tinyjs.json`'s `version`. 
 
 It also writes `Prysmix-<version>-source.zip`. That comes from a cleaned export of the committed `HEAD`, made with the same personal-detail scrubbing and fail-closed check as the publish script (`plan/publishing`). So the source matches the built commit, with no personal details from local `agentos/` records. If the check finds a personal detail left in the export, it writes no source zip and fails.
 
-From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release checks that its tag is the version it holds, runs the typecheck, lint and unit tests, then `npm ci` and `npm run package` on three systems, each with the pinned tinyjs. Only when all of that has passed are the three platform zips and one source zip attached to that release, together: a failure anywhere leaves the release's files as they were. The commit the tag names when the run starts is the one that every job after that checks out. Beside its zip each build leaves a record of that commit and of the zips' SHA-256 checksums (`Prysmix-<version>-<os>-<arch>.build.json`), which isn't part of the release. Before anything is uploaded, every file in every zip is unpacked and checked against its checksum, each platform's zip must have its programs and the three files above, the source zip exactly the commit's files, the records must be of that commit, and the tag must still name it. The pin is v0.83.3 from 2026-12-25 (v0.83.1 for 1.6.0), with Prysmix's own patch built in on Windows from the pinned source commit (`patches/tinyjs`); 1.5.1 was built with v0.82.0 and 1.5.0 with v0.78.0. The three systems are:
+From 1.5.0, releases are built by GitHub Actions (`.github/workflows/release.yml`). Publishing a GitHub release checks that its tag is the version it holds, runs the typecheck, lint and unit tests, then `npm ci` and `npm run package` on three systems, each with the pinned tinyjs. Only when all of that has passed are the three platform zips and one source zip attached to that release, together: a failure anywhere leaves the release's files as they were. The commit the tag names when the run starts is the one that every job after that checks out. Beside its zip each build leaves a record of that commit and of the zips' SHA-256 checksums (`Prysmix-<version>-<os>-<arch>.build.json`), which isn't part of the release. Before anything is uploaded, every file in every zip is unpacked and checked against its checksum, each platform's zip must have its programs and the three files above, the source zip exactly the commit's files, the records must be of that commit, and the tag must still name it. The pin is v0.86.0 from 1.12.0 (v0.85.0 for 1.11.0, v0.83.3 for 1.7.0 to 1.10.0, v0.83.1 for 1.6.0), with Prysmix's own patch built in on Windows from the pinned source commit (`patches/tinyjs`); 1.5.1 was built with v0.82.0 and 1.5.0 with v0.78.0. The three systems are:
 
 - Windows (x64);
 - Ubuntu 22.04 (x64): the oldest glibc tinyjs supports, so the Linux zip runs on older distributions too;

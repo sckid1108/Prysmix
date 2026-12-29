@@ -23,8 +23,8 @@ const file = (name: string, mode = 0o644, data = `what ${name} holds`): Entry =>
 const NOTES = ['README.txt', 'LICENSE.txt', 'THIRD_PARTY_LICENSES.txt'].map((name) => file(`Prysmix/${name}`));
 /** The least each zip of a release has in it. */
 const CONTENTS: Record<string, (version: string) => Entry[]> = {
-  windows: () => [file('Prysmix/prysmix.exe'), file('Prysmix/launcher.exe'), ...NOTES],
-  linux: () => [file('Prysmix/prysmix', 0o755), file('Prysmix/launcher', 0o755), file('Prysmix/icon.png'), ...NOTES],
+  windows: () => [file('Prysmix/prysmix.exe'), file('Prysmix/launcher.exe'), file('Prysmix/app-files/entry.js'), ...NOTES],
+  linux: () => [file('Prysmix/prysmix', 0o755), file('Prysmix/launcher', 0o755), file('Prysmix/icon.png'), file('Prysmix/app-files/entry.js'), ...NOTES],
   macos: () => [{ name: 'Prysmix/Prysmix.app/', mode: 0o755 }, file('Prysmix/Prysmix.app/Contents/Info.plist'), file('Prysmix/Prysmix.app/Contents/MacOS/prysmix', 0o755), ...NOTES],
   source: (version) => SOURCE.map((name) => file(`Prysmix-${version}-source/${name}`)),
 };

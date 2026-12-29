@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 28 Dec 2026 08:13:34 -0800
+Date: Mon, 28 Dec 2026 15:55:41 -0800
 Subject: [PATCH] Windows: WebView2 browser-process recovery, and nothing under
-  AppData\Roaming (on v0.85.0)
+  AppData\Roaming (on v0.86.0)
 
 v0.83 and later already Close()s every controller at quit and waits for
 BrowserProcessExited (#129); this builds on that.
@@ -34,15 +34,65 @@ BrowserProcessExited (#129); this builds on that.
   as on a first start.
 - app.win.snapshotData(): app.win.snapshot()'s picture as base64, from memory:
   nothing is written to disk. Windows only; missing elsewhere.
+- cli.js: a portable app's backend storage ($TJS_HOME) is that same folder, in
+  dev too. Stock makes one under %APPDATA% on a first start, and always in dev.
 ---
+ cli.js                                        |  18 +-
  .../webview/detail/backends/win32_edge.hh     | 166 +++++--
  native/include/webview/detail/engine_base.hh  |  11 +
  native/launcher-win.cc                        | 431 +++++++++++++++---
  native/tiny_files_win.h                       |  19 +
  runtime/bridge.js                             | 139 +++++-
  runtime/log.js                                |   9 +-
- 6 files changed, 686 insertions(+), 89 deletions(-)
+ 7 files changed, 700 insertions(+), 93 deletions(-)
 
+diff --git a/cli.js b/cli.js
+index 208be48..055b16c 100644
+--- a/cli.js
++++ b/cli.js
+@@ -2809,10 +2809,16 @@ async function devAppEnv(cfg) {
+   if (!devEnv.TINYJS_DEBUG) devEnv.TINYJS_DEBUG = 'dev';
+   // The backend's localStorage and cookies, with the rest of the app's data
+   // (see loaderSource). `tinyjs test` gives each run a folder of its own.
+-  devEnv.TJS_HOME = tjs.env.TINYJS_TEST_DATA || dataDir(cfg.id);
++  // Patched: a portable app's on Windows is where windowsPortableDir (bridge.js)
++  // has it, in the project.
++  devEnv.TJS_HOME = tjs.env.TINYJS_TEST_DATA || devPortable(cfg) || dataDir(cfg.id);
+   return devEnv;
+ }
+ 
++// Patched: a portable Windows app's data folder in dev, or null for any other.
++const devPortable = (cfg) => (IS_WIN && cfg.portable
++  ? (tjs.env.TINYJS_PORTABLE_DIR || tjs.cwd + '/' + (cfg.portable === true ? 'data' : cfg.portable)).replace(/\//g, '\\') : null);
++
+ // Absolute entry path with uniform native separators: txiki's Windows
+ // relative-import resolution breaks on a relative main module and on
+ // mixed / and \ in its path.
+@@ -2866,7 +2872,7 @@ async function cmdDev() {
+     await watchTree(sharedDir, (rel) => restartOn(sharedDir + '/' + rel), undefined, IS_LINUX);
+   }
+ 
+-  if (!tjs.env.TINYJS_TEST_DATA) {
++  if (!tjs.env.TINYJS_TEST_DATA && !devPortable(cfg)) {
+     // Up to 0.85.0, dev had it in ~/.tjs with every other app's
+     await tjs.makeDir(dataDir(cfg.id), { recursive: true }).catch(() => {});
+     await carryOver(cfg.id, dataDir(cfg.id), { shared: true }).catch(() => {});
+@@ -3092,9 +3098,13 @@ ${IS_WIN ? `  if (await isFile(${file('.names.json')})) try {
+     await (await import(${file('zip-names.js')})).realNames(dir.replace(/\\\\/g, '/'));
+   } catch (e) { console.error("couldn't restore the names of some files:", e); }
+ ` : ''}  let home = ${dataDirCode(id)};
+-${cfg.portable && (IS_WIN || IS_LINUX) ? `  const { portableDataDir } = await import(${file('bridge.js')});
++${cfg.portable && (IS_WIN || IS_LINUX) ? `${IS_WIN ? `  // Patched: made if missing, never a folder under %APPDATA%. Refused,
++  // createApp says so and stops before anything is saved.
++  const { builtPortableDir } = await import(${file('bridge.js')});
++  const portable = (await builtPortableDir(dir, ${JSON.stringify(cfg.portable)}, ${JSON.stringify(cfg.title)})).dir ?? dir;
++` : `  const { portableDataDir } = await import(${file('bridge.js')});
+   const portable = await portableDataDir(dir, ${JSON.stringify(cfg.portable)}, { title: ${JSON.stringify(cfg.title)} });
+-  if (portable) home = portable;
++`}  if (portable) home = portable;
+   else {` : '  {'}
+     await tjs.makeDir(home, { recursive: true }).catch(() => {});
+     if (!(await isFile(home + '/localStorage.db'))) try {
 diff --git a/native/include/webview/detail/backends/win32_edge.hh b/native/include/webview/detail/backends/win32_edge.hh
 index b161b55..774060c 100644
 --- a/native/include/webview/detail/backends/win32_edge.hh
@@ -315,7 +365,7 @@ index 01c8d29..e2e623d 100644
      if (m_bind_script) {
        m_bind_script = replace_user_script(*m_bind_script, create_bind_script());
 diff --git a/native/launcher-win.cc b/native/launcher-win.cc
-index bc55016..d7e6802 100644
+index bfd71d1..4abe7e0 100644
 --- a/native/launcher-win.cc
 +++ b/native/launcher-win.cc
 @@ -254,6 +254,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
@@ -824,7 +874,7 @@ index bc55016..d7e6802 100644
  // "mainWindow": false. No webview library instance, no main window, no
  // WebView2 environment yet (the first named window creates it, see
  // create_sec_controller) — just a hidden host window for the tray, hotkeys,
-@@ -12544,41 +12891,11 @@ static int run(int argc, char **argv) {
+@@ -12581,41 +12928,11 @@ static int run(int argc, char **argv) {
    }
  
    // Stash the controller + ICoreWebView2 for Reload()/settings/context-menu
@@ -871,7 +921,7 @@ index bc55016..d7e6802 100644
    // Give the page the keyboard from the start, the way a mac window's webview
    // is first responder the moment it opens. Without it document.hasFocus() is
    // false until the first click in the page — and an app that gates on it
-@@ -12726,6 +13043,16 @@ static int run(int argc, char **argv) {
+@@ -12763,6 +13080,16 @@ static int run(int argc, char **argv) {
    ExitProcess(0);
  }
  
@@ -888,7 +938,7 @@ index bc55016..d7e6802 100644
  int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
    int argc = 0;
-@@ -12736,5 +13063,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+@@ -12773,5 +13100,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
      args.push_back(narrow(wargv[i]));
    for (auto &a : args)
      argv.push_back(&a[0]);
@@ -927,10 +977,10 @@ index 08638ed..4d1d0bc 100644
    if (!g.dir) return g.leaf;
    size_t sl = g.path.find_last_of('\\');
 diff --git a/runtime/bridge.js b/runtime/bridge.js
-index b134d59..bc07f4a 100644
+index 307dfea..e2a8a94 100644
 --- a/runtime/bridge.js
 +++ b/runtime/bridge.js
-@@ -949,7 +949,7 @@ function redact(line) {
+@@ -950,7 +950,7 @@ function redact(line) {
    const hide = () => op + (id ? ' ' + id : '') + ' [redacted]';
    switch (op.replace(/@.*/, '')) {
      case 'CLIPWRITE': case 'CLIPCHANGE': return op + ' [redacted]';
@@ -939,7 +989,7 @@ index b134d59..bc07f4a 100644
      case 'GET': if (/ clipboard$/.test(line)) quietIds.add(id); return line;
      case 'CALL': if (!QUIET_CALL.test(rest)) return line; quietIds.add(id); return hide();
      case 'GOT': case 'RET': return quietIds.delete(id) ? hide() : line;
-@@ -1690,13 +1690,26 @@ async function makePrivateLinux(bundle, dir) {
+@@ -1691,13 +1691,26 @@ async function makePrivateLinux(bundle, dir) {
  export async function portableDataDir(bundle, portable, {
    secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
    beside = IS_LINUX, title = 'tinyjs',
@@ -967,7 +1017,7 @@ index b134d59..bc07f4a 100644
    // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
    // would fall back to the profile every tinyjs app shares.
    let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
-@@ -1710,10 +1723,66 @@ export async function portableDataDir(bundle, portable, {
+@@ -1711,10 +1724,66 @@ export async function portableDataDir(bundle, portable, {
      } catch (e) { why = e?.message ?? String(e); }
    }
    if (!why) return dir;
@@ -1034,7 +1084,7 @@ index b134d59..bc07f4a 100644
  // A portable copy's part of the single-instance name: it and an installed copy
  // (or two portable ones) hold different data, so they're different instances.
  export async function portableInstance(dir) {
-@@ -1723,6 +1792,33 @@ export async function portableInstance(dir) {
+@@ -1724,6 +1793,33 @@ export async function portableInstance(dir) {
    return '-' + Array.from(h.subarray(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
  }
  
@@ -1068,7 +1118,7 @@ index b134d59..bc07f4a 100644
  // Linux XDG user dirs (Downloads, Desktop, Documents) from user-dirs.dirs, the
  // file g_get_user_special_dir reads, so the bridge agrees with the launcher
  // on a localized desktop (~/Téléchargements). Missing keys fall back to
-@@ -1948,8 +2044,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -1949,8 +2045,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
    // exe is the shared tjs runtime), so it keeps the usual place. A packaged
    // .app's launcher drops inherited TINYJS_* before setting this one.
    portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
@@ -1080,7 +1130,7 @@ index b134d59..bc07f4a 100644
    const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
    let proc = null;
    let readable, writable;
-@@ -1970,6 +2067,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -1971,6 +2068,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      }
      if (IS_WIN) { runPrefix = [launcher, '--run']; runPrefixTried = true; }
  
@@ -1095,7 +1145,7 @@ index b134d59..bc07f4a 100644
      // Private rendezvous dir for the materialized frontend. The transport is a
      // Unix domain socket inside it — or, on Windows, a named pipe whose name
      // is derived from the (random) dir name; both are per-user namespaces.
-@@ -3187,6 +3292,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -3190,6 +3295,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      files: {
        grant: async (win, path, opts) =>
          (await fileGrant(typeof win === 'object' && win ? win.id : String(win || 'main'), String(path), opts)).t,
@@ -1112,7 +1162,7 @@ index b134d59..bc07f4a 100644
      },
      shell: {
        open: (target) => shellOp('open', target),
-@@ -3909,6 +4024,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -3912,6 +4027,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
            if (!r?.ok) throw new Error('snapshot: ' + (r?.error ?? 'no answer from the window'));
            return { path: r.path, width: r.width, height: r.height };
          },
@@ -1131,7 +1181,7 @@ index b134d59..bc07f4a 100644
          // Native share sheet ({ text?, url?, paths? }) anchored at page
          // coordinates (pass the click's clientX/clientY; 0,0 otherwise).
          share({ text, url, paths, x, y } = {}) {
-@@ -5256,9 +5383,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -5261,9 +5388,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      // the pipe's DACL to this user once we own it, and a hand-off only goes
      // to a pipe whose server runs as this user (#29.2, the #12 twin).
      const instPipe = IS_WIN

@@ -1,9 +1,9 @@
 # tinyjs patches
 
-Prysmix builds with tinyjs v0.85.0 plus the patch here, which matters on Windows only.
-`tools/tinyjs` (git-ignored) is the v0.85.0 release with `native/launcher-win.exe` built from
-the patched source and the patched `runtime/bridge.js` and `runtime/log.js`; the release's own files sit beside
-them as `native/launcher-win.v0.85.0-stock.exe` and `runtime/*.v0.85.0-stock.js`. The release
+Prysmix builds with tinyjs v0.86.0 plus the patch here, which matters on Windows only.
+`tools/tinyjs` (git-ignored) is the v0.86.0 release with `native/launcher-win.exe` built from
+the patched source and the patched `runtime/bridge.js`, `runtime/log.js` and `cli.js`; the release's own files sit beside
+them as `native/launcher-win.v0.86.0-stock.exe` and `runtime/*.v0.86.0-stock.js`. The release
 workflow (`.github/workflows/release.yml`) does the same on its Windows runner, and fails if the
 patch no longer applies.
 
@@ -53,6 +53,8 @@ browser process dies "reloading can't bring them back. The app has to be started
   the exe, not `%APPDATA%\<exe>`.
 - `"logFile"` (new in v0.84.0; Prysmix has it off) writes in the data folder too, which is made if missing. Stock
   tinyjs falls back to `%LOCALAPPDATA%\<id>\Logs` when the folder isn't there, as on a first start.
+- The backend's own `localStorage` and cookies (`$TJS_HOME`, per app since v0.86.0) are in that folder, in dev too.
+  Stock tinyjs makes `AppData\Roaming\<id>` for them on a first start, before the folder is there, and always in dev.
 - A portable copy makes no Start Menu shortcut (even for toasts), and its Open/Save dialogs set
   `FOS_DONTADDTORECENT`. As before, it writes no Open with entries.
 
@@ -72,15 +74,15 @@ browser process dies "reloading can't bring them back. The app has to be started
 
 ## Rebuilding `tools/tinyjs` by hand (Windows)
 
-1. Unpack the v0.85.0 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
+1. Unpack the v0.86.0 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
    `tools/tinyjs`.
-2. `git -c core.autocrlf=false clone --depth 1 --branch v0.85.0 https://github.com/tarwin/tinyjsapp.git`,
+2. `git -c core.autocrlf=false clone --depth 1 --branch v0.86.0 https://github.com/tarwin/tinyjsapp.git`,
    then in it `git config core.autocrlf false` and
    `git apply <Prysmix>\patches\tinyjs\0001-webview2-recovery-and-self-contained-data.patch`.
 3. `powershell -ExecutionPolicy Bypass -File setup.ps1 -SkipPath` there. It needs MinGW-w64 g++
    (WinLibs, or Chocolatey's `mingw` as the release workflow uses) and fetches the pinned txiki.js
    and WebView2 SDK header, checking their hashes.
-4. Copy its `native\launcher-win.exe`, `runtime\bridge.js` and `runtime\log.js` into `tools\tinyjs`.
+4. Copy its `native\launcher-win.exe`, `runtime\bridge.js`, `runtime\log.js` and `cli.js` into `tools\tinyjs`.
 
 Build on Windows. A launcher cross-built on Linux (Debian's mingw-w64 GCC 13) crashed at startup
 with 0xC0000005 even without the patch.

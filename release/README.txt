@@ -2,14 +2,14 @@ PRYSMIX
 =======
 Look at pictures, drawings, 3D models, documents, comics and e-books, and play videos and
 songs, all in one simple window.
-Built by Tenuvah Designs. Version 1.11.0.
+Built by Tenuvah Designs. Version 1.12.0.
 
 Prysmix only looks. It never changes your files. It never connects to the internet.
 
 There is one download for each kind of computer:
-- Windows: Prysmix-1.11.0-windows-x64.zip
-- Linux:   Prysmix-1.11.0-linux-x64.zip
-- Mac:     Prysmix-1.11.0-macos-arm64.zip (for Macs with Apple silicon)
+- Windows: Prysmix-1.12.0-windows-x64.zip
+- Linux:   Prysmix-1.12.0-linux-x64.zip
+- Mac:     Prysmix-1.12.0-macos-arm64.zip (for Macs with Apple silicon)
 
 The Linux and Mac versions are new in 1.5.0. Nobody has checked them on Linux or on a Mac
 yet, so something may not work there. Windows is the version that has been checked.
@@ -286,9 +286,12 @@ in its own folder instead. (See section 8.)
 The window Prysmix shows its pages in is a web view (WebView2 on Windows, WebKit on Linux
 and Mac), which keeps its own profile: a cache and its settings. On Windows, Prysmix is
 always portable: its two things and the WebView2 profile are in the data folder next to
-prysmix.exe (data\WebView2), and nothing goes in your AppData folder. The tinyjs runtime
-Prysmix is built on unpacks itself once per Prysmix version into a .tjs folder in your user
-folder, to start faster.
+prysmix.exe (data\WebView2), and nothing goes in your AppData folder. Up to version 1.11,
+Prysmix also unpacked itself into a .tjs folder in your user folder, once per version. On
+Windows and Linux it no longer does, and it removes the copies those versions left there.
+
+Keep everything that came in the zip together: on Windows and Linux, Prysmix doesn't start
+without the app-files folder next to it.
 
 
 8. CARRY PRYSMIX WITH YOU (PORTABLE)
@@ -320,6 +323,6 @@ On Linux and Mac:
 Prysmix is free software under the GNU General Public License version 3. The full text is
 in LICENSE.txt. The licences of the libraries Prysmix uses are in THIRD_PARTY_LICENSES.txt.
 
-The source code is in Prysmix-1.11.0-source.zip, which is offered next to this download.
+The source code is in Prysmix-1.12.0-source.zip, which is offered next to this download.
 It is also public at https://github.com/sckid1108/Prysmix. If you pass Prysmix on to
 someone else, pass the source zip, or that link, on with it.

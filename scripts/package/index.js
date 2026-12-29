@@ -82,13 +82,16 @@ export function archiveSource(dir, file, version, { git = gitRunner(dir), homedi
   }
 }
 
+/** The app itself, beside its exe since tinyjs v0.86.0 (once packed inside it): the exe doesn't start without that folder. */
+const APP_ENTRY = 'app-files/entry.js';
+
 /**
- * What `tinyjs build` must have left at the top of dist/ for this platform, case-insensitively.
+ * What `tinyjs build` must have left in dist/ for this platform, case-insensitively.
  * On macOS that is the <title>.app folder (named with a trailing "/").
  */
 export function requiredBuildFiles(os, appName, title = appName) {
   if (os === 'macos') return [`${title}.app/`];
-  return os === 'windows' ? [`${appName}.exe`, 'launcher.exe'] : [appName, 'launcher', 'icon.png'];
+  return os === 'windows' ? [`${appName}.exe`, 'launcher.exe', APP_ENTRY] : [appName, 'launcher', 'icon.png', APP_ENTRY];
 }
 
 /**
@@ -158,7 +161,8 @@ function build(tinyjs, dir) {
 /**
  * What in Prysmix's own tinyjs patch (patches/tinyjs) a built runtime must hold, on Windows:
  * the bridge's portable data folder, the launcher's WebView2 recovery, both sides of giving a
- * folder grant back, a log file that stays in the data folder, and the page's picture in memory.
+ * folder grant back, a log file that stays in the data folder, the page's picture in memory, and
+ * the backend's own storage in the data folder.
  */
 export const PATCH_MARKERS = [
   { file: join('runtime', 'bridge.js'), text: 'windowsPortableDir' },
@@ -167,6 +171,7 @@ export const PATCH_MARKERS = [
   { file: join('native', 'launcher-win.exe'), text: 'FREVOKE' },
   { file: join('runtime', 'log.js'), text: 'builtPortableDir' },
   { file: join('runtime', 'bridge.js'), text: 'snapshotData' },
+  { file: 'cli.js', text: 'devPortable' },
 ];
 
 /**

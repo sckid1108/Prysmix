@@ -9,6 +9,18 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-28
+
+### Changed
+
+- On Windows and Linux, Prysmix no longer unpacks a copy of itself into a `.tjs` folder in your user folder for each version.
+  Its files are in `app-files` next to the program instead: keep that folder with it, or Prysmix doesn't start.
+- tinyjs v0.86.0 (from v0.85.0), with Prysmix's own patch on Windows moved to it.
+
+### Fixed
+
+- Copies of itself that older versions left in the `.tjs` folder are removed, a few seconds after Prysmix starts.
+
 ## [1.11.0] - 2026-12-28
 
 ### Added
@@ -297,7 +309,8 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.12.0
 [1.11.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.11.0
 [1.10.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.10.0
 [1.9.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.9.0

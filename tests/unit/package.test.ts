@@ -28,9 +28,9 @@ const buildFiles = requiredBuildFiles as (os: string, appName: string, title?: s
 const readJson = (path: string) => JSON.parse(readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')) as { version: string };
 
 describe('release versions', () => {
-  it('keeps package.json and tinyjs.json at the same version, 1.11.0', () => {
+  it('keeps package.json and tinyjs.json at the same version, 1.12.0', () => {
     expect(readJson('package.json').version).toBe(readJson('tinyjs.json').version);
-    expect(readJson('package.json').version).toBe('1.11.0');
+    expect(readJson('package.json').version).toBe('1.12.0');
   });
 
   it('has the same version in package-lock.json, and in the README that ships', () => {
@@ -62,9 +62,9 @@ describe('zip names', () => {
     }
   });
 
-  it('expects the exe and launcher on Windows, the binary, launcher and icon on Linux, the <title>.app on macOS', () => {
-    expect(buildFiles('windows', 'prysmix', 'Prysmix')).toEqual(['prysmix.exe', 'launcher.exe']);
-    expect(buildFiles('linux', 'prysmix', 'Prysmix')).toEqual(['prysmix', 'launcher', 'icon.png']);
+  it('expects the exe, launcher and app files on Windows, those and an icon on Linux, the <title>.app on macOS', () => {
+    expect(buildFiles('windows', 'prysmix', 'Prysmix')).toEqual(['prysmix.exe', 'launcher.exe', 'app-files/entry.js']);
+    expect(buildFiles('linux', 'prysmix', 'Prysmix')).toEqual(['prysmix', 'launcher', 'icon.png', 'app-files/entry.js']);
     expect(buildFiles('macos', 'prysmix', 'Prysmix Viewer')).toEqual(['Prysmix Viewer.app/']);
   });
 });
@@ -109,9 +109,10 @@ describe('the release zip contents', () => {
     const release = join(base, 'release');
     mkdirSync(join(build, 'resources', 'sub'), { recursive: true });
     mkdirSync(join(build, 'executables'));
+    mkdirSync(join(build, 'app-files'));
     mkdirSync(release);
     const files = os === 'windows' ? ['prysmix.exe', 'launcher.exe'] : ['prysmix', 'launcher', 'icon.png'];
-    for (const f of [...files, 'resources/sub/data.bin', ...extra]) writeFileSync(join(build, f), f);
+    for (const f of [...files, 'app-files/entry.js', 'resources/sub/data.bin', ...extra]) writeFileSync(join(build, f), f);
     for (const f of ['README.txt', 'LICENSE.txt', 'THIRD_PARTY_LICENSES.txt']) writeFileSync(join(release, f), f);
     return { build, release };
   }
@@ -120,6 +121,8 @@ describe('the release zip contents', () => {
     const { build, release } = fake('windows');
     expect(names(planZip(build, release, 'windows', 'prysmix'))).toEqual([
       'Prysmix/',
+      'Prysmix/app-files/',
+      'Prysmix/app-files/entry.js',
       'Prysmix/executables/',
       'Prysmix/launcher.exe',
       'Prysmix/prysmix.exe',
@@ -150,6 +153,9 @@ describe('the release zip contents', () => {
     const missing = fake('windows');
     rmSync(join(missing.build, 'launcher.exe'));
     expect(() => planZip(missing.build, missing.release, 'windows', 'prysmix')).toThrow(/launcher\.exe/);
+    const bare = fake('windows');
+    rmSync(join(bare.build, 'app-files'), { recursive: true });
+    expect(() => planZip(bare.build, bare.release, 'windows', 'prysmix')).toThrow(/app-files\/entry\.js/);
     const clash = fake('windows', ['readme.TXT']);
     expect(() => planZip(clash.build, clash.release, 'windows', 'prysmix')).toThrow(/README\.txt/);
   });
@@ -449,6 +455,7 @@ describe('the tinyjs a Windows release is built with', () => {
     mkdirSync(join(dir, 'native'));
     if (bridge !== null) writeFileSync(join(dir, 'runtime', 'bridge.js'), bridge);
     writeFileSync(join(dir, 'runtime', 'log.js'), log);
+    writeFileSync(join(dir, 'cli.js'), 'devPortable');
     if (launcher !== null) writeFileSync(join(dir, 'native', 'launcher-win.exe'), Buffer.concat([Buffer.from([0, 1]), Buffer.from(launcher), Buffer.from([0])]));
     writeFileSync(join(dir, 'tinyjs.cmd'), '');
     return join(dir, 'tinyjs.cmd');

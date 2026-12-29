@@ -9,7 +9,7 @@ It is read-only and makes no network requests. Users read `release/README.txt`.
 ## Prerequisites
 
 - Node.js 22 or newer, and npm.
-- tinyjs v0.85.0 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH. On Windows, replace its `native/launcher-win.exe`, `runtime/bridge.js` and `runtime/log.js` with ones built from the tag plus `patches/tinyjs` (`patches/tinyjs/README.md` says how; the release workflow does the same).
+- tinyjs v0.86.0 (see `docs/tinyjs/SOURCE.md`). Unpack its release into `tools/tinyjs` (gitignored), or put `tinyjs` on your PATH. On Windows, replace its `native/launcher-win.exe`, `runtime/bridge.js`, `runtime/log.js` and `cli.js` with ones built from the tag plus `patches/tinyjs` (`patches/tinyjs/README.md` says how; the release workflow does the same).
   `scripts/tinyjs.js` uses the local copy first.
 - Windows 11 (WebView2), or Linux with WebKitGTK 4.1 (`libwebkit2gtk-4.1-0`).
 
@@ -29,7 +29,7 @@ npm run typecheck
 npm run lint
 npm test          # unit tests (Vitest)
 npm run test:e2e  # browser tests (Playwright)
-npm run test:native  # a few tests of the real window, with tinyjs test (needs tinyjs v0.85.0 and a screen)
+npm run test:native  # a few tests of the real window, with tinyjs test (needs tinyjs v0.86.0 and a screen)
 npm run build     # Vite builds the front end and the backend
 ```
 
@@ -117,11 +117,11 @@ the one before it to have passed whole:
 | `ubuntu-22.04` | `Prysmix-<version>-linux-x64.zip` |
 | `macos-latest` | `Prysmix-<version>-macos-arm64.zip` |
 
-Each job sets up Node 22, downloads the pinned tinyjs v0.85.0 release archive (`TINYJS_VERSION`, never
+Each job sets up Node 22, downloads the pinned tinyjs v0.86.0 release archive (`TINYJS_VERSION`, never
 "latest") into `tools/tinyjs`, checks it against the SHA-256 in the job's matrix entry, and checks that
-`tinyjs version` reports v0.85.0. The Windows job then installs MinGW-w64 (as tinyjs's own release
+`tinyjs version` reports v0.86.0. The Windows job then installs MinGW-w64 (as tinyjs's own release
 workflow does), clones tinyjs at that tag, applies `patches/tinyjs/*.patch`, builds the launcher with
-tinyjs's `setup.ps1`, and puts that `launcher-win.exe` and the patched `runtime/bridge.js` and `runtime/log.js` into
+tinyjs's `setup.ps1`, and puts that `launcher-win.exe` and the patched `runtime/bridge.js`, `runtime/log.js` and `cli.js` into
 `tools/tinyjs`; a patch that no longer applies fails the job. Then it runs `npm ci` and `npm run package`. Linux builds on Ubuntu 22.04 because its glibc 2.35 is the floor tinyjs
 supports: a newer runner would make a zip that won't load on older distributions. The Linux job installs
 WebKitGTK 4.1, checks that the built binaries need no glibc above 2.35, and is the one that keeps the
