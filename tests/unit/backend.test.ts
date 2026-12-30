@@ -770,7 +770,7 @@ describe('rejectionReason', () => {
   });
 });
 
-/** tinyjs v0.86.0's backend runtime, as copied into docs/tinyjs (patched: patches/tinyjs). */
+/** tinyjs v0.87.0's backend runtime, as copied into docs/tinyjs (patched: patches/tinyjs). */
 const TINYJS_BRIDGE = readFileSync(new URL('../../docs/tinyjs/runtime/bridge.js', import.meta.url), 'utf8');
 
 describe('onOpenFiles', () => {

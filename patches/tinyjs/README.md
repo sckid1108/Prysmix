@@ -1,9 +1,9 @@
 # tinyjs patches
 
-Prysmix builds with tinyjs v0.86.0 plus the patch here, which matters on Windows only.
-`tools/tinyjs` (git-ignored) is the v0.86.0 release with `native/launcher-win.exe` built from
+Prysmix builds with tinyjs v0.87.0 plus the patch here, which matters on Windows only.
+`tools/tinyjs` (git-ignored) is the v0.87.0 release with `native/launcher-win.exe` built from
 the patched source and the patched `runtime/bridge.js`, `runtime/log.js` and `cli.js`; the release's own files sit beside
-them as `native/launcher-win.v0.86.0-stock.exe` and `runtime/*.v0.86.0-stock.js`. The release
+them as `native/launcher-win.v0.87.0-stock.exe` and `runtime/*.v0.87.0-stock.js`. The release
 workflow (`.github/workflows/release.yml`) does the same on its Windows runner, and fails if the
 patch no longer applies.
 
@@ -74,9 +74,9 @@ browser process dies "reloading can't bring them back. The app has to be started
 
 ## Rebuilding `tools/tinyjs` by hand (Windows)
 
-1. Unpack the v0.86.0 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
+1. Unpack the v0.87.0 release (`tinyjs-windows-x86_64.zip`, SHA-256 in its `checksums.txt`) into
    `tools/tinyjs`.
-2. `git -c core.autocrlf=false clone --depth 1 --branch v0.86.0 https://github.com/tarwin/tinyjsapp.git`,
+2. `git -c core.autocrlf=false clone --depth 1 --branch v0.87.0 https://github.com/tarwin/tinyjsapp.git`,
    then in it `git config core.autocrlf false` and
    `git apply <Prysmix>\patches\tinyjs\0001-webview2-recovery-and-self-contained-data.patch`.
 3. `powershell -ExecutionPolicy Bypass -File setup.ps1 -SkipPath` there. It needs MinGW-w64 g++

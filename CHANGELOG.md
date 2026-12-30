@@ -9,6 +9,12 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-29
+
+### Changed
+
+- tinyjs v0.87.0 (from v0.86.0), with Prysmix's own patch on Windows moved to it. Nothing in how Prysmix works changes.
+
 ## [1.12.0] - 2026-12-28
 
 ### Changed
@@ -309,7 +315,8 @@ Windows, Linux and macOS; the Linux and macOS builds are not yet checked on thos
   other formats.
 - Snip to clipboard, Edit (open in the default app), and Open with registration.
 
-[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/sckid1108/Prysmix/compare/v1.12.1...HEAD
+[1.12.1]: https://github.com/sckid1108/Prysmix/releases/tag/v1.12.1
 [1.12.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.12.0
 [1.11.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.11.0
 [1.10.0]: https://github.com/sckid1108/Prysmix/releases/tag/v1.10.0

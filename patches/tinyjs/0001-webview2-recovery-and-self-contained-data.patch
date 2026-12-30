@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 28 Dec 2026 15:55:41 -0800
+Date: Tue, 29 Dec 2026 16:48:56 -0800
 Subject: [PATCH] Windows: WebView2 browser-process recovery, and nothing under
-  AppData\Roaming (on v0.86.0)
+  AppData\Roaming (on v0.87.0)
 
 v0.83 and later already Close()s every controller at quit and waits for
 BrowserProcessExited (#129); this builds on that.
@@ -47,10 +47,10 @@ BrowserProcessExited (#129); this builds on that.
  7 files changed, 700 insertions(+), 93 deletions(-)
 
 diff --git a/cli.js b/cli.js
-index 208be48..055b16c 100644
+index 19c12ab..c480a8f 100644
 --- a/cli.js
 +++ b/cli.js
-@@ -2809,10 +2809,16 @@ async function devAppEnv(cfg) {
+@@ -2811,10 +2811,16 @@ async function devAppEnv(cfg) {
    if (!devEnv.TINYJS_DEBUG) devEnv.TINYJS_DEBUG = 'dev';
    // The backend's localStorage and cookies, with the rest of the app's data
    // (see loaderSource). `tinyjs test` gives each run a folder of its own.
@@ -68,7 +68,7 @@ index 208be48..055b16c 100644
  // Absolute entry path with uniform native separators: txiki's Windows
  // relative-import resolution breaks on a relative main module and on
  // mixed / and \ in its path.
-@@ -2866,7 +2872,7 @@ async function cmdDev() {
+@@ -2868,7 +2874,7 @@ async function cmdDev() {
      await watchTree(sharedDir, (rel) => restartOn(sharedDir + '/' + rel), undefined, IS_LINUX);
    }
  
@@ -77,7 +77,7 @@ index 208be48..055b16c 100644
      // Up to 0.85.0, dev had it in ~/.tjs with every other app's
      await tjs.makeDir(dataDir(cfg.id), { recursive: true }).catch(() => {});
      await carryOver(cfg.id, dataDir(cfg.id), { shared: true }).catch(() => {});
-@@ -3092,9 +3098,13 @@ ${IS_WIN ? `  if (await isFile(${file('.names.json')})) try {
+@@ -3094,9 +3100,13 @@ ${IS_WIN ? `  if (await isFile(${file('.names.json')})) try {
      await (await import(${file('zip-names.js')})).realNames(dir.replace(/\\\\/g, '/'));
    } catch (e) { console.error("couldn't restore the names of some files:", e); }
  ` : ''}  let home = ${dataDirCode(id)};
@@ -365,10 +365,10 @@ index 01c8d29..e2e623d 100644
      if (m_bind_script) {
        m_bind_script = replace_user_script(*m_bind_script, create_bind_script());
 diff --git a/native/launcher-win.cc b/native/launcher-win.cc
-index bfd71d1..4abe7e0 100644
+index b605ff1..3e79d07 100644
 --- a/native/launcher-win.cc
 +++ b/native/launcher-win.cc
-@@ -254,6 +254,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
+@@ -255,6 +255,11 @@ static void emit_winstate(HWND hwnd, int focused = -1);
  static void route_ret(webview_t w, const std::string &composite, int status,
                        const std::string &json);
  static void secwin_eval(const std::string &id, const std::string &js);
@@ -380,7 +380,7 @@ index bfd71d1..4abe7e0 100644
  // A closed window's pending NAV re-issue state (#32), defined with NAVQ/NAVR.
  static void nav_forget_window(const std::string &id);
  // '' / "main" = the main webview; otherwise that secondary window's, so
-@@ -1741,6 +1746,11 @@ static LnkInfo read_shortcut(const std::wstring &lnk) {
+@@ -1760,6 +1765,11 @@ static LnkInfo read_shortcut(const std::wstring &lnk) {
  
  static void create_start_menu_shortcut(const std::wstring &aumid,
                                         const std::wstring &name) {
@@ -392,7 +392,7 @@ index bfd71d1..4abe7e0 100644
    wchar_t appdata[MAX_PATH];
    if (FAILED(SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, appdata)))
      return;
-@@ -2262,6 +2272,10 @@ static std::string run_file_dialog(const std::string &op,
+@@ -2281,6 +2291,10 @@ static std::string run_file_dialog(const std::string &op,
      opts |= FOS_PICKFOLDERS;
    if (op == "openmulti")
      opts |= FOS_ALLOWMULTISELECT;
@@ -403,7 +403,7 @@ index bfd71d1..4abe7e0 100644
    dlg->SetOptions(opts);
    // types: comma-separated extensions from the bridge (pre-normalized). One
    // combined filter plus an explicit "All files" — a lone filter would
-@@ -4588,9 +4602,14 @@ static ICoreWebView2Controller *ctrl_for_win(const std::string &id);
+@@ -4607,9 +4621,14 @@ static ICoreWebView2Controller *ctrl_for_win(const std::string &id);
  static void wv_sync_visible(HWND hwnd, ICoreWebView2Controller *ctrl);
  static void snap_wake(ICoreWebView2Controller *ctrl);
  static void snap_rest(ICoreWebView2Controller *ctrl);
@@ -418,7 +418,7 @@ index bfd71d1..4abe7e0 100644
    IStream *stream = nullptr;                  // in memory
    ICoreWebView2Controller *woken = nullptr;   // to put back when done
    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
-@@ -4628,6 +4647,11 @@ struct SnapHandler : public ICoreWebView2CapturePreviewCompletedHandler {
+@@ -4647,6 +4666,11 @@ struct SnapHandler : public ICoreWebView2CapturePreviewCompletedHandler {
      auto be = [b](int i) { return (UINT)b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]; };
      w = be(16);
      h = be(20);
@@ -430,7 +430,7 @@ index bfd71d1..4abe7e0 100644
      HANDLE f = CreateFileW(widen(path).c_str(), GENERIC_WRITE, 0, nullptr,
                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
      DWORD n = 0, want = (DWORD)st.cbSize.QuadPart;
-@@ -4641,7 +4665,9 @@ struct SnapHandler : public ICoreWebView2CapturePreviewCompletedHandler {
+@@ -4660,7 +4684,9 @@ struct SnapHandler : public ICoreWebView2CapturePreviewCompletedHandler {
      UINT w = 0, h = 0;
      std::string why = SUCCEEDED(hr) ? save(w, h) : "snapshot failed";
      if (why.empty())
@@ -441,7 +441,7 @@ index bfd71d1..4abe7e0 100644
                     ",\"width\":" + std::to_string(w) +
                     ",\"height\":" + std::to_string(h) + "}");
      else
-@@ -7604,7 +7630,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
+@@ -7722,7 +7748,12 @@ static void route_ret(webview_t w, const std::string &composite, int status,
                     (status == 0 ? "true" : "false") + "," +
                     json_escape(json) + ")";
    if (winid == "main") {
@@ -455,7 +455,7 @@ index bfd71d1..4abe7e0 100644
    } else {
      secwin_eval(winid, js);
    }
-@@ -8137,7 +8168,8 @@ static bool g_env_creating = false;
+@@ -8255,7 +8286,8 @@ static bool g_env_creating = false;
  static unsigned g_env_attempts = 0;
  
  // embed()'s user data folder (see the tinyjs patch in win32_edge.hh): the
@@ -465,7 +465,7 @@ index bfd71d1..4abe7e0 100644
  static std::wstring webview2_data_dir() {
    wchar_t own[MAX_PATH];
    DWORD n = GetEnvironmentVariableW(L"TINYJS_WEBVIEW2_DATA", own, MAX_PATH);
-@@ -8145,11 +8177,9 @@ static std::wstring webview2_data_dir() {
+@@ -8263,11 +8295,9 @@ static std::wstring webview2_data_dir() {
      SHCreateDirectoryExW(nullptr, own, nullptr);
      return own;
    }
@@ -479,7 +479,7 @@ index bfd71d1..4abe7e0 100644
    return dir;
  }
  
-@@ -9133,23 +9163,105 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
+@@ -9251,23 +9281,105 @@ struct NavDoneHandler : public ICoreWebView2NavigationCompletedEventHandler {
  // while a page is hung and may come back, so it isn't one either. After
  // BROWSER_PROCESS_EXITED every window is dead and Reload can't help — the
  // app has to restart; docs/docs/backend.md#crash says so.
@@ -589,7 +589,7 @@ index bfd71d1..4abe7e0 100644
      return S_OK;
    }
  };
-@@ -9165,13 +9277,25 @@ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
+@@ -9283,13 +9395,25 @@ struct ProcFailHandler : public ICoreWebView2ProcessFailedEventHandler {
  static ICoreWebView2Environment5 *g_exit_env = nullptr;
  static EventRegistrationToken g_exit_tok{};
  
@@ -617,7 +617,7 @@ index bfd71d1..4abe7e0 100644
      return S_OK;
    }
  };
-@@ -9248,6 +9372,18 @@ static void webviews_wait_exit(DWORD ms) {
+@@ -9366,6 +9490,18 @@ static void webviews_wait_exit(DWORD ms) {
    g_exit_env = nullptr;
  }
  
@@ -636,7 +636,7 @@ index bfd71d1..4abe7e0 100644
  // popup windows adopt the page's own title once it has one (macOS twin:
  // didFinishNavigation's popup branch)
  struct PopupTitleHandler
-@@ -10416,9 +10552,11 @@ static void do_title_win(webview_t, void *arg) {
+@@ -10548,9 +10684,11 @@ static void do_title_win(webview_t, void *arg) {
  }
  
  static void do_reload(webview_t w, void *) {
@@ -651,7 +651,7 @@ index bfd71d1..4abe7e0 100644
      webview_eval(w, "location.reload()");
    else // windowless: app.reload() means the named windows that are open
      for (auto &kv : g_windows)
-@@ -11473,6 +11611,15 @@ static void pipe_read_loop() {
+@@ -11605,6 +11743,15 @@ static void pipe_read_loop() {
                                : tf::jerr(EINVAL);
            pipe_write_line("GOT " + qid + " " + j);
          }).detach();
@@ -667,7 +667,7 @@ index bfd71d1..4abe7e0 100644
        } else if (line.rfind("FAPPDIR ", 0) == 0) {
          tf::set_appdir(wire_unescape(line.substr(8)));
        } else if (line.rfind("NAVR ", 0) == 0) {
-@@ -12199,6 +12346,206 @@ static void ensure_start_menu_shortcut() {
+@@ -12335,6 +12482,206 @@ static void ensure_start_menu_shortcut() {
    }
  }
  
@@ -874,7 +874,7 @@ index bfd71d1..4abe7e0 100644
  // "mainWindow": false. No webview library instance, no main window, no
  // WebView2 environment yet (the first named window creates it, see
  // create_sec_controller) — just a hidden host window for the tray, hotkeys,
-@@ -12581,41 +12928,11 @@ static int run(int argc, char **argv) {
+@@ -12719,41 +13066,11 @@ static int run(int argc, char **argv) {
    }
  
    // Stash the controller + ICoreWebView2 for Reload()/settings/context-menu
@@ -921,7 +921,7 @@ index bfd71d1..4abe7e0 100644
    // Give the page the keyboard from the start, the way a mac window's webview
    // is first responder the moment it opens. Without it document.hasFocus() is
    // false until the first click in the page — and an app that gates on it
-@@ -12763,6 +13080,16 @@ static int run(int argc, char **argv) {
+@@ -12903,6 +13220,16 @@ static int run(int argc, char **argv) {
    ExitProcess(0);
  }
  
@@ -938,7 +938,7 @@ index bfd71d1..4abe7e0 100644
  int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
    int argc = 0;
-@@ -12773,5 +13100,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+@@ -12913,5 +13240,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
      args.push_back(narrow(wargv[i]));
    for (auto &a : args)
      argv.push_back(&a[0]);
@@ -977,10 +977,10 @@ index 08638ed..4d1d0bc 100644
    if (!g.dir) return g.leaf;
    size_t sl = g.path.find_last_of('\\');
 diff --git a/runtime/bridge.js b/runtime/bridge.js
-index 307dfea..e2a8a94 100644
+index 6ad4c5d..b8e4645 100644
 --- a/runtime/bridge.js
 +++ b/runtime/bridge.js
-@@ -950,7 +950,7 @@ function redact(line) {
+@@ -944,7 +944,7 @@ function redact(line) {
    const hide = () => op + (id ? ' ' + id : '') + ' [redacted]';
    switch (op.replace(/@.*/, '')) {
      case 'CLIPWRITE': case 'CLIPCHANGE': return op + ' [redacted]';
@@ -988,8 +988,8 @@ index 307dfea..e2a8a94 100644
 +    case 'SECRET': case 'COOKIES': case 'FGRANT': case 'FUPGRADE': case 'FREVOKE': case 'SNAP': quietIds.add(id); return hide();
      case 'GET': if (/ clipboard$/.test(line)) quietIds.add(id); return line;
      case 'CALL': if (!QUIET_CALL.test(rest)) return line; quietIds.add(id); return hide();
-     case 'GOT': case 'RET': return quietIds.delete(id) ? hide() : line;
-@@ -1691,13 +1691,26 @@ async function makePrivateLinux(bundle, dir) {
+     case 'OPENURL': return /[?&#](code|\w*token)=/.test(rest) ? op + ' [redacted]' : line;
+@@ -1686,13 +1686,26 @@ async function makePrivateLinux(bundle, dir) {
  export async function portableDataDir(bundle, portable, {
    secure = IS_WIN ? makePrivate : IS_LINUX ? makePrivateLinux : null,
    beside = IS_LINUX, title = 'tinyjs',
@@ -1017,7 +1017,7 @@ index 307dfea..e2a8a94 100644
    // The launcher reads the WebView2 folder into a MAX_PATH buffer; past that it
    // would fall back to the profile every tinyjs app shares.
    let why = IS_WIN && (dir + '/WebView2').length >= 260 ? 'path too long' : null;
-@@ -1711,10 +1724,66 @@ export async function portableDataDir(bundle, portable, {
+@@ -1706,10 +1719,66 @@ export async function portableDataDir(bundle, portable, {
      } catch (e) { why = e?.message ?? String(e); }
    }
    if (!why) return dir;
@@ -1084,7 +1084,7 @@ index 307dfea..e2a8a94 100644
  // A portable copy's part of the single-instance name: it and an installed copy
  // (or two portable ones) hold different data, so they're different instances.
  export async function portableInstance(dir) {
-@@ -1724,6 +1793,33 @@ export async function portableInstance(dir) {
+@@ -1719,6 +1788,33 @@ export async function portableInstance(dir) {
    return '-' + Array.from(h.subarray(0, 6), (b) => b.toString(16).padStart(2, '0')).join('');
  }
  
@@ -1118,7 +1118,7 @@ index 307dfea..e2a8a94 100644
  // Linux XDG user dirs (Downloads, Desktop, Documents) from user-dirs.dirs, the
  // file g_get_user_special_dir reads, so the bridge agrees with the launcher
  // on a localized desktop (~/Téléchargements). Missing keys fall back to
-@@ -1949,8 +2045,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -1944,8 +2040,9 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
    // exe is the shared tjs runtime), so it keeps the usual place. A packaged
    // .app's launcher drops inherited TINYJS_* before setting this one.
    portableDir = macAppAttach ? (tjs.env.TINYJS_PORTABLE_DIR || null)
@@ -1130,7 +1130,7 @@ index 307dfea..e2a8a94 100644
    const attachPath = (built && !macAppAttach) ? null : tjs.env.TINYJS_SOCKET;
    let proc = null;
    let readable, writable;
-@@ -1971,6 +2068,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -1966,6 +2063,14 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      }
      if (IS_WIN) { runPrefix = [launcher, '--run']; runPrefixTried = true; }
  
@@ -1145,7 +1145,7 @@ index 307dfea..e2a8a94 100644
      // Private rendezvous dir for the materialized frontend. The transport is a
      // Unix domain socket inside it — or, on Windows, a named pipe whose name
      // is derived from the (random) dir name; both are per-user namespaces.
-@@ -3190,6 +3295,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -3191,6 +3296,16 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      files: {
        grant: async (win, path, opts) =>
          (await fileGrant(typeof win === 'object' && win ? win.id : String(win || 'main'), String(path), opts)).t,
@@ -1162,7 +1162,7 @@ index 307dfea..e2a8a94 100644
      },
      shell: {
        open: (target) => shellOp('open', target),
-@@ -3912,6 +4027,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -3915,6 +4030,18 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
            if (!r?.ok) throw new Error('snapshot: ' + (r?.error ?? 'no answer from the window'));
            return { path: r.path, width: r.width, height: r.height };
          },
@@ -1181,7 +1181,7 @@ index 307dfea..e2a8a94 100644
          // Native share sheet ({ text?, url?, paths? }) anchored at page
          // coordinates (pass the click's clientX/clientY; 0,0 otherwise).
          share({ text, url, paths, x, y } = {}) {
-@@ -5261,9 +5388,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
+@@ -5270,9 +5397,7 @@ export async function createApp({ html, htmlPath, url = null, title = 'tinyjs',
      // the pipe's DACL to this user once we own it, and a hand-off only goes
      // to a pipe whose server runs as this user (#29.2, the #12 twin).
      const instPipe = IS_WIN

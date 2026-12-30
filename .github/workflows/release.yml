@@ -28,10 +28,10 @@ env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
   # Pinned tinyjs, never "latest": its GitHub release tag. Each job downloads that release's archive
   # and checks it against the SHA-256 in the matrix, so no remote installer script runs.
-  TINYJS_VERSION: v0.86.0
+  TINYJS_VERSION: v0.87.0
   # The commit that tag named when Prysmix's patch was made and checked on it: the Windows build
   # of the patched launcher refuses any other.
-  TINYJS_SOURCE_COMMIT: be1a2af65c88189fa8dfb0e02b8cb32712666740
+  TINYJS_SOURCE_COMMIT: f1593bb3c74bb2f1335f3d321201c445fa8e1a76
   # Every patch in patches/tinyjs, in order (patches/tinyjs/README.md): no more, no fewer.
   TINYJS_PATCHES: 0001-webview2-recovery-and-self-contained-data.patch
 
@@ -72,7 +72,7 @@ jobs:
     strategy:
       # One platform failing fails the release, but the others still say whether they would have built.
       fail-fast: false
-      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.86.0 release asset for the platform and its
+      # tinyjs_asset and tinyjs_sha256: the tinyjs v0.87.0 release asset for the platform and its
       # SHA-256, as listed in that release's checksums.txt. Change them together with TINYJS_VERSION.
       matrix:
         include:
@@ -80,19 +80,19 @@ jobs:
             zip_os: windows
             arch: x64
             tinyjs_asset: tinyjs-windows-x86_64.zip
-            tinyjs_sha256: d7a61e9bdffdf34a9c97beb1c687774ed8e0ba262b11c4ac76356e2b399408ad
+            tinyjs_sha256: 72f949c3b16a162a9da2262ea53e37eb8ff7fe30774db641c50b0270e11df5ee
           # 22.04 is the glibc floor (2.35) tinyjs supports. A newer runner would build a Linux zip
           # that refuses to load on older distributions (docs/tinyjs/skill/references/release.md).
           - runner: ubuntu-22.04
             zip_os: linux
             arch: x64
             tinyjs_asset: tinyjs-linux-x86_64.tar.gz
-            tinyjs_sha256: a97c75cc7dd2cf9aff330a8df7f789badc248d002db5a04ca4ec22982364314e
+            tinyjs_sha256: 57125d3b179a02a6ce15794f9665e9d72e0385b0c656f0d436f4e42ef24cbe7b
           - runner: macos-latest
             zip_os: macos
             arch: arm64
             tinyjs_asset: tinyjs-macos-arm64.tar.gz
-            tinyjs_sha256: 0945cf73c531395920cb912f2e270fd21e3d7787c56498080699a9213792a432
+            tinyjs_sha256: 387af0de75c56e011efb1883177d62fe94288a1f6704cb8fcb2e569e974bae87
     runs-on: ${{ matrix.runner }}
     env:
       TINYJS_ASSET: ${{ matrix.tinyjs_asset }}
